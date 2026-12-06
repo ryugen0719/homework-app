@@ -92,6 +92,7 @@ export default function ProfileModal({
   const [error, setError] = useState('');
   const [integrationEnabled, setIntegrationEnabled] = useState(false);
   const [newIntegrationToken, setNewIntegrationToken] = useState('');
+  const [integrationCopyMessage, setIntegrationCopyMessage] = useState('');
   const [integrationBusy, setIntegrationBusy] = useState(false);
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -126,6 +127,19 @@ export default function ProfileModal({
       setError(cause instanceof Error ? cause.message : '通信エラーが発生しました');
     } finally {
       setIntegrationBusy(false);
+    }
+  };
+
+  const copyIntegrationToken = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(newIntegrationToken);
+      setIntegrationCopyMessage('連携キーをコピーしました');
+    } catch {
+      const input = document.getElementById('integration-token') as HTMLInputElement | null;
+      input?.focus();
+      input?.select();
+      setIntegrationCopyMessage('キーを選択しました。コピー操作をしてください（Windows: Ctrl+C / スマートフォン: 長押し）');
     }
   };
 
@@ -632,8 +646,9 @@ export default function ProfileModal({
                 {newIntegrationToken ? (
                   <div className="space-y-2">
                     <p className="m-0 text-[11px] text-amber-700 dark:text-amber-300">このキーは今だけ表示されます。連携先のサーバーで安全に保管してください。</p>
-                    <code className="block break-all rounded-lg bg-card p-2 text-[10px] text-ink">{newIntegrationToken}</code>
-                    <button type="button" onClick={() => void navigator.clipboard.writeText(newIntegrationToken)} className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer">キーをコピー</button>
+                    <input id="integration-token" aria-label="連携キー" readOnly value={newIntegrationToken} onFocus={(event) => event.currentTarget.select()} className="block w-full rounded-lg bg-card p-2 text-[10px] text-ink border border-line select-all" />
+                    <button type="button" onClick={() => void copyIntegrationToken()} className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer">キーをコピー</button>
+                    {integrationCopyMessage && <p role="status" className="m-0 text-[11px] text-muted">{integrationCopyMessage}</p>}
                   </div>
                 ) : (
                   <button type="button" disabled={integrationBusy} onClick={() => void updateIntegration(integrationEnabled ? 'DELETE' : 'POST')} className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink cursor-pointer disabled:opacity-50">
