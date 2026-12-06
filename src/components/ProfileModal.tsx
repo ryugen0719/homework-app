@@ -90,6 +90,9 @@ export default function ProfileModal({
   const [saving, setSaving] = useState(false);
   const [togglingRanking, setTogglingRanking] = useState(false);
   const [error, setError] = useState('');
+  const [integrationEnabled, setIntegrationEnabled] = useState(false);
+  const [newIntegrationToken, setNewIntegrationToken] = useState('');
+  const [integrationBusy, setIntegrationBusy] = useState(false);
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -102,6 +105,29 @@ export default function ProfileModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose, pendingCropFile]);
+
+  useEffect(() => {
+    fetch('/api/integrations', { headers: { 'x-app-token': token }, cache: 'no-store' })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => { if (data) setIntegrationEnabled(Boolean(data.enabled)); })
+      .catch(() => undefined);
+  }, [token]);
+
+  const updateIntegration = async (method: 'POST' | 'DELETE') => {
+    setIntegrationBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/integrations', { method, headers: { 'x-app-token': token } });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || '連携設定を変更できませんでした');
+      setIntegrationEnabled(method === 'POST');
+      setNewIntegrationToken(method === 'POST' ? data.token : '');
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '通信エラーが発生しました');
+    } finally {
+      setIntegrationBusy(false);
+    }
+  };
 
   const joinedLabel = formatJoinedDate(student.createdAt);
 
@@ -596,6 +622,25 @@ export default function ProfileModal({
                 >
                   変更する
                 </button>
+              </div>
+
+              <div className="px-3 py-3 rounded-2xl bg-card-subtle/50 border border-line/60 space-y-2">
+                <div>
+                  <p className="m-0 text-xs font-bold text-ink">ほかのアプリとの連携</p>
+                  <p className="m-0 mt-1 text-[11px] text-muted">連携キーを使うと、外部アプリから学習記録を追加できます。</p>
+                </div>
+                {newIntegrationToken ? (
+                  <div className="space-y-2">
+                    <p className="m-0 text-[11px] text-amber-700 dark:text-amber-300">このキーは今だけ表示されます。連携先のサーバーで安全に保管してください。</p>
+                    <code className="block break-all rounded-lg bg-card p-2 text-[10px] text-ink">{newIntegrationToken}</code>
+                    <button type="button" onClick={() => void navigator.clipboard.writeText(newIntegrationToken)} className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer">キーをコピー</button>
+                  </div>
+                ) : (
+                  <button type="button" disabled={integrationBusy} onClick={() => void updateIntegration(integrationEnabled ? 'DELETE' : 'POST')} className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink cursor-pointer disabled:opacity-50">
+                    {integrationBusy ? '処理中…' : integrationEnabled ? '連携キーを無効にする' : '連携キーを発行する'}
+                  </button>
+                )}
+                {integrationEnabled && !newIntegrationToken && <p className="m-0 text-[11px] text-muted">連携キーは有効です。無効にすると、外部アプリから追加できなくなります。</p>}
               </div>
             </div>
           </div>
