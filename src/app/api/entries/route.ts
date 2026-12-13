@@ -1,15 +1,19 @@
 import { del, head } from '@vercel/blob';
+import { FieldPath } from 'firebase-admin/firestore';
 import { NextResponse } from 'next/server';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
 import {
-  authenticate,
+  authenticateOrQuota,
   calculateSavePointsPreview,
   database,
   isStudentDate,
   parseEvidencePath,
+  removeGroupLiveEntry,
   sessionsFromDay,
   validDate,
   weekStartFor,
 } from '../../../lib/homework-server';
+import { invalidateRankingCache } from '../../../lib/server-cache';
 
 type Payload = Record<string, unknown>;
 const todayJst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
@@ -28,7 +32,8 @@ function respond(message: string, status: number) {
 }
 
 export async function GET(request: Request) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth) return respond('ページを表示できません', 404);
 
   try {
@@ -153,38 +158,58 @@ export async function GET(request: Request) {
       return respond('月または週を指定してください', 400);
     }
 
-    // 指定日付のドキュメント取得
-    const snapshots = await Promise.all(dates.map(async (date) => {
-      const snap = await studentDaysRef.doc(date).get();
-      if (!snap.exists && targetStudentId === 'default-student') {
-        return db.collection('days').doc(date).get();
-      }
-      return snap;
-    }));
+    // 指定日付範囲のドキュメント取得（1回の範囲クエリで一括取得）
+    const startDate = dates[0];
+    const endDate = dates[dates.length - 1];
+    const docDataByDate = new Map<string, FirebaseFirestore.DocumentData>();
 
-    const entries = Object.fromEntries(snapshots.flatMap((snapshot, index) => {
-      if (!snapshot.exists) return [];
-      const data = snapshot.data() || {};
+    const primarySnapshots = await studentDaysRef
+      .where(FieldPath.documentId(), '>=', startDate)
+      .where(FieldPath.documentId(), '<=', endDate)
+      .get();
+
+    for (const doc of primarySnapshots.docs) {
+      docDataByDate.set(doc.id, doc.data() || {});
+    }
+
+    if (targetStudentId === 'default-student') {
+      const legacySnapshots = await db
+        .collection('days')
+        .where(FieldPath.documentId(), '>=', startDate)
+        .where(FieldPath.documentId(), '<=', endDate)
+        .get();
+      for (const doc of legacySnapshots.docs) {
+        if (!docDataByDate.has(doc.id)) {
+          docDataByDate.set(doc.id, doc.data() || {});
+        }
+      }
+    }
+
+    const entries = Object.fromEntries(dates.flatMap((date) => {
+      const data = docDataByDate.get(date);
+      if (!data) return [];
       const sessions = sessionsFromDay(data);
       const rawReview = data.review && typeof data.review === 'object' ? data.review as Payload : {};
       const review = typeof rawReview.comment === 'string'
         && typeof rawReview.reviewedAt === 'string'
         ? { comment: rawReview.comment, reviewedAt: rawReview.reviewedAt }
         : undefined;
-      return [[dates[index], {
-        date: dates[index],
+      return [[date, {
+        date,
         sessions,
         ...(sessions.length && review ? { review } : {}),
       }]];
     }));
     return NextResponse.json({ entries }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respond('データを読み込めませんでした', 503);
   }
 }
 
 export async function PUT(request: Request) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth) return respond('ページを表示できません', 404);
 
   try {
@@ -247,6 +272,10 @@ export async function PUT(request: Request) {
           transaction.delete(studentRef.collection('liveTimer').doc('current'));
         }
       });
+      if (clearLiveTimer) {
+        await removeGroupLiveEntry(db, auth.teacherId || 'default-teacher', targetStudentId);
+      }
+      invalidateRankingCache();
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
@@ -269,6 +298,7 @@ export async function PUT(request: Request) {
       });
 
       if (removedPath) await del(removedPath).catch(() => undefined);
+      invalidateRankingCache();
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
@@ -302,6 +332,7 @@ export async function PUT(request: Request) {
 
       if (previousPath === null) return respond('記録が見つかりません', 404);
       if (previousPath) await del(previousPath).catch(() => undefined);
+      invalidateRankingCache();
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
@@ -329,7 +360,8 @@ export async function PUT(request: Request) {
     }
 
     return respond('更新内容を確認してください', 400);
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respond('データを保存できませんでした', 503);
   }
 }

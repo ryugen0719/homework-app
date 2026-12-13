@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import {
   database,
   ensureDefaultStudent,
@@ -113,6 +114,7 @@ export async function POST(request: Request) {
       },
     }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respond('ログイン処理中にエラーが発生しました: ' + (error instanceof Error ? error.message : 'Unknown error'), 500);
   }
 }

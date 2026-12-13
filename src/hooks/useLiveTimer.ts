@@ -1,6 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  clearQuotaExceeded,
+  inspectQuotaResponse,
+  isQuotaExceededNow,
+  useQuotaState,
+} from '../lib/quota-state';
+import { loadLocalTimer, saveLocalTimer } from '../lib/offline-queue';
 
 export const LIVE_LAP_SECONDS = 30 * 60; // 30分 = 1周
 export const LIVE_MAX_SESSION_SEC = 4 * 60 * 60; // 4時間上限
@@ -113,10 +120,12 @@ export function computeInterpolatedSec(
   return Math.min(LIVE_MAX_SESSION_SEC, Math.max(0, Math.floor(item.accumulatedSec) + deltaSec));
 }
 
-const POLL_INTERVAL_MS = 8000;
-const HEARTBEAT_INTERVAL_MS = 60000;
+const ACTIVE_POLL_INTERVAL_MS = 30_000;
+const IDLE_POLL_INTERVAL_MS = 90_000;
+const HEARTBEAT_INTERVAL_MS = 180_000;
 
 export function useLiveTimer(token: string, enabled: boolean) {
+  const { quotaExceeded } = useQuotaState();
   const [myTimerState, setMyTimer] = useState<LiveTimerState | null>(null);
   const [rawMembersState, setRawMembers] = useState<LiveMember[]>([]);
   const [busy, setBusy] = useState(false);
@@ -148,15 +157,24 @@ export function useLiveTimer(token: string, enabled: boolean) {
         headers: { 'x-app-token': token },
         cache: 'no-store',
       });
-      if (!res.ok || reqSeq !== seqRef.current) return;
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => null)) as {
         serverNow?: string;
         myTimer?: LiveTimerState | null;
         liveMembers?: LiveMember[];
-      };
-      if (reqSeq !== seqRef.current) return;
+        error?: string;
+        code?: string;
+        quotaExceeded?: boolean;
+      } | null;
+      if (!res.ok) {
+        inspectQuotaResponse(res, data);
+        return;
+      }
+      if (!data || reqSeq !== seqRef.current) return;
+      clearQuotaExceeded();
       syncServerTime(data.serverNow);
-      setMyTimer(data.myTimer ?? null);
+      const nextTimer = data.myTimer ?? null;
+      setMyTimer(nextTimer);
+      saveLocalTimer(token, nextTimer);
       setRawMembers(Array.isArray(data.liveMembers) ? data.liveMembers : []);
       setTickNow(Date.now());
     } catch {
@@ -164,22 +182,36 @@ export function useLiveTimer(token: string, enabled: boolean) {
     }
   }, [enabled, token, syncServerTime]);
 
-  // 初回取得 + 8秒ポーリング（画面表示中のみ）
+  const hasActivePresence = Boolean(myTimer) || rawMembers.length > 0;
+  const pollIntervalMs = hasActivePresence ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
+
+  // 初回取得 + 状態に応じた低頻度ポーリング（上限到達時は完全停止）
   useEffect(() => {
     if (!isActive) return;
 
+    if (quotaExceeded) {
+      const hydrateId = window.setTimeout(() => {
+        const local = loadLocalTimer(token);
+        if (local) {
+          setMyTimer((prev) => prev ?? local);
+          setTickNow(Date.now());
+        }
+      }, 0);
+      return () => window.clearTimeout(hydrateId);
+    }
+
     let active = true;
     const doFetch = () => {
-      if (!active) return;
+      if (!active || isQuotaExceededNow()) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       void refresh();
     };
 
     const initialId = window.setTimeout(doFetch, 0);
-    const pollId = window.setInterval(doFetch, POLL_INTERVAL_MS);
+    const pollId = window.setInterval(doFetch, pollIntervalMs);
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !isQuotaExceededNow()) {
         void refresh();
       }
     };
@@ -191,7 +223,7 @@ export function useLiveTimer(token: string, enabled: boolean) {
       window.clearInterval(pollId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [isActive, refresh]);
+  }, [isActive, quotaExceeded, pollIntervalMs, refresh, token]);
 
   // 誰か1人でも勉強中なら1秒ごとにローカル補間を更新
   const hasAnyRunning = useMemo(() => {
@@ -207,10 +239,11 @@ export function useLiveTimer(token: string, enabled: boolean) {
     return () => window.clearInterval(id);
   }, [enabled, hasAnyRunning]);
 
-  // 自分が勉強中なら60秒ごとにハートビートを送信
+  // 自分が勉強中なら180秒ごとにハートビートを送信（上限到達時は停止）
   useEffect(() => {
-    if (!enabled || !token || myTimer?.status !== 'running') return;
+    if (!enabled || !token || myTimer?.status !== 'running' || quotaExceeded) return;
     const id = window.setInterval(() => {
+      if (isQuotaExceededNow()) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       void fetch('/api/live', {
         method: 'POST',
@@ -220,21 +253,91 @@ export function useLiveTimer(token: string, enabled: boolean) {
         },
         body: JSON.stringify({ action: 'heartbeat' }),
       })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data) => {
+        .then(async (res) => {
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            inspectQuotaResponse(res, data);
+            return;
+          }
           if (data && typeof data === 'object') {
             syncServerTime(data.serverNow);
-            if ('myTimer' in data) setMyTimer(data.myTimer ?? null);
+            if ('myTimer' in data) {
+              setMyTimer(data.myTimer ?? null);
+              saveLocalTimer(token, data.myTimer ?? null);
+            }
           }
         })
         .catch(() => {});
     }, HEARTBEAT_INTERVAL_MS);
     return () => window.clearInterval(id);
-  }, [enabled, token, myTimer?.status, syncServerTime]);
+  }, [enabled, token, myTimer?.status, quotaExceeded, syncServerTime]);
+
+  const estimatedServerNowMs = tickNow + serverOffsetMs;
+
+  const applyLocalTransition = useCallback(
+    (action: 'start' | 'pause' | 'resume' | 'cancel'): LiveTimerState | null => {
+      if (!token) return null;
+      const nowIso = new Date().toISOString();
+      const nowServerMs = estimatedServerNowMs || Date.now();
+      let next: LiveTimerState | null = null;
+
+      if (action === 'start') {
+        next = {
+          status: 'running',
+          elapsedSec: 0,
+          accumulatedSec: 0,
+          startedAt: nowIso,
+          resumedAt: nowIso,
+          lastHeartbeatAt: nowIso,
+          isStale: false,
+          isCapped: false,
+        };
+      } else if (action === 'pause' && myTimer) {
+        const currentSec = computeInterpolatedSec(myTimer, nowServerMs);
+        next = {
+          status: 'paused',
+          elapsedSec: currentSec,
+          accumulatedSec: currentSec,
+          startedAt: myTimer.startedAt,
+          resumedAt: null,
+          lastHeartbeatAt: nowIso,
+          isStale: false,
+          isCapped: currentSec >= LIVE_MAX_SESSION_SEC,
+        };
+      } else if (action === 'resume' && myTimer) {
+        const currentSec = computeInterpolatedSec(myTimer, nowServerMs);
+        next = {
+          status: currentSec >= LIVE_MAX_SESSION_SEC ? 'paused' : 'running',
+          elapsedSec: currentSec,
+          accumulatedSec: currentSec,
+          startedAt: myTimer.startedAt,
+          resumedAt: currentSec >= LIVE_MAX_SESSION_SEC ? null : nowIso,
+          lastHeartbeatAt: nowIso,
+          isStale: false,
+          isCapped: currentSec >= LIVE_MAX_SESSION_SEC,
+        };
+      } else if (action === 'cancel') {
+        next = null;
+      }
+
+      setMyTimer(next);
+      saveLocalTimer(token, next);
+      setTickNow(Date.now());
+      return next;
+    },
+    [token, myTimer, estimatedServerNowMs]
+  );
+
+  const clearLocalTimer = useCallback(() => {
+    if (!token) return;
+    setMyTimer(null);
+    saveLocalTimer(token, null);
+    setTickNow(Date.now());
+  }, [token]);
 
   const postAction = useCallback(
-    async (action: string) => {
-      if (!enabled || !token) return null;
+    async (action: string): Promise<{ ok: boolean; fallbackEligible: boolean; data?: Record<string, unknown> }> => {
+      if (!enabled || !token) return { ok: false, fallbackEligible: false };
       const reqSeq = ++seqRef.current;
       setBusy(true);
       try {
@@ -246,19 +349,28 @@ export function useLiveTimer(token: string, enabled: boolean) {
           },
           body: JSON.stringify({ action }),
         });
-        if (!res.ok) return null;
-        const data = await res.json();
-        if (reqSeq === seqRef.current) {
-          syncServerTime(data.serverNow);
+        const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!res.ok) {
+          const isQuota = inspectQuotaResponse(res, data);
+          return {
+            ok: false,
+            fallbackEligible: isQuota || res.status >= 500,
+          };
+        }
+        if (data && reqSeq === seqRef.current) {
+          clearQuotaExceeded();
+          syncServerTime(typeof data.serverNow === 'string' ? data.serverNow : undefined);
           if ('myTimer' in data) {
-            setMyTimer(data.myTimer ?? null);
+            const nextTimer = (data.myTimer as LiveTimerState | null) ?? null;
+            setMyTimer(nextTimer);
+            saveLocalTimer(token, nextTimer);
           }
           setTickNow(Date.now());
           void refresh();
         }
-        return data;
+        return { ok: true, fallbackEligible: false, data: data ?? undefined };
       } catch {
-        return null;
+        return { ok: false, fallbackEligible: true };
       } finally {
         setBusy(false);
       }
@@ -267,37 +379,91 @@ export function useLiveTimer(token: string, enabled: boolean) {
   );
 
   const start = useCallback(async () => {
+    if (isQuotaExceededNow()) {
+      return Boolean(applyLocalTransition('start'));
+    }
     const res = await postAction('start');
-    return Boolean(res?.myTimer);
-  }, [postAction]);
+    if (res.ok) return Boolean(res.data?.myTimer);
+    if (res.fallbackEligible) {
+      return Boolean(applyLocalTransition('start'));
+    }
+    return false;
+  }, [applyLocalTransition, postAction]);
 
   const pause = useCallback(async () => {
+    if (isQuotaExceededNow()) {
+      return Boolean(applyLocalTransition('pause'));
+    }
     const res = await postAction('pause');
-    return Boolean(res);
-  }, [postAction]);
+    if (res.ok) return true;
+    if (res.fallbackEligible && myTimer) {
+      return Boolean(applyLocalTransition('pause'));
+    }
+    return false;
+  }, [applyLocalTransition, myTimer, postAction]);
 
   const resume = useCallback(async () => {
+    if (isQuotaExceededNow()) {
+      return Boolean(applyLocalTransition('resume'));
+    }
     const res = await postAction('resume');
-    return Boolean(res?.myTimer);
-  }, [postAction]);
+    if (res.ok) return Boolean(res.data?.myTimer);
+    if (res.fallbackEligible && myTimer) {
+      return Boolean(applyLocalTransition('resume'));
+    }
+    return false;
+  }, [applyLocalTransition, myTimer, postAction]);
 
   const cancel = useCallback(async () => {
+    if (isQuotaExceededNow()) {
+      applyLocalTransition('cancel');
+      return true;
+    }
     const res = await postAction('cancel');
-    return Boolean(res);
-  }, [postAction]);
+    if (res.ok) return true;
+    if (res.fallbackEligible) {
+      applyLocalTransition('cancel');
+      return true;
+    }
+    return false;
+  }, [applyLocalTransition, postAction]);
 
   const prepareFinish = useCallback(async (): Promise<PrepareFinishResult | null> => {
-    const res = await postAction('prepare-finish');
-    if (!res) return null;
-    return {
-      totalSec: Number(res.totalSec) || 0,
-      flooredMinutes: Number(res.flooredMinutes) || 0,
-      startedAt: typeof res.startedAt === 'string' ? res.startedAt : new Date().toISOString(),
-      endedAt: typeof res.endedAt === 'string' ? res.endedAt : new Date().toISOString(),
+    const finishLocally = (): PrepareFinishResult | null => {
+      if (!myTimer) return null;
+      const nowMs = estimatedServerNowMs || Date.now();
+      const totalSec = computeInterpolatedSec(myTimer, nowMs);
+      const startedAt = myTimer.startedAt || new Date().toISOString();
+      const endedAt = new Date().toISOString();
+      applyLocalTransition('pause');
+      return {
+        totalSec,
+        flooredMinutes: Math.floor(totalSec / 60),
+        startedAt,
+        endedAt,
+      };
     };
-  }, [postAction]);
 
-  const estimatedServerNowMs = tickNow + serverOffsetMs;
+    if (isQuotaExceededNow()) {
+      return finishLocally();
+    }
+
+    const res = await postAction('prepare-finish');
+    if (res.ok && res.data) {
+      return {
+        totalSec: Number(res.data.totalSec) || 0,
+        flooredMinutes: Number(res.data.flooredMinutes) || 0,
+        startedAt: typeof res.data.startedAt === 'string' ? res.data.startedAt : new Date().toISOString(),
+        endedAt: typeof res.data.endedAt === 'string' ? res.data.endedAt : new Date().toISOString(),
+      };
+    }
+
+    if (res.fallbackEligible) {
+      return finishLocally();
+    }
+
+    return null;
+  }, [applyLocalTransition, estimatedServerNowMs, myTimer, postAction]);
 
   const myElapsedSec = useMemo(() => {
     if (!myTimer) return 0;
@@ -345,5 +511,6 @@ export function useLiveTimer(token: string, enabled: boolean) {
     cancel,
     prepareFinish,
     refresh,
+    clearLocalTimer,
   };
 }

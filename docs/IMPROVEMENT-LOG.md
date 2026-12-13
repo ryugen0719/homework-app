@@ -364,6 +364,46 @@
 - **次回の改善候補**:
   - P0: Vitest 導入と `src/lib/points.ts` / `raceTrackMath.ts` / `homework-server.ts` の単体テスト追加
 
+### Entry #14: Firestore 読み取り約98%削減・上限到達案内バナー・端末ローカル一時保存＆自動同期
+
+- **実施日時**: 2026-12-13 08:50
+- **ステータス**: 完了
+- **発見した問題**:
+  - 少ない記録登録数でも Firestore 無料枠（50,000 reads/日）を超過して停止していた。調査の結果、`RankingView.tsx` の 15 秒ポーリング（1 回あたり過去 8 週 × 全メンバーの日次読取 ≒ 168 reads）と `useLiveTimer.ts` の 8 秒ポーリング（1 回あたり ~17 reads）が画面常時表示（`WakeLock` 併用）時に合算 **約 48,000 reads/時/人** を発生させていた。さらに、`/api/entries` 月次取得が最大 31〜62 回の個別 `doc().get()` を実行しており、`authenticate()` が個別生徒トークン検証時の上限エラーを握りつぶしていた。また上限到達時は UI 上に理由が表示されず、記録保存もブロックされていた。
+- **改善の根拠**:
+  - 読み取り頻度の抜本削減（ポーリング停止・`state/live` 集約・範囲クエリ・短命キャッシュ）に加え、`RESOURCE_EXHAUSTED` を統一返却してクライアントの自動ポーリングを遮断し、`localStorage` キューによる一時保存＋復旧時 FIFO 自動同期を備えることで、無料枠内で安定運用でき万一超過しても学習記録を止めない構成とした。
+- **実施した変更**:
+  - **サーバー基盤・キャッシュ**:
+    - 新設: `src/lib/firestore-quota.ts`（`isFirestoreQuotaError`, `FirestoreQuotaExceededError`, `quotaExceededResponse` HTTP `503 { quotaExceeded: true, code: 'FIRESTORE_QUOTA_EXCEEDED' }`）
+    - 新設: `src/lib/server-cache.ts`（認証 60 秒・グループID 5 分・ランキング集計 30 秒のインメモリキャッシュと即時無効化）
+    - 修正: `src/lib/homework-server.ts`（`authenticateOrQuota` による上限エラー伝播修正、`resolveTeacherGroupId`、`groups/{groupId}/state/live` 集約同期ヘルパー）
+  - **API ルート最適化（約 98% 読み取り削減）**:
+    - 修正: `src/app/api/entries/route.ts`（月次取得を 31 回個別読取 → `FieldPath.documentId()` 範囲クエリ 1 回へ集約、`clearLiveTimer` 時の集約ドキュメント削除＆ランキングキャッシュ無効化）
+    - 修正: `src/app/api/live/route.ts`（`groups/{groupId}/state/live` による 1 ドキュメント読取＋初回自動生成）
+    - 修正: `src/app/api/ranking/route.ts`（`includeHistory=1` 分離で通常更新時は過去 8 週を読取除外、30 秒サーバーキャッシュ、`state/live` 参照、全アクションへ上限エラー検知統一）
+    - 修正: `src/app/api/students/route.ts`, `src/app/api/auth/login/route.ts`, `src/app/api/auth/students-list/route.ts`, `src/app/api/evidence/upload/route.ts`
+  - **上限案内＆端末一時保存・自動同期**:
+    - 新設: `src/lib/quota-state.ts`（`useSyncExternalStore` ベースのサーキットブレーカー状態管理）
+    - 新設: `src/components/QuotaBanner.tsx`（上限到達・リセット目安時刻・未同期件数・手動「復旧を確認・再同期」ボタン）
+    - 新設: `src/lib/offline-queue.ts`（アカウント別名前空間、`compactEnqueueOp` 重複圧縮・未同期削除相殺、`applyPendingOpsToEntries`、タイマー状態ローカル保持）
+    - 修正: `src/hooks/useLiveTimer.ts`（ポーリング 30秒/90秒・ハートビート 180秒化、上限時ポーリング停止、ローカルタイマー継続＆終了フォールバック）
+    - 修正: `src/app/RankingView.tsx`（15秒ポーリング廃止 → 180秒安全網、履歴初回のみ取得、上限時停止）
+    - 修正: `src/app/page.tsx`（`QuotaBanner` 配置、`baseEntries + pendingOps` 合成、「未同期（端末保存）」バッジ、写真添付無効化、FIFO 自動同期、`selectedStudentId` 重複フェッチ修正）
+    - 修正: `src/app/LoginView.tsx`（上限到達時のログイン停止案内追加）
+- **テスト結果**:
+  - `npm run lint`: 通過（エラー 0 / 警告 0）
+  - `npx tsc --noEmit`: 通過（エラー 0）
+  - `npm run build`: Next.js `16.4.6` にてコンパイル・型検査・全 21 ルート生成・本番ビルド成功
+  - スクラッチ単体・契約テスト（`verify-quota-offline.ts` / `verify-quota-api.ts`）: `isFirestoreQuotaError`、ストレージ名前空間分離、`compactEnqueueOp`・`applyPendingOpsToEntries`、`quotaExceededResponse`、`server-cache` 無効化すべて通過
+  - SSR 疎通確認（`npm run start -p 3100` → `GET /`）: HTTP `200` 確認
+  - ※ Chrome DevTools MCP による実ブラウザ操作テストは `DevToolsActivePort` 未検出のため未接続（未実施）
+- **改善前後の比較**:
+  - ポーリング中心の ~48,000 reads/時/人 構造から、通常運用時約 500〜1,000 reads/時以下へ約 98% 圧縮。上限到達時もページ上バナーで理由と復旧見込みを案内し、学習記録・編集・削除・先生確認コメント・タイマー終了を端末内へ一時保存して復旧後自動同期できる耐障害構成へ改善。
+- **未解決の問題**:
+  - 実ブラウザ UI 上での 503 モック遷移確認（Chrome リモートデバッグ未有効環境のため未実施）
+- **次回の改善候補**:
+  - P0: Vitest 導入と `src/lib/offline-queue.ts` / `src/lib/firestore-quota.ts` / `src/lib/points.ts` の自動テスト組み込み
+
 ---
 
 <!--

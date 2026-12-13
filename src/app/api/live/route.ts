@@ -1,11 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
 import {
-  authenticate,
+  authenticateOrQuota,
   computeLiveTimerState,
   database,
+  DEFAULT_STUDENT_COLORS,
+  DEFAULT_STUDENT_ICONS,
+  GroupLiveEntry,
+  GroupLiveStateDoc,
   LIVE_STALE_HIDE_AFTER_SEC,
   LiveTimerDoc,
+  removeGroupLiveEntry,
+  resolveTeacherGroupId,
+  upsertGroupLiveEntry,
 } from '../../../lib/homework-server';
+import { invalidateRankingCache } from '../../../lib/server-cache';
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -34,12 +43,66 @@ export type LiveMemberPayload = {
   isCapped: boolean;
 };
 
+function buildPayloadFromEntries(
+  entries: Record<string, GroupLiveEntry>,
+  myStudentId: string,
+  nowMs: number
+): {
+  myTimer: ReturnType<typeof computeLiveTimerState> | null;
+  liveMembers: LiveMemberPayload[];
+} {
+  let myTimer: ReturnType<typeof computeLiveTimerState> | null = null;
+  const liveMembers: LiveMemberPayload[] = [];
+
+  for (const [sid, entry] of Object.entries(entries)) {
+    if (!entry || !entry.timer) continue;
+    const isMe = sid === myStudentId;
+    const state = computeLiveTimerState(entry.timer, nowMs);
+
+    if (isMe) {
+      myTimer = state;
+    } else {
+      if (entry.rankingOptOut || entry.suspended) continue;
+      if (state.isStale) {
+        const hbMs = Date.parse(state.lastHeartbeatAt || state.startedAt);
+        if (!Number.isNaN(hbMs) && nowMs - hbMs > LIVE_STALE_HIDE_AFTER_SEC * 1000) {
+          continue;
+        }
+      }
+    }
+
+    liveMembers.push({
+      studentId: sid,
+      displayName: entry.displayName || '生徒',
+      color: entry.color || DEFAULT_STUDENT_COLORS[0],
+      icon: entry.icon || DEFAULT_STUDENT_ICONS[0],
+      avatarUrl: entry.avatarUrl || '',
+      isMe,
+      status: state.status,
+      elapsedSec: state.elapsedSec,
+      accumulatedSec: state.accumulatedSec,
+      startedAt: state.startedAt,
+      resumedAt: state.resumedAt,
+      isStale: state.isStale,
+      isCapped: state.isCapped,
+    });
+  }
+
+  liveMembers.sort((a, b) => {
+    if (a.status !== b.status) return a.status === 'running' ? -1 : 1;
+    return b.elapsedSec - a.elapsedSec;
+  });
+
+  return { myTimer, liveMembers };
+}
+
 /**
  * 生徒のライブタイマー状態と、同グループ内で現在勉強中のメンバー一覧を取得
  * 認可境界: 勉強内容・写真・先生コメント・メモは一切返さない。
  */
 export async function GET(request: NextRequest) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth) return respondError('認証が必要です', 401);
   if (auth.role !== 'student') return respondError('生徒のみ利用できます', 403);
 
@@ -47,26 +110,26 @@ export async function GET(request: NextRequest) {
     const db = database();
     const nowMs = Date.now();
     const serverNow = new Date(nowMs).toISOString();
+    const teacherId = auth.teacherId || 'default-teacher';
 
-    const myStudentRef = db.collection('students').doc(auth.studentId);
-    const [myStudentDoc, myTimerDoc] = await Promise.all([
-      myStudentRef.get(),
-      myStudentRef.collection('liveTimer').doc('current').get(),
-    ]);
+    const groupId = await resolveTeacherGroupId(db, teacherId);
 
-    const myStudentData = myStudentDoc.exists ? myStudentDoc.data() || {} : {};
-    const teacherId = (myStudentData.teacherId as string) || auth.teacherId || 'default-teacher';
+    if (groupId) {
+      const stateRef = db.collection('groups').doc(groupId).collection('state').doc('live');
+      const stateSnap = await stateRef.get();
 
-    const myTimer = myTimerDoc.exists
-      ? computeLiveTimerState(myTimerDoc.data() as LiveTimerDoc, nowMs)
-      : null;
+      if (stateSnap.exists) {
+        const data = (stateSnap.data() as Partial<GroupLiveStateDoc>) || {};
+        const entries = data.entries && typeof data.entries === 'object' ? data.entries : {};
+        const { myTimer, liveMembers } = buildPayloadFromEntries(entries, auth.studentId, nowMs);
+        return json({
+          serverNow,
+          myTimer,
+          liveMembers,
+        });
+      }
 
-    // 所属グループ検索
-    const groupsSnapshot = await db.collection('groups').where('teacherId', '==', teacherId).limit(5).get();
-    const liveMembers: LiveMemberPayload[] = [];
-
-    if (!groupsSnapshot.empty) {
-      const groupId = groupsSnapshot.docs[0].id;
+      // 初回のみ既存コレクションから集約ドキュメントを構築
       const membersSnapshot = await db.collection('groups').doc(groupId).collection('members').get();
       const memberIds = new Set<string>();
       const memberDefaults = new Map<string, { displayName: string; color: string; icon: string }>();
@@ -78,110 +141,91 @@ export async function GET(request: NextRequest) {
         memberIds.add(sid);
         memberDefaults.set(sid, {
           displayName: (d.displayName as string) || '生徒',
-          color: (d.color as string) || '#0F6F65',
-          icon: (d.icon as string) || 'book',
+          color: (d.color as string) || DEFAULT_STUDENT_COLORS[0],
+          icon: (d.icon as string) || DEFAULT_STUDENT_ICONS[0],
         });
       }
-
-      // 自分がまだグループに未登録でも自分のタイマーは返す
       memberIds.add(auth.studentId);
 
-      const results = await Promise.all(
+      const entries: Record<string, GroupLiveEntry> = {};
+      await Promise.all(
         Array.from(memberIds).map(async (sid) => {
-          const isMe = sid === auth.studentId;
-          if (isMe) {
-            if (!myTimer) return null;
-            const fallback = memberDefaults.get(sid);
-            return {
-              studentId: sid,
-              displayName: (myStudentData.displayName as string) || (myStudentData.name as string) || fallback?.displayName || '生徒',
-              color: (myStudentData.color as string) || fallback?.color || '#0F6F65',
-              icon: (myStudentData.icon as string) || fallback?.icon || 'book',
-              avatarUrl: (myStudentData.avatarUrl as string) || '',
-              isMe: true,
-              status: myTimer.status,
-              elapsedSec: myTimer.elapsedSec,
-              accumulatedSec: myTimer.accumulatedSec,
-              startedAt: myTimer.startedAt,
-              resumedAt: myTimer.resumedAt,
-              isStale: myTimer.isStale,
-              isCapped: myTimer.isCapped,
-            } satisfies LiveMemberPayload;
-          }
-
           const sRef = db.collection('students').doc(sid);
           const [sDoc, tDoc] = await Promise.all([
             sRef.get(),
             sRef.collection('liveTimer').doc('current').get(),
           ]);
-
-          if (!tDoc.exists) return null;
+          if (!tDoc.exists) return;
           const sData = sDoc.exists ? sDoc.data() || {} : {};
-          if (Boolean(sData.rankingOptOut) || sData.status === 'suspended') {
-            return null;
-          }
-
-          const state = computeLiveTimerState(tDoc.data() as LiveTimerDoc, nowMs);
-          // 放置（離席）で自動停止した他メンバーは、さらに30分以上経過していれば表示から外す
-          if (state.isStale) {
-            const hbMs = Date.parse(state.lastHeartbeatAt || state.startedAt);
-            if (!Number.isNaN(hbMs) && nowMs - hbMs > LIVE_STALE_HIDE_AFTER_SEC * 1000) {
-              return null;
-            }
-          }
-
           const fallback = memberDefaults.get(sid);
-          return {
+          entries[sid] = {
             studentId: sid,
-            displayName: (sData.displayName as string) || (sData.name as string) || fallback?.displayName || '生徒',
-            color: (sData.color as string) || fallback?.color || '#0F6F65',
-            icon: (sData.icon as string) || fallback?.icon || 'book',
+            displayName:
+              (sData.displayName as string) || (sData.name as string) || fallback?.displayName || '生徒',
+            color: (sData.color as string) || fallback?.color || DEFAULT_STUDENT_COLORS[0],
+            icon: (sData.icon as string) || fallback?.icon || DEFAULT_STUDENT_ICONS[0],
             avatarUrl: (sData.avatarUrl as string) || '',
-            isMe: false,
-            status: state.status,
-            elapsedSec: state.elapsedSec,
-            accumulatedSec: state.accumulatedSec,
-            startedAt: state.startedAt,
-            resumedAt: state.resumedAt,
-            isStale: state.isStale,
-            isCapped: state.isCapped,
-          } satisfies LiveMemberPayload;
+            rankingOptOut: Boolean(sData.rankingOptOut),
+            suspended: sData.status === 'suspended',
+            timer: tDoc.data() as LiveTimerDoc,
+          };
         })
       );
 
-      for (const item of results) {
-        if (item) liveMembers.push(item);
-      }
-    } else if (myTimer) {
-      liveMembers.push({
-        studentId: auth.studentId,
-        displayName: (myStudentData.displayName as string) || (myStudentData.name as string) || '生徒',
-        color: (myStudentData.color as string) || '#0F6F65',
-        icon: (myStudentData.icon as string) || 'book',
-        avatarUrl: (myStudentData.avatarUrl as string) || '',
-        isMe: true,
-        status: myTimer.status,
-        elapsedSec: myTimer.elapsedSec,
-        accumulatedSec: myTimer.accumulatedSec,
-        startedAt: myTimer.startedAt,
-        resumedAt: myTimer.resumedAt,
-        isStale: myTimer.isStale,
-        isCapped: myTimer.isCapped,
+      await stateRef
+        .set({
+          version: 1,
+          updatedAt: serverNow,
+          entries,
+        } satisfies GroupLiveStateDoc)
+        .catch(() => undefined);
+
+      const { myTimer, liveMembers } = buildPayloadFromEntries(entries, auth.studentId, nowMs);
+      return json({
+        serverNow,
+        myTimer,
+        liveMembers,
       });
     }
 
-    // 勉強中を先に、経過秒数が長い順で並べる
-    liveMembers.sort((a, b) => {
-      if (a.status !== b.status) return a.status === 'running' ? -1 : 1;
-      return b.elapsedSec - a.elapsedSec;
-    });
+    // グループ未作成時の軽量フォールバック（自分のドキュメントのみ）
+    const myStudentRef = db.collection('students').doc(auth.studentId);
+    const [myStudentDoc, myTimerDoc] = await Promise.all([
+      myStudentRef.get(),
+      myStudentRef.collection('liveTimer').doc('current').get(),
+    ]);
+    const myStudentData = myStudentDoc.exists ? myStudentDoc.data() || {} : {};
+    const myTimer = myTimerDoc.exists
+      ? computeLiveTimerState(myTimerDoc.data() as LiveTimerDoc, nowMs)
+      : null;
+
+    const liveMembers: LiveMemberPayload[] = myTimer
+      ? [
+          {
+            studentId: auth.studentId,
+            displayName: (myStudentData.displayName as string) || (myStudentData.name as string) || '生徒',
+            color: (myStudentData.color as string) || DEFAULT_STUDENT_COLORS[0],
+            icon: (myStudentData.icon as string) || DEFAULT_STUDENT_ICONS[0],
+            avatarUrl: (myStudentData.avatarUrl as string) || '',
+            isMe: true,
+            status: myTimer.status,
+            elapsedSec: myTimer.elapsedSec,
+            accumulatedSec: myTimer.accumulatedSec,
+            startedAt: myTimer.startedAt,
+            resumedAt: myTimer.resumedAt,
+            isStale: myTimer.isStale,
+            isCapped: myTimer.isCapped,
+          },
+        ]
+      : [];
 
     return json({
       serverNow,
       myTimer,
       liveMembers,
     });
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respondError('ライブ状態を取得できませんでした', 503);
   }
 }
@@ -191,7 +235,8 @@ export async function GET(request: NextRequest) {
  * action: start | pause | resume | heartbeat | prepare-finish | cancel
  */
 export async function POST(request: NextRequest) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth) return respondError('認証が必要です', 401);
   if (auth.role !== 'student') return respondError('生徒のみ操作できます', 403);
 
@@ -205,15 +250,20 @@ export async function POST(request: NextRequest) {
   const action = typeof body.action === 'string' ? body.action : '';
   const db = database();
   const timerRef = db.collection('students').doc(auth.studentId).collection('liveTimer').doc('current');
+  const teacherId = auth.teacherId || 'default-teacher';
   const nowMs = Date.now();
   const nowIso = new Date(nowMs).toISOString();
 
   try {
     if (action === 'start') {
-      const timer = await db.runTransaction(async (tx) => {
+      const outcome = await db.runTransaction(async (tx) => {
         const snap = await tx.get(timerRef);
         if (snap.exists && !body.force) {
-          return computeLiveTimerState(snap.data() as LiveTimerDoc, nowMs);
+          const existingDoc = snap.data() as LiveTimerDoc;
+          return {
+            doc: existingDoc,
+            state: computeLiveTimerState(existingDoc, nowMs),
+          };
         }
         const doc: LiveTimerDoc = {
           status: 'running',
@@ -226,13 +276,15 @@ export async function POST(request: NextRequest) {
           offlineSince: null,
         };
         tx.set(timerRef, doc);
-        return computeLiveTimerState(doc, nowMs);
+        return { doc, state: computeLiveTimerState(doc, nowMs) };
       });
-      return json({ serverNow: nowIso, myTimer: timer });
+      await upsertGroupLiveEntry(db, teacherId, auth.studentId, outcome.doc).catch(() => undefined);
+      invalidateRankingCache();
+      return json({ serverNow: nowIso, myTimer: outcome.state });
     }
 
     if (action === 'pause' || action === 'prepare-finish') {
-      const result = await db.runTransaction(async (tx) => {
+      const outcome = await db.runTransaction(async (tx) => {
         const snap = await tx.get(timerRef);
         if (!snap.exists) return null;
         const current = computeLiveTimerState(snap.data() as LiveTimerDoc, nowMs);
@@ -247,25 +299,28 @@ export async function POST(request: NextRequest) {
           offlineSince: null,
         };
         tx.set(timerRef, doc);
-        return computeLiveTimerState(doc, nowMs);
+        return { doc, state: computeLiveTimerState(doc, nowMs) };
       });
 
-      if (!result) {
+      if (!outcome) {
         return json({ serverNow: nowIso, myTimer: null, flooredMinutes: 0 });
       }
 
+      await upsertGroupLiveEntry(db, teacherId, auth.studentId, outcome.doc).catch(() => undefined);
+      invalidateRankingCache();
+
       return json({
         serverNow: nowIso,
-        myTimer: result,
-        totalSec: result.elapsedSec,
-        flooredMinutes: Math.floor(result.elapsedSec / 60),
-        startedAt: result.startedAt,
+        myTimer: outcome.state,
+        totalSec: outcome.state.elapsedSec,
+        flooredMinutes: Math.floor(outcome.state.elapsedSec / 60),
+        startedAt: outcome.state.startedAt,
         endedAt: nowIso,
       });
     }
 
     if (action === 'resume') {
-      const result = await db.runTransaction(async (tx) => {
+      const outcome = await db.runTransaction(async (tx) => {
         const snap = await tx.get(timerRef);
         if (!snap.exists) return null;
         const current = computeLiveTimerState(snap.data() as LiveTimerDoc, nowMs);
@@ -279,7 +334,7 @@ export async function POST(request: NextRequest) {
             updatedAt: nowIso,
           };
           tx.set(timerRef, doc);
-          return computeLiveTimerState(doc, nowMs);
+          return { doc, state: computeLiveTimerState(doc, nowMs) };
         }
         const doc: LiveTimerDoc = {
           status: 'running',
@@ -292,23 +347,32 @@ export async function POST(request: NextRequest) {
           offlineSince: null,
         };
         tx.set(timerRef, doc);
-        return computeLiveTimerState(doc, nowMs);
+        return { doc, state: computeLiveTimerState(doc, nowMs) };
       });
-      return json({ serverNow: nowIso, myTimer: result });
+      if (outcome) {
+        await upsertGroupLiveEntry(db, teacherId, auth.studentId, outcome.doc).catch(() => undefined);
+        invalidateRankingCache();
+      }
+      return json({ serverNow: nowIso, myTimer: outcome?.state ?? null });
     }
 
     if (action === 'heartbeat') {
-      const result = await db.runTransaction(async (tx) => {
+      const outcome = await db.runTransaction(async (tx) => {
         const snap = await tx.get(timerRef);
         if (!snap.exists) return null;
         const raw = snap.data() as LiveTimerDoc;
         const current = computeLiveTimerState(raw, nowMs);
         if (current.status === 'running') {
+          const updatedDoc: LiveTimerDoc = {
+            ...raw,
+            lastHeartbeatAt: nowIso,
+            updatedAt: nowIso,
+          };
           tx.update(timerRef, {
             lastHeartbeatAt: nowIso,
             updatedAt: nowIso,
           });
-          return { ...current, lastHeartbeatAt: nowIso };
+          return { doc: updatedDoc, state: { ...current, lastHeartbeatAt: nowIso }, autoPaused: false };
         }
         if (raw.status === 'running' && (current.isStale || current.isCapped)) {
           const doc: LiveTimerDoc = {
@@ -322,20 +386,30 @@ export async function POST(request: NextRequest) {
             offlineSince: current.isStale ? (current.offlineSince || raw.lastHeartbeatAt) : null,
           };
           tx.set(timerRef, doc);
-          return computeLiveTimerState(doc, nowMs);
+          return { doc, state: computeLiveTimerState(doc, nowMs), autoPaused: true };
         }
-        return current;
+        return { doc: null as LiveTimerDoc | null, state: current, autoPaused: false };
       });
-      return json({ serverNow: nowIso, myTimer: result });
+
+      if (outcome?.doc) {
+        await upsertGroupLiveEntry(db, teacherId, auth.studentId, outcome.doc).catch(() => undefined);
+        if (outcome.autoPaused) {
+          invalidateRankingCache();
+        }
+      }
+      return json({ serverNow: nowIso, myTimer: outcome?.state ?? null });
     }
 
     if (action === 'cancel') {
       await timerRef.delete();
+      await removeGroupLiveEntry(db, teacherId, auth.studentId);
+      invalidateRankingCache();
       return json({ serverNow: nowIso, myTimer: null });
     }
 
     return respondError('不明な操作です', 400);
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respondError('ライブタイマーの更新に失敗しました', 503);
   }
 }

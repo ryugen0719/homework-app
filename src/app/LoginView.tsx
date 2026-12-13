@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  CloudOff,
   Eye,
   EyeOff,
   GraduationCap,
@@ -15,6 +16,11 @@ import StudentAvatar from '../components/StudentAvatar';
 import RubberSegment from '../components/RubberSegment/RubberSegment';
 import CodeSlots, { type CodeSlotsStatus } from '../components/CodeSlots/CodeSlots';
 import AppTitle from '../components/AppTitle';
+import {
+  clearQuotaExceeded,
+  inspectQuotaResponse,
+  useQuotaState,
+} from '../lib/quota-state';
 
 interface PublicStudent {
   id: string;
@@ -45,6 +51,7 @@ interface LoginViewProps {
 }
 
 export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewProps) {
+  const { quotaExceeded } = useQuotaState();
   const [activeTab, setActiveTab] = useState<'student' | 'teacher'>('student');
   const [students, setStudents] = useState<PublicStudent[]>([]);
   const [loadingStudents, setLoadingStudents] = useState(true);
@@ -69,7 +76,13 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
           onGateRequired?.();
           return null;
         }
-        return res.ok ? res.json() : null;
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          inspectQuotaResponse(res, data);
+          return null;
+        }
+        clearQuotaExceeded();
+        return data;
       })
       .then((data) => {
         if (!active || !data) return;
@@ -115,16 +128,18 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (res.status === 401 && data.gateRequired) {
           onGateRequired?.();
           return;
         }
+        inspectQuotaResponse(res, data);
         setPinStatus('error');
         setErrorMessage(data.error || 'ログインできませんでした');
         return;
       }
+      clearQuotaExceeded();
 
       setPinStatus('success');
       window.setTimeout(() => {
@@ -167,15 +182,17 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
         }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         if (res.status === 401 && data.gateRequired) {
           onGateRequired?.();
           return;
         }
+        inspectQuotaResponse(res, data);
         setErrorMessage(data.error || 'ログインできませんでした');
         return;
       }
+      clearQuotaExceeded();
 
       onLoginSuccess({
         role: 'teacher',
@@ -197,6 +214,23 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
           variant="hero"
           subtitle="日々の学びを記録し、先生と一緒に育てる学習ノート"
         />
+
+        {quotaExceeded && (
+          <div
+            role="status"
+            className="rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs leading-relaxed text-ink shadow-subtle flex items-start gap-2.5"
+          >
+            <CloudOff size={16} className="text-amber-700 dark:text-amber-300 shrink-0 mt-0.5" />
+            <div>
+              <p className="m-0 font-bold text-amber-900 dark:text-amber-200">
+                データベースの1日の利用上限に達しています
+              </p>
+              <p className="m-0 mt-0.5 text-ink/85">
+                現在、新規ログインが一時停止しています（通常、日本時間の16:00〜17:00頃に自動リセットされます）。すでにログイン済みの端末では一時保存で記録を続けられます。
+              </p>
+            </div>
+          </div>
+        )}
 
         {/* ログインカード */}
         <div className="rounded-3xl border border-line bg-card p-6 sm:p-8 shadow-card space-y-6">

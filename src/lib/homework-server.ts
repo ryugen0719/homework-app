@@ -1,10 +1,21 @@
 import { cert, getApps, initializeApp } from 'firebase-admin/app';
-import { getFirestore } from 'firebase-admin/firestore';
+import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import crypto from 'node:crypto';
 import {
   calculateRangePointsSummary,
   calculateSavePointsBreakdown,
 } from './points';
+import {
+  FirestoreQuotaExceededError,
+  isFirestoreQuotaError,
+  quotaExceededResponse,
+} from './firestore-quota';
+import {
+  getCachedAuth,
+  getCachedTeacherGroupId,
+  setCachedAuth,
+  setCachedTeacherGroupId,
+} from './server-cache';
 
 export type AppRole = 'teacher' | 'student';
 export type StudySession = {
@@ -217,6 +228,9 @@ export async function authenticate(request: Request): Promise<AuthIdentity | nul
     return { role: 'student', studentId: 'default-student', teacherId: 'default-teacher' };
   }
 
+  const cached = getCachedAuth(token);
+  if (cached) return cached;
+
   // 生徒トークンによる個別認証
   try {
     const db = database();
@@ -225,13 +239,196 @@ export async function authenticate(request: Request): Promise<AuthIdentity | nul
       const doc = snapshot.docs[0];
       const data = doc.data();
       if (data.status === 'suspended') return null;
-      return { role: 'student', studentId: doc.id, teacherId: data.teacherId };
+      const identity: AuthIdentity = {
+        role: 'student',
+        studentId: doc.id,
+        teacherId: data.teacherId,
+      };
+      setCachedAuth(token, identity);
+      return identity;
     }
-  } catch {
-    // ignore
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      throw new FirestoreQuotaExceededError();
+    }
+    // ignore non-quota errors
   }
 
   return null;
+}
+
+export async function authenticateOrQuota(request: Request) {
+  try {
+    const auth = await authenticate(request);
+    return { auth, quotaResponse: null };
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) {
+      return { auth: null, quotaResponse: quotaExceededResponse() };
+    }
+    throw error;
+  }
+}
+
+export type GroupLiveEntry = {
+  studentId: string;
+  displayName: string;
+  color: string;
+  icon: string;
+  avatarUrl: string;
+  rankingOptOut: boolean;
+  suspended: boolean;
+  timer: LiveTimerDoc;
+};
+
+export type GroupLiveStateDoc = {
+  version: 1;
+  updatedAt: string;
+  entries: Record<string, GroupLiveEntry>;
+};
+
+export async function resolveTeacherGroupId(
+  db: FirebaseFirestore.Firestore,
+  teacherId = 'default-teacher'
+): Promise<string | null> {
+  const cached = getCachedTeacherGroupId(teacherId);
+  if (cached) return cached;
+
+  const groupsSnapshot = await db
+    .collection('groups')
+    .where('teacherId', '==', teacherId)
+    .limit(1)
+    .get();
+  if (groupsSnapshot.empty) return null;
+
+  const groupId = groupsSnapshot.docs[0].id;
+  setCachedTeacherGroupId(teacherId, groupId);
+  return groupId;
+}
+
+export async function upsertGroupLiveEntry(
+  db: FirebaseFirestore.Firestore,
+  teacherId: string,
+  studentId: string,
+  timer: LiveTimerDoc,
+  profileOverride?: {
+    displayName?: string;
+    color?: string;
+    icon?: string;
+    avatarUrl?: string;
+    rankingOptOut?: boolean;
+    suspended?: boolean;
+  }
+): Promise<void> {
+  const groupId = await resolveTeacherGroupId(db, teacherId || 'default-teacher');
+  if (!groupId) return;
+
+  let displayName = profileOverride?.displayName;
+  let color = profileOverride?.color;
+  let icon = profileOverride?.icon;
+  let avatarUrl = profileOverride?.avatarUrl;
+  let rankingOptOut = profileOverride?.rankingOptOut;
+  let suspended = profileOverride?.suspended;
+
+  if (
+    displayName === undefined ||
+    color === undefined ||
+    icon === undefined ||
+    avatarUrl === undefined ||
+    rankingOptOut === undefined ||
+    suspended === undefined
+  ) {
+    const sDoc = await db.collection('students').doc(studentId).get();
+    const sData = sDoc.exists ? sDoc.data() || {} : {};
+    displayName = displayName ?? ((sData.displayName as string) || (sData.name as string) || '生徒');
+    color = color ?? ((sData.color as string) || DEFAULT_STUDENT_COLORS[0]);
+    icon = icon ?? ((sData.icon as string) || DEFAULT_STUDENT_ICONS[0]);
+    avatarUrl = avatarUrl ?? ((sData.avatarUrl as string) || '');
+    rankingOptOut = rankingOptOut ?? Boolean(sData.rankingOptOut);
+    suspended = suspended ?? sData.status === 'suspended';
+  }
+
+  const nowIso = new Date().toISOString();
+  const entry: GroupLiveEntry = {
+    studentId,
+    displayName: displayName || '生徒',
+    color: color || DEFAULT_STUDENT_COLORS[0],
+    icon: icon || DEFAULT_STUDENT_ICONS[0],
+    avatarUrl: avatarUrl || '',
+    rankingOptOut: Boolean(rankingOptOut),
+    suspended: Boolean(suspended),
+    timer,
+  };
+
+  await db
+    .collection('groups')
+    .doc(groupId)
+    .collection('state')
+    .doc('live')
+    .set(
+      {
+        version: 1,
+        updatedAt: nowIso,
+        entries: {
+          [studentId]: entry,
+        },
+      },
+      { merge: true }
+    );
+}
+
+export async function removeGroupLiveEntry(
+  db: FirebaseFirestore.Firestore,
+  teacherId: string,
+  studentId: string
+): Promise<void> {
+  const groupId = await resolveTeacherGroupId(db, teacherId || 'default-teacher');
+  if (!groupId) return;
+
+  await db
+    .collection('groups')
+    .doc(groupId)
+    .collection('state')
+    .doc('live')
+    .update({
+      [`entries.${studentId}`]: FieldValue.delete(),
+      updatedAt: new Date().toISOString(),
+    })
+    .catch(() => undefined);
+}
+
+export async function syncGroupLiveStudentMeta(
+  db: FirebaseFirestore.Firestore,
+  teacherId: string,
+  studentId: string,
+  patch: Partial<{
+    displayName: string;
+    color: string;
+    icon: string;
+    avatarUrl: string;
+    rankingOptOut: boolean;
+    suspended: boolean;
+  }>
+): Promise<void> {
+  const groupId = await resolveTeacherGroupId(db, teacherId || 'default-teacher');
+  if (!groupId) return;
+
+  const stateRef = db.collection('groups').doc(groupId).collection('state').doc('live');
+  const snap = await stateRef.get().catch(() => null);
+  if (!snap?.exists) return;
+
+  const data = snap.data() as Partial<GroupLiveStateDoc> | undefined;
+  const existing = data?.entries?.[studentId];
+  if (!existing) return;
+
+  const updates: Record<string, unknown> = { updatedAt: new Date().toISOString() };
+  if (patch.displayName !== undefined) updates[`entries.${studentId}.displayName`] = patch.displayName;
+  if (patch.color !== undefined) updates[`entries.${studentId}.color`] = patch.color;
+  if (patch.icon !== undefined) updates[`entries.${studentId}.icon`] = patch.icon;
+  if (patch.avatarUrl !== undefined) updates[`entries.${studentId}.avatarUrl`] = patch.avatarUrl;
+  if (patch.rankingOptOut !== undefined) updates[`entries.${studentId}.rankingOptOut`] = patch.rankingOptOut;
+  if (patch.suspended !== undefined) updates[`entries.${studentId}.suspended`] = patch.suspended;
+
+  await stateRef.update(updates).catch(() => undefined);
 }
 
 export function weekStartFor(date: string) {

@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { upload } from '@vercel/blob/client';
 import { toast } from 'sonner';
 import {
@@ -51,6 +51,29 @@ import { signOutGoogleGate } from '../lib/firebase-client';
 import { useLiveTimer } from '../hooks/useLiveTimer';
 import TeacherReviewModal from '../components/TeacherReviewModal';
 import TeacherPasswordModal from '../components/TeacherPasswordModal';
+import QuotaBanner from '../components/QuotaBanner';
+import {
+  clearQuotaExceeded,
+  inspectQuotaResponse,
+  isQuotaExceededNow,
+  useQuotaState,
+} from '../lib/quota-state';
+import {
+  applyPendingOpsToEntries,
+  compactEnqueueOp,
+  loadEntriesCache,
+  loadPendingOps,
+  loadStudentsCache,
+  makeStorageScope,
+  PendingOp,
+  PendingOpPayload,
+  PendingReviewPayload,
+  PendingSessionDeletePayload,
+  PendingSessionSavePayload,
+  saveEntriesCache,
+  savePendingOps,
+  saveStudentsCache,
+} from '../lib/offline-queue';
 import { formatDuration, formatDurationCompact } from '../lib/format-duration';
 import { calculateSavePointsBreakdown, PHOTO_DAILY_BONUS } from '../lib/points';
 import confetti from 'canvas-confetti';
@@ -351,7 +374,46 @@ export default function Home() {
   const [loadingAll, setLoadingAll] = useState(false);
   const day = selectedDate || today || '';
 
-  const [entries, setEntries] = useState<Record<string, DayEntry>>({});
+  const { quotaExceeded, message: quotaMessage } = useQuotaState();
+  const [baseEntries, setBaseEntries] = useState<Record<string, DayEntry>>({});
+  const [pendingOps, setPendingOps] = useState<PendingOp[]>([]);
+  const pendingOpsRef = useRef<PendingOp[]>([]);
+  const [syncingQueue, setSyncingQueue] = useState(false);
+  const syncingRef = useRef(false);
+  const lastAutoSyncProbeAtRef = useRef(0);
+  const storageScope = token
+    ? makeStorageScope(token, role, role === '先生' ? selectedStudentId : 'self')
+    : '';
+  const storageScopeRef = useRef(storageScope);
+
+  useEffect(() => {
+    pendingOpsRef.current = pendingOps;
+  }, [pendingOps]);
+
+  useEffect(() => {
+    storageScopeRef.current = storageScope;
+  }, [storageScope]);
+
+  const { entries, pendingSessionIds, pendingReviewDates } = useMemo(
+    () => applyPendingOpsToEntries(baseEntries, pendingOps),
+    [baseEntries, pendingOps]
+  );
+
+  // ローカルキャッシュと未同期キューの復元
+  useEffect(() => {
+    if (!storageScope) return;
+    const timerId = window.setTimeout(() => {
+      if (storageScopeRef.current !== storageScope) return;
+      const cached = loadEntriesCache<DayEntry>(storageScope);
+      const savedOps = loadPendingOps(storageScope);
+      if (Object.keys(cached).length > 0) {
+        setBaseEntries((prev) => ({ ...cached, ...prev }));
+      }
+      setPendingOps(savedOps);
+    }, 0);
+    return () => window.clearTimeout(timerId);
+  }, [storageScope]);
+
   const [loadedMonths, setLoadedMonths] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [reviewDrafts, setReviewDrafts] = useState<Record<string, { comment: string }>>({});
@@ -379,15 +441,22 @@ export default function Home() {
         headers: { 'x-app-token': token },
         cache: 'no-store',
       });
-      if (res.ok) {
-        const data = await res.json();
+      const data = await res.json().catch(() => null);
+      if (!res.ok) {
+        inspectQuotaResponse(res, data);
+        return;
+      }
+      if (data) {
+        clearQuotaExceeded();
         if (data.students && Array.isArray(data.students)) {
           setStudents(data.students);
+          saveStudentsCache(token, data.students);
           if (data.students.length > 0 && (!selectedStudentId || !data.students.some((s: StudentInfo) => s.id === selectedStudentId))) {
             setSelectedStudentId(data.students[0].id);
           }
         } else if (data.student) {
           setStudents([data.student]);
+          saveStudentsCache(token, [data.student]);
           setSelectedStudentId(data.student.id);
         }
       }
@@ -399,28 +468,52 @@ export default function Home() {
   useEffect(() => {
     let active = true;
     if (!token) return;
-    fetch('/api/students', {
-      headers: { 'x-app-token': token },
-      cache: 'no-store',
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!active || !data) return;
-        if (data.students && Array.isArray(data.students)) {
-          setStudents(data.students);
-          if (data.students.length > 0 && (!selectedStudentId || !data.students.some((s: StudentInfo) => s.id === selectedStudentId))) {
-            setSelectedStudentId(data.students[0].id);
-          }
-        } else if (data.student) {
-          setStudents([data.student]);
-          setSelectedStudentId(data.student.id);
-        }
+    const cachedStudents = loadStudentsCache<StudentInfo>(token);
+    const hydrateTimer = cachedStudents.length
+      ? window.setTimeout(() => {
+          if (!active) return;
+          setStudents((prev) => (prev.length > 0 ? prev : cachedStudents));
+        }, 0)
+      : undefined;
+
+    if (!isQuotaExceededNow()) {
+      fetch('/api/students', {
+        headers: { 'x-app-token': token },
+        cache: 'no-store',
       })
-      .catch(() => { });
+        .then(async (res) => {
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            inspectQuotaResponse(res, data);
+            return null;
+          }
+          clearQuotaExceeded();
+          return data;
+        })
+        .then((data) => {
+          if (!active || !data) return;
+          if (data.students && Array.isArray(data.students)) {
+            setStudents(data.students);
+            saveStudentsCache(token, data.students);
+            setSelectedStudentId((prev) => {
+              if (data.students.length > 0 && (!prev || !data.students.some((s: StudentInfo) => s.id === prev))) {
+                return data.students[0].id;
+              }
+              return prev;
+            });
+          } else if (data.student) {
+            setStudents([data.student]);
+            saveStudentsCache(token, [data.student]);
+            setSelectedStudentId(data.student.id);
+          }
+        })
+        .catch(() => { });
+    }
     return () => {
       active = false;
+      if (hydrateTimer !== undefined) window.clearTimeout(hydrateTimer);
     };
-  }, [token, selectedStudentId]);
+  }, [token]);
 
   // 選択中の生徒オブジェクト
   const currentStudent = useMemo(() => {
@@ -431,7 +524,8 @@ export default function Home() {
   const handleSelectStudent = (newId: string) => {
     if (newId === selectedStudentId) return;
     setSelectedStudentId(newId);
-    setEntries({});
+    setBaseEntries({});
+    setPendingOps([]);
     setLoadedMonths({});
     setDrafts({});
     setReviewDrafts({});
@@ -590,6 +684,16 @@ export default function Home() {
   useEffect(() => {
     if (!token || !currentMonth) return;
     if (loadedMonths[currentMonth]) return;
+
+    if (quotaExceeded) {
+      const timerId = window.setTimeout(() => {
+        setLoadedMonths((current) =>
+          current[currentMonth] ? current : { ...current, [currentMonth]: true }
+        );
+      }, 0);
+      return () => window.clearTimeout(timerId);
+    }
+
     const controller = new AbortController();
     const query = new URLSearchParams({
       month: currentMonth,
@@ -602,24 +706,46 @@ export default function Home() {
       cache: 'no-store',
     })
       .then(async (response) => {
-        if (!response.ok) throw new Error();
-        return (await response.json()) as { entries?: Record<string, DayEntry> };
+        const data = (await response.json().catch(() => null)) as
+          | { entries?: Record<string, DayEntry>; error?: string; code?: string; quotaExceeded?: boolean }
+          | null;
+        if (!response.ok) {
+          const isQuota = inspectQuotaResponse(response, data);
+          if (isQuota || response.status >= 500) {
+            setLoadedMonths((current) => ({ ...current, [currentMonth]: true }));
+            if (isQuota) {
+              setError('');
+              return null;
+            }
+          }
+          throw new Error();
+        }
+        clearQuotaExceeded();
+        return data;
       })
       .then((data) => {
-        setEntries((current) => ({ ...current, ...(data.entries || {}) }));
+        if (!data) return;
+        setBaseEntries((current) => {
+          const next = { ...current, ...(data.entries || {}) };
+          if (storageScopeRef.current) saveEntriesCache(storageScopeRef.current, next);
+          return next;
+        });
         setLoadedMonths((current) => ({ ...current, [currentMonth]: true }));
         setError('');
       })
       .catch((reason: unknown) => {
         if (!(reason instanceof DOMException && reason.name === 'AbortError')) {
-          setError('記録を読み込めませんでした。通信状況を確認してください。');
+          setLoadedMonths((current) => ({ ...current, [currentMonth]: true }));
+          if (!isQuotaExceededNow()) {
+            setError('記録を読み込めませんでした。通信状況を確認してください（一時保存は利用できます）。');
+          }
         }
       });
     return () => controller.abort();
-  }, [token, currentMonth, loadedMonths, role, selectedStudentId]);
+  }, [token, currentMonth, loadedMonths, role, selectedStudentId, quotaExceeded]);
 
   useEffect(() => {
-    if (role !== '先生' || !token || !today) return;
+    if (role !== '先生' || !token || !today || quotaExceeded) return;
     const controller = new AbortController();
     const query = new URLSearchParams({
       oldestUnreviewed: 'true',
@@ -632,10 +758,21 @@ export default function Home() {
       cache: 'no-store',
     })
       .then(async (response) => {
-        if (!response.ok) throw new Error();
-        return (await response.json()) as { date?: string | null };
+        const data = (await response.json().catch(() => null)) as
+          | { date?: string | null; error?: string; code?: string; quotaExceeded?: boolean }
+          | null;
+        if (!response.ok) {
+          if (inspectQuotaResponse(response, data)) {
+            setTeacherSearchError('');
+            return null;
+          }
+          throw new Error();
+        }
+        return data;
       })
-      .then(({ date }) => {
+      .then((data) => {
+        if (!data) return;
+        const { date } = data;
         if (typeof date === 'string' && !teacherManuallyNavigated.current) {
           setSelectedMonth(date.slice(0, 7));
           setSelectedDate(date);
@@ -644,12 +781,12 @@ export default function Home() {
         setTeacherSearchError('');
       })
       .catch(() => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && !isQuotaExceededNow()) {
           setTeacherSearchError('未確認の学習記録を確認できませんでした。通信状況を確認してください。');
         }
       });
     return () => controller.abort();
-  }, [role, token, today, selectedStudentId]);
+  }, [role, token, today, selectedStudentId, quotaExceeded]);
 
   useEffect(() => {
     if (!hasUnsavedChanges && !saving && !uploading) return;
@@ -690,11 +827,52 @@ export default function Home() {
   }
 
   function updateDay(date: string, patch: Partial<DayEntry>) {
-    setEntries((current) => ({ ...current, [date]: { ...blankEntry(date), ...current[date], ...patch } }));
+    setBaseEntries((current) => {
+      const next = { ...current, [date]: { ...blankEntry(date), ...current[date], ...patch } };
+      if (storageScopeRef.current) saveEntriesCache(storageScopeRef.current, next);
+      return next;
+    });
   }
 
+  const enqueueLocalOp = useCallback(
+    (payload: PendingOpPayload, options?: { createdOffline?: boolean }) => {
+      const scope = storageScopeRef.current;
+      const nextOps = compactEnqueueOp(pendingOpsRef.current, payload, options);
+      pendingOpsRef.current = nextOps;
+      setPendingOps(nextOps);
+      if (scope) savePendingOps(scope, nextOps);
+    },
+    []
+  );
+
+  const removePendingSessionOp = useCallback((sessionId: string) => {
+    const scope = storageScopeRef.current;
+    const nextOps = pendingOpsRef.current.filter(
+      (op) =>
+        !(op.payload.action === 'session-save' && op.payload.id === sessionId) &&
+        !(op.payload.action === 'session-delete' && op.payload.sessionId === sessionId)
+    );
+    if (nextOps.length !== pendingOpsRef.current.length) {
+      pendingOpsRef.current = nextOps;
+      setPendingOps(nextOps);
+      if (scope) savePendingOps(scope, nextOps);
+    }
+  }, []);
+
+  const removePendingReviewOp = useCallback((targetDate: string) => {
+    const scope = storageScopeRef.current;
+    const nextOps = pendingOpsRef.current.filter(
+      (op) => !(op.payload.action === 'review' && op.payload.date === targetDate)
+    );
+    if (nextOps.length !== pendingOpsRef.current.length) {
+      pendingOpsRef.current = nextOps;
+      setPendingOps(nextOps);
+      if (scope) savePendingOps(scope, nextOps);
+    }
+  }, []);
+
   const loadAllData = async () => {
-    if (!token || loadingAll || hasLoadedAll) return;
+    if (!token || loadingAll || hasLoadedAll || isQuotaExceededNow()) return;
     setLoadingAll(true);
     try {
       const query = new URLSearchParams({
@@ -705,10 +883,18 @@ export default function Home() {
         headers: { 'x-app-token': token },
         cache: 'no-store',
       });
-      if (!res.ok) throw new Error();
-      const data = (await res.json()) as { entries?: Record<string, DayEntry> };
-      if (data.entries) {
-        setEntries((current) => ({ ...current, ...data.entries }));
+      const data = (await res.json().catch(() => null)) as { entries?: Record<string, DayEntry>; error?: string; code?: string; quotaExceeded?: boolean } | null;
+      if (!res.ok) {
+        inspectQuotaResponse(res, data);
+        return;
+      }
+      if (data?.entries) {
+        clearQuotaExceeded();
+        setBaseEntries((current) => {
+          const next = { ...current, ...data.entries };
+          if (storageScopeRef.current) saveEntriesCache(storageScopeRef.current, next);
+          return next;
+        });
         setHasLoadedAll(true);
       }
     } catch {
@@ -733,16 +919,225 @@ export default function Home() {
 
   function notify(message: string) { toast.success(message); }
 
-  async function put(payload: Record<string, unknown>) {
-    return fetch('/api/entries', {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json', 'x-app-token': token },
-      body: JSON.stringify({
-        ...payload,
-        ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
-      }),
-    }).catch(() => null);
-  }
+  const sendPut = useCallback(
+    async (payload: Record<string, unknown>): Promise<{
+      ok: boolean;
+      fallbackEligible: boolean;
+      errorMessage?: string;
+    }> => {
+      try {
+        const res = await fetch('/api/entries', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json', 'x-app-token': token },
+          body: JSON.stringify({
+            ...payload,
+            ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          error?: string;
+          code?: string;
+          quotaExceeded?: boolean;
+        } | null;
+        if (!res.ok) {
+          const isQuota = inspectQuotaResponse(res, data);
+          return {
+            ok: false,
+            fallbackEligible: isQuota || res.status >= 500,
+            errorMessage: typeof data?.error === 'string' ? data.error : undefined,
+          };
+        }
+        return { ok: true, fallbackEligible: false };
+      } catch {
+        return { ok: false, fallbackEligible: true };
+      }
+    },
+    [token, role, selectedStudentId]
+  );
+
+  const flushPendingOps = useCallback(
+    async (options: { probeIfEmpty?: boolean; manual?: boolean } = {}) => {
+      if (!token || !storageScope || syncingRef.current) return;
+      syncingRef.current = true;
+      setSyncingQueue(true);
+      const scopeAtStart = storageScope;
+
+      try {
+        const ops = [...pendingOpsRef.current];
+        if (ops.length === 0) {
+          if (options.probeIfEmpty && currentMonth) {
+            try {
+              const query = new URLSearchParams({
+                month: currentMonth,
+                ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
+              });
+              const res = await fetch(`/api/entries?${query.toString()}`, {
+                headers: { 'x-app-token': token },
+                cache: 'no-store',
+              });
+              const data = (await res.json().catch(() => null)) as {
+                entries?: Record<string, DayEntry>;
+                error?: string;
+                code?: string;
+                quotaExceeded?: boolean;
+              } | null;
+              if (!res.ok) {
+                inspectQuotaResponse(res, data);
+                if (options.manual) {
+                  toast.info('まだ利用上限に達しています。時間をおいて再度お試しください。');
+                }
+                return;
+              }
+              if (storageScopeRef.current !== scopeAtStart) return;
+              clearQuotaExceeded();
+              setBaseEntries((current) => {
+                const next = { ...current, ...(data?.entries || {}) };
+                saveEntriesCache(scopeAtStart, next);
+                return next;
+              });
+              setLoadedMonths((current) => ({ ...current, [currentMonth]: true }));
+              setError('');
+              setProfileRefreshKey((k) => k + 1);
+              void live.refresh();
+              toast.success('データベースとの接続が復旧しました');
+            } catch {
+              if (options.manual) {
+                toast.error('接続を確認できませんでした。通信状況をご確認ください。');
+              }
+            }
+          }
+          return;
+        }
+
+        let syncedCount = 0;
+        let remaining = ops;
+
+        for (let i = 0; i < ops.length; i++) {
+          if (storageScopeRef.current !== scopeAtStart) return;
+          const op = ops[i];
+          try {
+            const res = await fetch('/api/entries', {
+              method: 'PUT',
+              headers: { 'content-type': 'application/json', 'x-app-token': token },
+              body: JSON.stringify(op.payload),
+            });
+            const data = (await res.json().catch(() => null)) as {
+              error?: string;
+              code?: string;
+              quotaExceeded?: boolean;
+            } | null;
+
+            const alreadyDeletedOnServer =
+              res.status === 404 && op.payload.action === 'session-delete';
+
+            if (!res.ok && !alreadyDeletedOnServer) {
+              const isQuota = inspectQuotaResponse(res, data);
+              if (isQuota || res.status >= 500) {
+                if (options.manual) {
+                  toast.info(`まだ利用上限に達しているため同期を一時停止しました（残り${ops.length - i}件）`);
+                }
+                break;
+              }
+              if (options.manual) {
+                setError(data?.error || '一部の記録を同期できませんでした');
+              }
+              break;
+            }
+
+            if (storageScopeRef.current !== scopeAtStart) return;
+            syncedCount += 1;
+            remaining = ops.slice(i + 1);
+
+            setBaseEntries((current) => {
+              const applied = applyPendingOpsToEntries(current, [op]);
+              saveEntriesCache(scopeAtStart, applied.entries);
+              return applied.entries;
+            });
+            pendingOpsRef.current = remaining;
+            setPendingOps(remaining);
+            savePendingOps(scopeAtStart, remaining);
+          } catch {
+            if (options.manual) {
+              toast.error('通信エラーのため同期を中断しました（未同期分は保持されています）');
+            }
+            break;
+          }
+        }
+
+        if (storageScopeRef.current !== scopeAtStart) return;
+
+        if (syncedCount > 0 && remaining.length === 0) {
+          clearQuotaExceeded();
+          setError('');
+          if (currentMonth) {
+            const query = new URLSearchParams({
+              month: currentMonth,
+              ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
+            });
+            fetch(`/api/entries?${query.toString()}`, {
+              headers: { 'x-app-token': token },
+              cache: 'no-store',
+            })
+              .then(async (res) => (res.ok ? ((await res.json()) as { entries?: Record<string, DayEntry> }) : null))
+              .then((data) => {
+                if (!data?.entries || storageScopeRef.current !== scopeAtStart) return;
+                setBaseEntries((current) => {
+                  const next = { ...current, ...data.entries };
+                  saveEntriesCache(scopeAtStart, next);
+                  return next;
+                });
+              })
+              .catch(() => undefined);
+          }
+          setProfileRefreshKey((k) => k + 1);
+          void live.refresh();
+          toast.success(`一時保存していた${syncedCount}件の記録をクラウドに同期しました`);
+        } else if (syncedCount > 0) {
+          toast.info(`${syncedCount}件を同期しました（残り${remaining.length}件）`);
+        }
+      } finally {
+        syncingRef.current = false;
+        setSyncingQueue(false);
+      }
+    },
+    [token, storageScope, currentMonth, role, selectedStudentId, live]
+  );
+
+  // オンライン復帰・タブ復帰時の自動同期（上限到達中は最小3分間隔に制御）
+  useEffect(() => {
+    if (!token || !storageScope) return;
+
+    const tryAutoSync = () => {
+      if (pendingOpsRef.current.length === 0) return;
+      const now = Date.now();
+      if (isQuotaExceededNow() && now - lastAutoSyncProbeAtRef.current < 180_000) {
+        return;
+      }
+      lastAutoSyncProbeAtRef.current = now;
+      void flushPendingOps();
+    };
+
+    const initialTimer =
+      pendingOps.length > 0 && !quotaExceeded
+        ? window.setTimeout(tryAutoSync, 400)
+        : undefined;
+
+    const onOnline = () => tryAutoSync();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        tryAutoSync();
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      if (initialTimer !== undefined) window.clearTimeout(initialTimer);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [token, storageScope, pendingOps.length, quotaExceeded, flushPendingOps]);
 
   function startEdit(session: StudySession) {
     const proceed = () => {
@@ -850,20 +1245,20 @@ export default function Home() {
   async function saveSession(): Promise<boolean> {
     const content = draft.content.trim();
     const minutes = draft.minutes.trim() ? Number(draft.minutes) : undefined;
-    if (!dataReady || !canLog || !content) { setError('勉強した内容を入力してください。'); return false; }
+    if ((!dataReady && !quotaExceeded) || !canLog || !content) { setError('勉強した内容を入力してください。'); return false; }
     if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) { setError('学習時間は1〜1440分で入力してください。'); return false; }
     const id = draft.id || crypto.randomUUID();
     const existing = sessions.find((session) => session.id === id);
     const now = new Date().toISOString();
     const isLiveFinish = Boolean(pendingLiveMeta && !existing);
     const next: StudySession = { id, content, ...(minutes ? { minutes } : {}), ...(existing?.evidencePath ? { evidencePath: existing.evidencePath } : {}), createdAt: existing?.createdAt || now, updatedAt: now };
-    setSaving(true); setError('');
-    const response = await put({
+
+    const payload: PendingSessionSavePayload = {
       action: 'session-save',
       date: day,
       id,
       content,
-      ...(minutes ? { minutes } : {}),
+      ...(minutes !== undefined ? { minutes } : {}),
       ...(isLiveFinish && pendingLiveMeta
         ? {
             source: 'live',
@@ -872,12 +1267,55 @@ export default function Home() {
             clearLiveTimer: true,
           }
         : {}),
+      ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
+    };
+
+    const finishOfflineSave = () => {
+      enqueueLocalOp(payload, { createdOffline: !existing });
+      setDrafts((current) => { const nextDrafts = { ...current }; delete nextDrafts[day]; return nextDrafts; });
+      if (isLiveFinish) {
+        setPendingLiveMeta(null);
+        live.clearLocalTimer();
+      }
+      setSaving(false);
+      toast.info('端末に一時保存しました（データベース復旧後に自動同期されます）');
+      return true;
+    };
+
+    setSaving(true); setError('');
+    if (isQuotaExceededNow()) {
+      return finishOfflineSave();
+    }
+
+    const result = await sendPut(payload);
+    if (!result.ok) {
+      if (result.fallbackEligible) {
+        return finishOfflineSave();
+      }
+      setError(result.errorMessage || '記録を保存できませんでした。入力は残っています。もう一度お試しください。');
+      setSaving(false);
+      return false;
+    }
+
+    clearQuotaExceeded();
+    setBaseEntries((current) => {
+      const baseSessions = current[day]?.sessions || [];
+      const existsInBase = baseSessions.some((item) => item.id === id);
+      const updatedSessions = existsInBase
+        ? baseSessions.map((item) => (item.id === id ? next : item))
+        : [...baseSessions, next];
+      const nextMap = {
+        ...current,
+        [day]: { ...blankEntry(day), ...current[day], sessions: updatedSessions },
+      };
+      if (storageScopeRef.current) saveEntriesCache(storageScopeRef.current, nextMap);
+      return nextMap;
     });
-    if (!response?.ok) { setError('記録を保存できませんでした。入力は残っています。もう一度お試しください。'); setSaving(false); return false; }
-    updateDay(day, { sessions: existing ? sessions.map((item) => item.id === id ? next : item) : [...sessions, next] });
+    removePendingSessionOp(id);
     setDrafts((current) => { const nextDrafts = { ...current }; delete nextDrafts[day]; return nextDrafts; });
     if (isLiveFinish) {
       setPendingLiveMeta(null);
+      live.clearLocalTimer();
       void live.refresh();
     }
     setProfileRefreshKey((k) => k + 1);
@@ -897,10 +1335,55 @@ export default function Home() {
       tone: 'danger',
       icon: 'trash',
       onConfirm: async () => {
+        const payload: PendingSessionDeletePayload = {
+          action: 'session-delete',
+          date: day,
+          sessionId: session.id,
+          ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
+        };
+
+        const finishOfflineDelete = () => {
+          enqueueLocalOp(payload);
+          if (draft.id === session.id) {
+            setDrafts((current) => { const next = { ...current }; delete next[day]; return next; });
+          }
+          setSaving(false);
+          playAppSound('erase');
+          toast.info('端末上で削除しました（復旧後にクラウドへ反映されます）');
+        };
+
         setSaving(true); setError('');
-        const response = await put({ action: 'session-delete', date: day, sessionId: session.id });
-        if (!response?.ok) { setError('記録を削除できませんでした。もう一度お試しください。'); setSaving(false); return; }
-        updateDay(day, { sessions: sessions.filter((item) => item.id !== session.id) });
+        if (isQuotaExceededNow()) {
+          finishOfflineDelete();
+          return;
+        }
+
+        const result = await sendPut(payload);
+        if (!result.ok) {
+          if (result.fallbackEligible) {
+            finishOfflineDelete();
+            return;
+          }
+          setError(result.errorMessage || '記録を削除できませんでした。もう一度お試しください。');
+          setSaving(false);
+          return;
+        }
+
+        clearQuotaExceeded();
+        setBaseEntries((current) => {
+          const baseSessions = current[day]?.sessions || [];
+          const nextMap = {
+            ...current,
+            [day]: {
+              ...blankEntry(day),
+              ...current[day],
+              sessions: baseSessions.filter((item) => item.id !== session.id),
+            },
+          };
+          if (storageScopeRef.current) saveEntriesCache(storageScopeRef.current, nextMap);
+          return nextMap;
+        });
+        removePendingSessionOp(session.id);
         if (draft.id === session.id) setDrafts((current) => { const next = { ...current }; delete next[day]; return next; });
         setSaving(false);
         playAppSound('erase');
@@ -911,11 +1394,46 @@ export default function Home() {
 
   async function saveReview(jumpToNext = false): Promise<boolean> {
     const comment = reviewDraft.comment.trim();
-    if (!dataReady || !day || sessions.length === 0) return false;
+    if ((!dataReady && !quotaExceeded) || !day || sessions.length === 0) return false;
+
+    const payload: PendingReviewPayload = {
+      action: 'review',
+      date: day,
+      comment,
+      ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
+    };
+
+    const finishOfflineReview = () => {
+      enqueueLocalOp(payload);
+      setSaving(false);
+      playAppSound('heart');
+      if (jumpToNext && nextUnreviewedDate) {
+        teacherManuallyNavigated.current = true;
+        setSelectedMonth(nextUnreviewedDate.slice(0, 7));
+        setSelectedDate(nextUnreviewedDate);
+      }
+      toast.info('確認を端末に一時保存しました（復旧後に自動同期されます）');
+      return true;
+    };
+
     setSaving(true); setError('');
-    const response = await put({ action: 'review', date: day, comment });
-    if (!response?.ok) { setError('コメントを保存できませんでした。入力は残っています。もう一度お試しください。'); setSaving(false); return false; }
+    if (isQuotaExceededNow()) {
+      return finishOfflineReview();
+    }
+
+    const result = await sendPut(payload);
+    if (!result.ok) {
+      if (result.fallbackEligible) {
+        return finishOfflineReview();
+      }
+      setError(result.errorMessage || 'コメントを保存できませんでした。入力は残っています。もう一度お試しください。');
+      setSaving(false);
+      return false;
+    }
+
+    clearQuotaExceeded();
     updateDay(day, { review: { comment, reviewedAt: new Date().toISOString() } });
+    removePendingReviewOp(day);
     setSaving(false);
     playAppSound('heart');
     if (jumpToNext && nextUnreviewedDate) {
@@ -930,6 +1448,10 @@ export default function Home() {
   }
 
   async function uploadEvidence(session: StudySession, file: File) {
+    if (isQuotaExceededNow() || pendingSessionIds.has(session.id)) {
+      setError('データベース復旧および同期完了後に写真を添付できます。');
+      return;
+    }
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) { setError('JPG・PNG・WebP画像を選択してください。'); return; }
     if (file.size > 5 * 1024 * 1024) { setError('画像サイズは5MB以下にしてください。'); return; }
     const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
@@ -944,10 +1466,24 @@ export default function Home() {
         clientPayload: JSON.stringify({ date: day, sessionId: session.id, studentId: studentPrefix }),
         onUploadProgress: (progress) => setUploadPercent(Math.round(progress.percentage)),
       });
-      const response = await put({ action: 'session-save', date: day, id: session.id, content: session.content, ...(session.minutes ? { minutes: session.minutes } : {}), evidencePath: blob.pathname });
-      if (!response?.ok) throw new Error();
+      const result = await sendPut({ action: 'session-photo', date: day, sessionId: session.id, evidencePath: blob.pathname });
+      if (!result.ok) throw new Error();
       const hadPhotoBefore = sessions.some((item) => Boolean(item.evidencePath));
-      updateDay(day, { sessions: sessions.map((item) => item.id === session.id ? { ...item, evidencePath: blob.pathname } : item) });
+      setBaseEntries((current) => {
+        const baseSessions = current[day]?.sessions || [];
+        const nextMap = {
+          ...current,
+          [day]: {
+            ...blankEntry(day),
+            ...current[day],
+            sessions: baseSessions.map((item) =>
+              item.id === session.id ? { ...item, evidencePath: blob.pathname } : item
+            ),
+          },
+        };
+        if (storageScopeRef.current) saveEntriesCache(storageScopeRef.current, nextMap);
+        return nextMap;
+      });
       if (!hadPhotoBefore && role === '生徒') {
         playAppSound('treasure');
         toast.success(`写真提出ボーナス +${PHOTO_DAILY_BONUS}pt 獲得！`, {
@@ -1127,7 +1663,8 @@ export default function Home() {
         } catch { }
         setAuthOverride({ token: '', role: '生徒' });
         // キャッシュとステートを完全にリセット
-        setEntries({});
+        setBaseEntries({});
+        setPendingOps([]);
         setLoadedMonths({});
         setDrafts({});
         setReviewDrafts({});
@@ -1159,7 +1696,8 @@ export default function Home() {
       );
     } catch { }
     // キャッシュをクリアして新アカウントのデータを確実に再取得
-    setEntries({});
+    setBaseEntries({});
+    setPendingOps([]);
     setLoadedMonths({});
     setDrafts({});
     setReviewDrafts({});
@@ -1319,6 +1857,14 @@ export default function Home() {
           </button>
         </div>
       </header>
+
+      <QuotaBanner
+        quotaExceeded={quotaExceeded}
+        quotaMessage={quotaMessage}
+        pendingCount={pendingOps.length}
+        syncing={syncingQueue}
+        onRetrySync={() => void flushPendingOps({ probeIfEmpty: true, manual: true })}
+      />
 
       {/* 先生用: 1タップ生徒切り替え＋表示モード統合バー */}
       {role === '先生' ? (
@@ -1681,6 +2227,11 @@ export default function Home() {
                             <div className="flex items-center gap-2 text-xs font-bold text-reward-ink">
                               <Check size={13} strokeWidth={3} />
                               <span>確認コメント</span>
+                              {pendingReviewDates.has(day) && (
+                                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                  未同期（端末保存）
+                                </span>
+                              )}
                               <span className="text-[11px] font-normal text-muted font-numbers">
                                 {new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(savedReview.reviewedAt))}
                               </span>
@@ -1735,6 +2286,11 @@ export default function Home() {
                               </span>
                             )}
                             <SubjectBadge content={session.content} />
+                            {pendingSessionIds.has(session.id) && (
+                              <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                未同期（端末保存）
+                              </span>
+                            )}
                           </div>
                           <p className="m-0 text-sm sm:text-[15px] leading-relaxed text-ink whitespace-pre-wrap [overflow-wrap:anywhere] select-text">
                             {session.content}
@@ -1872,6 +2428,11 @@ export default function Home() {
                                 </span>
                               )}
                               <SubjectBadge content={session.content} />
+                              {pendingSessionIds.has(session.id) && (
+                                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                  未同期（端末保存）
+                                </span>
+                              )}
                             </div>
 
                             <div className="flex items-center gap-0.5">
@@ -1879,13 +2440,15 @@ export default function Home() {
                                 <label
                                   className={`relative grid place-items-center rounded-lg text-muted hover:text-ink hover:bg-card-subtle transition-colors cursor-pointer ${
                                     uploading === session.id ? 'h-7 px-1.5 text-primary' : 'size-7'
-                                  } ${!dataReady || Boolean(uploading) || saving ? 'opacity-40 pointer-events-none' : ''}`}
+                                  } ${(!dataReady && !quotaExceeded) || quotaExceeded || pendingSessionIds.has(session.id) || Boolean(uploading) || saving ? 'opacity-40 pointer-events-none' : ''}`}
                                   title={
-                                    uploading === session.id
-                                      ? `送信中 ${uploadPercent}%`
-                                      : session.evidencePath
-                                        ? '写真を変更'
-                                        : '写真を追加'
+                                    quotaExceeded || pendingSessionIds.has(session.id)
+                                      ? 'データベース復旧および同期完了後に写真を添付できます'
+                                      : uploading === session.id
+                                        ? `送信中 ${uploadPercent}%`
+                                        : session.evidencePath
+                                          ? '写真を変更'
+                                          : '写真を追加'
                                   }
                                   aria-label={session.evidencePath ? '写真を変更' : '写真を追加'}
                                 >
@@ -1900,7 +2463,7 @@ export default function Home() {
                                     type="file"
                                     accept="image/jpeg,image/png,image/webp"
                                     className="sr-only"
-                                    disabled={!dataReady || Boolean(uploading) || saving}
+                                    disabled={(!dataReady && !quotaExceeded) || quotaExceeded || pendingSessionIds.has(session.id) || Boolean(uploading) || saving}
                                     onChange={(event) => {
                                       const file = event.target.files?.[0];
                                       event.target.value = '';
@@ -1921,7 +2484,7 @@ export default function Home() {
                               )}
                               <button
                                 type="button"
-                                disabled={!dataReady || saving || Boolean(uploading)}
+                                disabled={(!dataReady && !quotaExceeded) || saving || Boolean(uploading)}
                                 onClick={() => startEdit(session)}
                                 className="grid size-7 place-items-center rounded-lg text-muted hover:text-ink hover:bg-card-subtle transition-colors cursor-pointer disabled:opacity-40"
                                 title="編集"
@@ -1931,7 +2494,7 @@ export default function Home() {
                               </button>
                               <button
                                 type="button"
-                                disabled={!dataReady || saving || Boolean(uploading)}
+                                disabled={(!dataReady && !quotaExceeded) || saving || Boolean(uploading)}
                                 onClick={() => void deleteSession(session)}
                                 className="grid size-7 place-items-center rounded-lg text-muted hover:text-danger hover:bg-error-soft transition-colors cursor-pointer disabled:opacity-40"
                                 title="削除"
@@ -2369,7 +2932,7 @@ export default function Home() {
           reviewedAt={savedReview.reviewedAt}
           hasNextUnreviewed={Boolean(nextUnreviewedDate)}
           saving={saving}
-          disabled={!dataReady}
+          disabled={!dataReady && !quotaExceeded}
           canSave={reviewCanSave}
           error={error}
           onChangeComment={(nextComment) =>
@@ -2405,7 +2968,7 @@ export default function Home() {
           onError={setError}
           error={error}
           saving={saving}
-          disabled={!dataReady || Boolean(uploading)}
+          disabled={(!dataReady && !quotaExceeded) || Boolean(uploading)}
           pointPreview={pointPreview}
         />
       )}

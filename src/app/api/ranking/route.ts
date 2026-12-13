@@ -1,21 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { FieldPath } from 'firebase-admin/firestore';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
 import {
-  authenticate,
+  authenticateOrQuota,
   calculateWeeklyPoints,
   computeLiveTimerState,
   database,
   ensureDefaultStudent,
+  GroupLiveStateDoc,
   LIVE_STALE_HIDE_AFTER_SEC,
   LiveTimerDoc,
   MAX_MEMBERS_PER_GROUP,
   offsetDateJst,
+  resolveTeacherGroupId,
   sessionsFromDay,
+  syncGroupLiveStudentMeta,
   validDate,
   weekStartFor,
 } from '../../../lib/homework-server';
 import { calculateRangePointsSummary } from '../../../lib/points';
+import {
+  getCachedRankingSnapshot,
+  invalidateRankingCache,
+  setCachedRankingSnapshot,
+} from '../../../lib/server-cache';
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -46,7 +55,8 @@ type RankingPeriod =
  * 認可境界: 学習内容、提出写真、先生コメントは絶対に返さない。
  */
 export async function GET(request: NextRequest) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth) return respondError('認証が必要です', 401);
 
   const db = database();
@@ -56,6 +66,7 @@ export async function GET(request: NextRequest) {
   const requestedPeriod = request.nextUrl.searchParams.get('period') as RankingPeriod | null;
   const requestedStart = request.nextUrl.searchParams.get('startDate');
   const requestedEnd = request.nextUrl.searchParams.get('endDate');
+  const includeHistory = request.nextUrl.searchParams.get('includeHistory') === '1';
 
   let period: RankingPeriod = 'this-week';
   let targetWeekStart = currentWeekStart;
@@ -140,15 +151,19 @@ export async function GET(request: NextRequest) {
     }
 
     // デフォルトグループの確認/取得 (先生IDに紐づくグループ)
-    const groupsSnapshot = await db.collection('groups').where('teacherId', '==', teacherId).limit(5).get();
-    let groupId = '';
+    let groupId = (await resolveTeacherGroupId(db, teacherId)) || '';
     let groupData: FirebaseFirestore.DocumentData = {};
 
-    if (!groupsSnapshot.empty) {
-      const doc = groupsSnapshot.docs[0];
-      groupId = doc.id;
-      groupData = doc.data();
-    } else {
+    if (groupId) {
+      const groupDoc = await db.collection('groups').doc(groupId).get();
+      if (groupDoc.exists) {
+        groupData = groupDoc.data() || {};
+      } else {
+        groupId = '';
+      }
+    }
+
+    if (!groupId) {
       // グループがまだ無ければ自動で「クラスレース」グループを1つ作成
       const newGroupId = `group-${crypto.randomBytes(6).toString('hex')}`;
       const inviteCode = crypto.randomBytes(4).toString('hex').toUpperCase();
@@ -176,80 +191,249 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    // メンバー取得
-    const membersSnapshot = await db.collection('groups').doc(groupId).collection('members').get();
-    
-    // 生徒がまだグループメンバーにいなければ、自先生の生徒なら自動参加
-    const members = membersSnapshot.docs.map((doc) => {
-      const d = doc.data() || {};
-      return {
-        studentId: d.studentId || doc.id,
-        teacherId: d.teacherId || '',
-        displayName: d.displayName || '生徒',
-        color: d.color || '#0F6F65',
-        icon: d.icon || 'book',
-        status: d.status || 'active',
-        joinedAt: d.joinedAt || '',
-      };
-    });
-
-    if (auth.role === 'student' && !members.some((m) => m.studentId === auth.studentId)) {
-      const sDoc = await db.collection('students').doc(auth.studentId).get();
-      if (sDoc.exists && members.length < MAX_MEMBERS_PER_GROUP) {
-        const sData = sDoc.data() || {};
-        const newMember = {
-          studentId: auth.studentId,
-          teacherId,
-          displayName: sData.displayName || sData.name || '生徒',
-          color: sData.color || '#0F6F65',
-          icon: sData.icon || 'book',
-          status: 'active',
-          joinedAt: new Date().toISOString(),
-        };
-        await db.collection('groups').doc(groupId).collection('members').doc(auth.studentId).set(newMember);
-        members.push(newMember);
-      }
-    }
-
-    // 各メンバーの集計（Promise.allで完全並列取得）
-    // 履歴一覧（直近8週）も追加クエリなしで同時計算できるよう開始日を十分に確保
-    const earliestHistoryWeek = offsetDateJst(currentWeekStart, -7 * 8);
-    const streakBufferStart = period === 'all' ? '2020-01-01' : offsetDateJst(rangeStart, -14);
-    const historyStartDate = streakBufferStart < earliestHistoryWeek ? streakBufferStart : earliestHistoryWeek;
-    const currentWeekEnd = offsetDateJst(currentWeekStart, 6);
-    const historyEndDate = rangeEnd > currentWeekEnd ? rangeEnd : currentWeekEnd;
-
-    const activeMembers = members.filter((m) => m.status !== 'suspended');
     const nowMs = Date.now();
     const serverNow = new Date(nowMs).toISOString();
+    const cacheKey = `${groupId}:${period}:${rangeStart}:${rangeEnd}:${includeHistory ? '1' : '0'}`;
 
-    const memberHistories = await Promise.all(
-      activeMembers.map(async (member) => {
-        const studentRef = db.collection('students').doc(member.studentId);
-        const daysQuery =
-          period === 'all'
-            ? studentRef.collection('days')
-            : studentRef
-                .collection('days')
-                .where(FieldPath.documentId(), '>=', historyStartDate)
-                .where(FieldPath.documentId(), '<=', historyEndDate);
+    type CachedMemberRow = {
+      studentId: string;
+      displayName: string;
+      color: string;
+      icon: string;
+      avatarUrl: string;
+      isOptedOut: boolean;
+      weekMinutes: number;
+      weekStreakBonus: number;
+      weekPhotoBonus: number;
+      weekLiveBonus: number;
+      weekPoints: number;
+      currentStreak: number;
+      currentMultiplier: number;
+      liveTimerDoc: LiveTimerDoc | null;
+    };
 
-        // 生徒情報・学習日ドキュメント・現在のライブタイマーを同一スナップショットで並列取得
-        const [sDoc, daysSnapshot, timerDoc] = await Promise.all([
-          studentRef.get(),
-          daysQuery.get(),
-          studentRef.collection('liveTimer').doc('current').get(),
-        ]);
+    type CachedRecentWeekRow = {
+      weekStart: string;
+      weekEnd: string;
+      entries: Array<{
+        studentId: string;
+        displayName: string;
+        color: string;
+        avatarUrl: string;
+        weekPoints: number;
+        isOptedOut: boolean;
+      }>;
+    };
 
-        const sData = sDoc.exists ? sDoc.data() || {} : {};
-        const isOptedOut = Boolean(sData.rankingOptOut);
+    type CachedGroupSnapshot = {
+      groupName: string;
+      inviteCode?: string;
+      groupWeeklyGoalMinutes?: unknown;
+      groupWeeklyGoalPoints?: unknown;
+      memberRows: CachedMemberRow[];
+      recentWeekRows?: CachedRecentWeekRow[];
+    };
 
-        // 他の生徒がオプトアウトしている場合はランキングに含めない
-        if (isOptedOut && member.studentId !== currentStudentId) {
-          return null;
+    let snapshot = getCachedRankingSnapshot<CachedGroupSnapshot>(cacheKey);
+
+    if (!snapshot) {
+      // メンバー取得
+      const [membersSnapshot, liveStateSnap] = await Promise.all([
+        db.collection('groups').doc(groupId).collection('members').get(),
+        db.collection('groups').doc(groupId).collection('state').doc('live').get(),
+      ]);
+
+      const hasGroupLiveDoc = liveStateSnap.exists;
+      const groupLiveEntries = hasGroupLiveDoc
+        ? ((liveStateSnap.data() as Partial<GroupLiveStateDoc>)?.entries || {})
+        : {};
+
+      const members = membersSnapshot.docs.map((doc) => {
+        const d = doc.data() || {};
+        return {
+          studentId: d.studentId || doc.id,
+          teacherId: d.teacherId || '',
+          displayName: d.displayName || '生徒',
+          color: d.color || '#0F6F65',
+          icon: d.icon || 'book',
+          status: d.status || 'active',
+          joinedAt: d.joinedAt || '',
+        };
+      });
+
+      if (auth.role === 'student' && !members.some((m) => m.studentId === auth.studentId)) {
+        const sDoc = await db.collection('students').doc(auth.studentId).get();
+        if (sDoc.exists && members.length < MAX_MEMBERS_PER_GROUP) {
+          const sData = sDoc.data() || {};
+          const newMember = {
+            studentId: auth.studentId,
+            teacherId,
+            displayName: sData.displayName || sData.name || '生徒',
+            color: sData.color || '#0F6F65',
+            icon: sData.icon || 'book',
+            status: 'active',
+            joinedAt: new Date().toISOString(),
+          };
+          await db.collection('groups').doc(groupId).collection('members').doc(auth.studentId).set(newMember);
+          members.push(newMember);
         }
+      }
 
-        const isMe = auth.role === 'student' && member.studentId === auth.studentId;
+      // クエリ範囲の最適化（includeHistory=1 の時のみ過去8週まで拡張）
+      const streakBufferStart = period === 'all' ? '2020-01-01' : offsetDateJst(rangeStart, -14);
+      const earliestHistoryWeek = offsetDateJst(currentWeekStart, -7 * 8);
+      const historyStartDate =
+        includeHistory && earliestHistoryWeek < streakBufferStart
+          ? earliestHistoryWeek
+          : streakBufferStart;
+      const currentWeekEnd = offsetDateJst(currentWeekStart, 6);
+      const historyEndDate =
+        includeHistory && currentWeekEnd > rangeEnd ? currentWeekEnd : rangeEnd;
+
+      const activeMembers = members.filter((m) => m.status !== 'suspended');
+
+      const fetchedMembers = await Promise.all(
+        activeMembers.map(async (member) => {
+          const studentRef = db.collection('students').doc(member.studentId);
+          const daysQuery =
+            period === 'all'
+              ? studentRef.collection('days')
+              : studentRef
+                  .collection('days')
+                  .where(FieldPath.documentId(), '>=', historyStartDate)
+                  .where(FieldPath.documentId(), '<=', historyEndDate);
+
+          const [sDoc, daysSnapshot, fallbackTimerDoc] = await Promise.all([
+            studentRef.get(),
+            daysQuery.get(),
+            hasGroupLiveDoc
+              ? Promise.resolve(null)
+              : studentRef.collection('liveTimer').doc('current').get(),
+          ]);
+
+          const sData = sDoc.exists ? sDoc.data() || {} : {};
+          const isOptedOut = Boolean(sData.rankingOptOut);
+          const liveTimerDoc: LiveTimerDoc | null = hasGroupLiveDoc
+            ? groupLiveEntries[member.studentId]?.timer ?? null
+            : fallbackTimerDoc && fallbackTimerDoc.exists
+              ? (fallbackTimerDoc.data() as LiveTimerDoc)
+              : null;
+
+          const history: Record<string, ReturnType<typeof sessionsFromDay>> = {};
+          for (const dayDoc of daysSnapshot.docs) {
+            history[dayDoc.id] = sessionsFromDay(dayDoc.data() || {});
+          }
+
+          if (member.studentId === 'default-student' && Object.keys(history).length === 0) {
+            const oldDaysQuery =
+              period === 'all'
+                ? db.collection('days')
+                : db
+                    .collection('days')
+                    .where(FieldPath.documentId(), '>=', historyStartDate)
+                    .where(FieldPath.documentId(), '<=', historyEndDate);
+            const oldDaysSnapshot = await oldDaysQuery.get();
+            for (const dayDoc of oldDaysSnapshot.docs) {
+              history[dayDoc.id] = sessionsFromDay(dayDoc.data() || {});
+            }
+          }
+
+          const summary = isWeeklyMode
+            ? calculateWeeklyPoints(history, targetWeekStart)
+            : calculateRangePointsSummary(history, rangeStart, rangeEnd);
+
+          return {
+            studentId: member.studentId,
+            displayName: (sData.displayName as string) || member.displayName,
+            color: (sData.color as string) || member.color,
+            icon: (sData.icon as string) || member.icon,
+            avatarUrl: (sData.avatarUrl as string) || '',
+            isOptedOut,
+            weekMinutes: summary.weekMinutes,
+            weekStreakBonus: summary.weekStreakBonus,
+            weekPhotoBonus: summary.weekPhotoBonus,
+            weekLiveBonus: summary.weekLiveBonus,
+            weekPoints: summary.weekPoints,
+            currentStreak: summary.currentStreak,
+            currentMultiplier: summary.currentMultiplier,
+            liveTimerDoc,
+            history,
+          };
+        })
+      );
+
+      const recentWeekRows: CachedRecentWeekRow[] | undefined = includeHistory
+        ? Array.from({ length: 8 }, (_, idx) => {
+            const wStart = offsetDateJst(currentWeekStart, -7 * (idx + 1));
+            const wEnd = offsetDateJst(wStart, 6);
+            return {
+              weekStart: wStart,
+              weekEnd: wEnd,
+              entries: fetchedMembers.map((m) => {
+                const weekSummary = calculateWeeklyPoints(m.history, wStart);
+                return {
+                  studentId: m.studentId,
+                  displayName: m.displayName,
+                  color: m.color,
+                  avatarUrl: m.avatarUrl,
+                  weekPoints: weekSummary.weekPoints,
+                  isOptedOut: m.isOptedOut,
+                };
+              }),
+            };
+          })
+        : undefined;
+
+      snapshot = {
+        groupName: (groupData.name as string) || 'クラスレース',
+        inviteCode: groupData.inviteCode as string | undefined,
+        groupWeeklyGoalMinutes: groupData.weeklyGoalMinutes,
+        groupWeeklyGoalPoints: groupData.weeklyGoalPoints,
+        memberRows: fetchedMembers.map((m) => ({
+          studentId: m.studentId,
+          displayName: m.displayName,
+          color: m.color,
+          icon: m.icon,
+          avatarUrl: m.avatarUrl,
+          isOptedOut: m.isOptedOut,
+          weekMinutes: m.weekMinutes,
+          weekStreakBonus: m.weekStreakBonus,
+          weekPhotoBonus: m.weekPhotoBonus,
+          weekLiveBonus: m.weekLiveBonus,
+          weekPoints: m.weekPoints,
+          currentStreak: m.currentStreak,
+          currentMultiplier: m.currentMultiplier,
+          liveTimerDoc: m.liveTimerDoc,
+        })),
+        recentWeekRows,
+      };
+
+      setCachedRankingSnapshot(cacheKey, snapshot);
+    }
+
+    const assignRanks = <T extends { weekPoints: number }>(list: T[]) => {
+      const sorted = [...list].sort((a, b) => b.weekPoints - a.weekPoints);
+      let currentRank = 1;
+      let prevPoints = -1;
+      return sorted.map((m, index) => {
+        if (index === 0) {
+          currentRank = 1;
+          prevPoints = m.weekPoints;
+        } else if (m.weekPoints < prevPoints) {
+          currentRank = index + 1;
+          prevPoints = m.weekPoints;
+        }
+        return { ...m, rank: currentRank };
+      });
+    };
+
+    const visibleMembers = snapshot.memberRows.filter(
+      (m) => !m.isOptedOut || m.studentId === currentStudentId
+    );
+
+    const rankedMembers = assignRanks(
+      visibleMembers.map((m) => {
+        const isMe = auth.role === 'student' && m.studentId === auth.studentId;
         let liveTimer: {
           status: 'running' | 'paused';
           elapsedSec: number;
@@ -260,8 +444,8 @@ export async function GET(request: NextRequest) {
           isCapped: boolean;
         } | null = null;
 
-        if (timerDoc.exists) {
-          const state = computeLiveTimerState(timerDoc.data() as LiveTimerDoc, nowMs);
+        if (m.liveTimerDoc) {
+          const state = computeLiveTimerState(m.liveTimerDoc, nowMs);
           let hideStale = false;
           if (!isMe && state.isStale) {
             const hbMs = Date.parse(state.lastHeartbeatAt || state.startedAt);
@@ -282,164 +466,90 @@ export async function GET(request: NextRequest) {
           }
         }
 
-        const history: Record<string, ReturnType<typeof sessionsFromDay>> = {};
-        for (const dayDoc of daysSnapshot.docs) {
-          history[dayDoc.id] = sessionsFromDay(dayDoc.data() || {});
-        }
-
-        // default-student かつ新コレクションが空の場合のみ旧コレクションへフォールバック
-        if (member.studentId === 'default-student' && Object.keys(history).length === 0) {
-          const oldDaysQuery =
-            period === 'all'
-              ? db.collection('days')
-              : db
-                  .collection('days')
-                  .where(FieldPath.documentId(), '>=', historyStartDate)
-                  .where(FieldPath.documentId(), '<=', historyEndDate);
-          const oldDaysSnapshot = await oldDaysQuery.get();
-          for (const dayDoc of oldDaysSnapshot.docs) {
-            history[dayDoc.id] = sessionsFromDay(dayDoc.data() || {});
-          }
-        }
-
-        return {
-          studentId: member.studentId,
-          displayName: (sData.displayName as string) || member.displayName,
-          color: (sData.color as string) || member.color,
-          icon: (sData.icon as string) || member.icon,
-          avatarUrl: (sData.avatarUrl as string) || '',
-          isMe,
-          isOptedOut,
-          liveTimer,
-          history,
-        };
-      })
-    );
-
-    const validMembers = memberHistories.filter((item): item is NonNullable<typeof item> => item !== null);
-
-    const assignRanks = <T extends { weekPoints: number }>(list: T[]) => {
-      const sorted = [...list].sort((a, b) => b.weekPoints - a.weekPoints);
-      let currentRank = 1;
-      let prevPoints = -1;
-      return sorted.map((m, index) => {
-        if (index === 0) {
-          currentRank = 1;
-          prevPoints = m.weekPoints;
-        } else if (m.weekPoints < prevPoints) {
-          currentRank = index + 1;
-          prevPoints = m.weekPoints;
-        }
-        return { ...m, rank: currentRank };
-      });
-    };
-
-    const computeWeekRanking = (weekStart: string) => {
-      const list = validMembers.map((m) => {
-        const pointsSummary = calculateWeeklyPoints(m.history, weekStart);
         return {
           studentId: m.studentId,
           displayName: m.displayName,
           color: m.color,
           icon: m.icon,
           avatarUrl: m.avatarUrl,
-          weekMinutes: pointsSummary.weekMinutes,
-          weekStreakBonus: pointsSummary.weekStreakBonus,
-          weekPhotoBonus: pointsSummary.weekPhotoBonus,
-          weekLiveBonus: pointsSummary.weekLiveBonus,
-          weekPoints: pointsSummary.weekPoints,
-          currentStreak: pointsSummary.currentStreak,
-          currentMultiplier: pointsSummary.currentMultiplier,
-          isMe: m.isMe,
+          weekMinutes: m.weekMinutes,
+          weekStreakBonus: m.weekStreakBonus,
+          weekPhotoBonus: m.weekPhotoBonus,
+          weekLiveBonus: m.weekLiveBonus,
+          weekPoints: m.weekPoints,
+          currentStreak: m.currentStreak,
+          currentMultiplier: m.currentMultiplier,
+          isMe,
           isOptedOut: m.isOptedOut,
-          liveTimer: m.liveTimer,
+          liveTimer,
         };
-      });
-      return assignRanks(list);
-    };
-
-    const rankedMembers = isWeeklyMode
-      ? computeWeekRanking(targetWeekStart)
-      : assignRanks(
-          validMembers.map((m) => {
-            const summary = calculateRangePointsSummary(m.history, rangeStart, rangeEnd);
-            return {
-              studentId: m.studentId,
-              displayName: m.displayName,
-              color: m.color,
-              icon: m.icon,
-              avatarUrl: m.avatarUrl,
-              weekMinutes: summary.weekMinutes,
-              weekStreakBonus: summary.weekStreakBonus,
-              weekPhotoBonus: summary.weekPhotoBonus,
-              weekLiveBonus: summary.weekLiveBonus,
-              weekPoints: summary.weekPoints,
-              currentStreak: summary.currentStreak,
-              currentMultiplier: summary.currentMultiplier,
-              isMe: m.isMe,
-              isOptedOut: m.isOptedOut,
-              liveTimer: m.liveTimer,
-            };
-          })
-        );
+      })
+    );
 
     const topPoints = rankedMembers.length > 0 ? Math.max(...rankedMembers.map((m) => m.weekPoints), 0) : 0;
     const maxPoints = topPoints <= 100 ? 100 : Math.ceil(topPoints / 50) * 50;
 
-    // 過去8週分のレース履歴サマリー
-    const recentWeeks = Array.from({ length: 8 }, (_, idx) => {
-      const wStart = offsetDateJst(currentWeekStart, -7 * (idx + 1));
-      const wEnd = offsetDateJst(wStart, 6);
-      const weekRanking = computeWeekRanking(wStart);
-      const totalPoints = weekRanking.reduce((sum, m) => sum + m.weekPoints, 0);
-      const top = weekRanking[0] && weekRanking[0].weekPoints > 0 ? weekRanking[0] : null;
-      const tiedWinners = top
-        ? weekRanking.filter((m) => m.rank === 1 && m.weekPoints === top.weekPoints).length > 1
-        : false;
-      const me = weekRanking.find((m) => m.isMe);
-      const myTied =
-        me && me.weekPoints > 0
-          ? weekRanking.filter((m) => m.rank === me.rank).length > 1
-          : false;
-      return {
-        weekStart: wStart,
-        weekEnd: wEnd,
-        totalPoints,
-        participantCount: weekRanking.length,
-        winner: top
-          ? {
-              studentId: top.studentId,
-              displayName: top.displayName,
-              color: top.color,
-              avatarUrl: top.avatarUrl,
-              weekPoints: top.weekPoints,
-              isTied: tiedWinners,
-            }
-          : null,
-        myRank: me && me.weekPoints > 0 ? me.rank : undefined,
-        myPoints: me ? me.weekPoints : undefined,
-        myTied,
-      };
-    });
+    const recentWeeks = snapshot.recentWeekRows
+      ? snapshot.recentWeekRows.map((row) => {
+          const weekVisible = row.entries.filter(
+            (e) => !e.isOptedOut || e.studentId === currentStudentId
+          );
+          const weekRanking = assignRanks(
+            weekVisible.map((e) => ({
+              ...e,
+              isMe: auth.role === 'student' && e.studentId === auth.studentId,
+            }))
+          );
+          const totalPoints = weekRanking.reduce((sum, m) => sum + m.weekPoints, 0);
+          const top = weekRanking[0] && weekRanking[0].weekPoints > 0 ? weekRanking[0] : null;
+          const tiedWinners = top
+            ? weekRanking.filter((m) => m.rank === 1 && m.weekPoints === top.weekPoints).length > 1
+            : false;
+          const me = weekRanking.find((m) => m.isMe);
+          const myTied =
+            me && me.weekPoints > 0
+              ? weekRanking.filter((m) => m.rank === me.rank).length > 1
+              : false;
+          return {
+            weekStart: row.weekStart,
+            weekEnd: row.weekEnd,
+            totalPoints,
+            participantCount: weekRanking.length,
+            winner: top
+              ? {
+                  studentId: top.studentId,
+                  displayName: top.displayName,
+                  color: top.color,
+                  avatarUrl: top.avatarUrl,
+                  weekPoints: top.weekPoints,
+                  isTied: tiedWinners,
+                }
+              : null,
+            myRank: me && me.weekPoints > 0 ? me.rank : undefined,
+            myPoints: me ? me.weekPoints : undefined,
+            myTied,
+          };
+        })
+      : undefined;
 
     const parseGoal = (raw: unknown, min: number, max: number): number | null =>
       typeof raw === 'number' && Number.isInteger(raw) && raw >= min && raw <= max ? raw : null;
 
     const weeklyGoalMinutes =
       parseGoal(userGoalMinutesRaw, 30, 1800) ??
-      parseGoal(groupData.weeklyGoalMinutes, 30, 1800) ??
+      parseGoal(snapshot.groupWeeklyGoalMinutes, 30, 1800) ??
       120;
     const weeklyGoalPoints =
       parseGoal(userGoalPointsRaw, 30, 2000) ??
-      parseGoal(groupData.weeklyGoalPoints, 30, 2000) ??
+      parseGoal(snapshot.groupWeeklyGoalPoints, 30, 2000) ??
       100;
 
     return json({
       serverNow,
       group: {
         id: groupId,
-        name: groupData.name || 'クラスレース',
-        inviteCode: auth.role === 'teacher' ? groupData.inviteCode : undefined,
+        name: snapshot.groupName,
+        inviteCode: auth.role === 'teacher' ? snapshot.inviteCode : undefined,
         weeklyGoalMinutes,
         weeklyGoalPoints,
       },
@@ -452,7 +562,7 @@ export async function GET(request: NextRequest) {
       isCurrentWeek,
       maxPoints,
       members: rankedMembers,
-      recentWeeks,
+      ...(recentWeeks !== undefined ? { recentWeeks } : {}),
       currentUser: {
         role: auth.role,
         studentId: currentStudentId,
@@ -462,6 +572,7 @@ export async function GET(request: NextRequest) {
       },
     });
   } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respondError('ランキングを取得できませんでした: ' + (error instanceof Error ? error.message : 'Unknown error'), 500);
   }
 }
@@ -473,7 +584,8 @@ export async function GET(request: NextRequest) {
  * - toggle-opt-out: 生徒本人のランキングオプトアウト切り替え
  */
 export async function POST(request: NextRequest) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth) return respondError('認証が必要です', 401);
 
   const db = database();
@@ -486,111 +598,123 @@ export async function POST(request: NextRequest) {
 
   const action = typeof body.action === 'string' ? body.action : '';
 
-  // 1. オプトアウト切り替え (生徒本人のみ)
-  if (action === 'toggle-opt-out') {
-    if (auth.role !== 'student') return respondError('生徒のみ変更できます', 403);
-    const optOut = Boolean(body.optOut);
-    await db.collection('students').doc(auth.studentId).update({
-      rankingOptOut: optOut,
-      updatedAt: new Date().toISOString(),
-    });
-    return json({ success: true, rankingOptOut: optOut });
-  }
-
-  // 2. 招待コードで参加
-  if (action === 'join-group') {
-    const inviteCode = typeof body.inviteCode === 'string' ? body.inviteCode.trim().toUpperCase() : '';
-    if (!inviteCode) return respondError('招待コードを入力してください', 400);
-
-    const groupQuery = await db.collection('groups').where('inviteCode', '==', inviteCode).limit(1).get();
-    if (groupQuery.empty) return respondError('招待コードが見つかりません', 404);
-
-    const targetGroup = groupQuery.docs[0];
-    const groupId = targetGroup.id;
-
-    // メンバー数チェック
-    const membersSnap = await db.collection('groups').doc(groupId).collection('members').get();
-    if (membersSnap.size >= MAX_MEMBERS_PER_GROUP) {
-      return respondError(`グループの定員（最大${MAX_MEMBERS_PER_GROUP}人）に達しています`, 400);
+  try {
+    // 1. オプトアウト切り替え (生徒本人のみ)
+    if (action === 'toggle-opt-out') {
+      if (auth.role !== 'student') return respondError('生徒のみ変更できます', 403);
+      const optOut = Boolean(body.optOut);
+      await db.collection('students').doc(auth.studentId).update({
+        rankingOptOut: optOut,
+        updatedAt: new Date().toISOString(),
+      });
+      await syncGroupLiveStudentMeta(db, auth.teacherId || 'default-teacher', auth.studentId, {
+        rankingOptOut: optOut,
+      });
+      invalidateRankingCache();
+      return json({ success: true, rankingOptOut: optOut });
     }
 
-    const studentId = auth.role === 'student' ? auth.studentId : typeof body.studentId === 'string' ? body.studentId : '';
-    if (!studentId) return respondError('対象の生徒IDが指定されていません', 400);
+    // 2. 招待コードで参加
+    if (action === 'join-group') {
+      const inviteCode = typeof body.inviteCode === 'string' ? body.inviteCode.trim().toUpperCase() : '';
+      if (!inviteCode) return respondError('招待コードを入力してください', 400);
 
-    const studentDoc = await db.collection('students').doc(studentId).get();
-    if (!studentDoc.exists) return respondError('生徒が見つかりません', 404);
-    const studentData = studentDoc.data() || {};
+      const groupQuery = await db.collection('groups').where('inviteCode', '==', inviteCode).limit(1).get();
+      if (groupQuery.empty) return respondError('招待コードが見つかりません', 404);
 
-    await db.collection('groups').doc(groupId).collection('members').doc(studentId).set({
-      studentId,
-      teacherId: studentData.teacherId || 'default-teacher',
-      displayName: studentData.displayName || studentData.name || '生徒',
-      color: studentData.color || '#0F6F65',
-      icon: studentData.icon || 'book',
-      status: 'active',
-      joinedAt: new Date().toISOString(),
-    });
+      const targetGroup = groupQuery.docs[0];
+      const groupId = targetGroup.id;
 
-    return json({ success: true, groupId });
-  }
-
-  // 3. 新規グループ作成（先生のみ）
-  if (action === 'create-group') {
-    if (auth.role !== 'teacher') return respondError('先生のみグループを作成できます', 403);
-    const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : '新しいレースグループ';
-    const newGroupId = `group-${crypto.randomBytes(6).toString('hex')}`;
-    const inviteCode = crypto.randomBytes(4).toString('hex').toUpperCase();
-
-    const newGroupData = {
-      name,
-      teacherId: auth.teacherId,
-      inviteCode,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-    };
-
-    await db.collection('groups').doc(newGroupId).set(newGroupData);
-    return json({ success: true, group: { id: newGroupId, ...newGroupData } });
-  }
-
-  // 4. 個人の週間目標（時間・ポイント）を更新
-  if (action === 'update-goal') {
-    const updates: Record<string, unknown> = {
-      updatedAt: new Date().toISOString(),
-    };
-
-    if (body.weeklyGoalMinutes !== undefined) {
-      const mins = Number(body.weeklyGoalMinutes);
-      if (!Number.isInteger(mins) || mins < 30 || mins > 1800) {
-        return respondError('目標時間は30分〜30時間（1800分）の範囲で指定してください', 400);
+      // メンバー数チェック
+      const membersSnap = await db.collection('groups').doc(groupId).collection('members').get();
+      if (membersSnap.size >= MAX_MEMBERS_PER_GROUP) {
+        return respondError(`グループの定員（最大${MAX_MEMBERS_PER_GROUP}人）に達しています`, 400);
       }
-      updates.weeklyGoalMinutes = mins;
+
+      const studentId = auth.role === 'student' ? auth.studentId : typeof body.studentId === 'string' ? body.studentId : '';
+      if (!studentId) return respondError('対象の生徒IDが指定されていません', 400);
+
+      const studentDoc = await db.collection('students').doc(studentId).get();
+      if (!studentDoc.exists) return respondError('生徒が見つかりません', 404);
+      const studentData = studentDoc.data() || {};
+
+      await db.collection('groups').doc(groupId).collection('members').doc(studentId).set({
+        studentId,
+        teacherId: studentData.teacherId || 'default-teacher',
+        displayName: studentData.displayName || studentData.name || '生徒',
+        color: studentData.color || '#0F6F65',
+        icon: studentData.icon || 'book',
+        status: 'active',
+        joinedAt: new Date().toISOString(),
+      });
+
+      invalidateRankingCache();
+      return json({ success: true, groupId });
     }
 
-    if (body.weeklyGoalPoints !== undefined) {
-      const pts = Number(body.weeklyGoalPoints);
-      if (!Number.isInteger(pts) || pts < 30 || pts > 2000) {
-        return respondError('目標ポイントは30〜2000ptの範囲で指定してください', 400);
+    // 3. 新規グループ作成（先生のみ）
+    if (action === 'create-group') {
+      if (auth.role !== 'teacher') return respondError('先生のみグループを作成できます', 403);
+      const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : '新しいレースグループ';
+      const newGroupId = `group-${crypto.randomBytes(6).toString('hex')}`;
+      const inviteCode = crypto.randomBytes(4).toString('hex').toUpperCase();
+
+      const newGroupData = {
+        name,
+        teacherId: auth.teacherId,
+        inviteCode,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      await db.collection('groups').doc(newGroupId).set(newGroupData);
+      invalidateRankingCache();
+      return json({ success: true, group: { id: newGroupId, ...newGroupData } });
+    }
+
+    // 4. 個人の週間目標（時間・ポイント）を更新
+    if (action === 'update-goal') {
+      const updates: Record<string, unknown> = {
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (body.weeklyGoalMinutes !== undefined) {
+        const mins = Number(body.weeklyGoalMinutes);
+        if (!Number.isInteger(mins) || mins < 30 || mins > 1800) {
+          return respondError('目標時間は30分〜30時間（1800分）の範囲で指定してください', 400);
+        }
+        updates.weeklyGoalMinutes = mins;
       }
-      updates.weeklyGoalPoints = pts;
+
+      if (body.weeklyGoalPoints !== undefined) {
+        const pts = Number(body.weeklyGoalPoints);
+        if (!Number.isInteger(pts) || pts < 30 || pts > 2000) {
+          return respondError('目標ポイントは30〜2000ptの範囲で指定してください', 400);
+        }
+        updates.weeklyGoalPoints = pts;
+      }
+
+      if (updates.weeklyGoalMinutes === undefined && updates.weeklyGoalPoints === undefined) {
+        return respondError('変更する目標値を指定してください', 400);
+      }
+
+      const targetRef =
+        auth.role === 'student'
+          ? db.collection('students').doc(auth.studentId)
+          : db.collection('settings').doc('teacher');
+      await targetRef.set(updates, { merge: true });
+
+      invalidateRankingCache();
+      return json({
+        success: true,
+        weeklyGoalMinutes: updates.weeklyGoalMinutes,
+        weeklyGoalPoints: updates.weeklyGoalPoints,
+      });
     }
 
-    if (updates.weeklyGoalMinutes === undefined && updates.weeklyGoalPoints === undefined) {
-      return respondError('変更する目標値を指定してください', 400);
-    }
-
-    const targetRef =
-      auth.role === 'student'
-        ? db.collection('students').doc(auth.studentId)
-        : db.collection('settings').doc('teacher');
-    await targetRef.set(updates, { merge: true });
-
-    return json({
-      success: true,
-      weeklyGoalMinutes: updates.weeklyGoalMinutes,
-      weeklyGoalPoints: updates.weeklyGoalPoints,
-    });
+    return respondError('不明な操作です', 400);
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
+    return respondError('操作に失敗しました', 503);
   }
-
-  return respondError('不明な操作です', 400);
 }

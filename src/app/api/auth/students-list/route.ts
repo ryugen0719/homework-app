@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import { database, ensureDefaultStudent } from '../../../../lib/homework-server';
 import { verifyGateRequest } from '../../../../lib/google-gate';
 
@@ -37,7 +38,8 @@ export async function GET(request: Request) {
     }).sort((a, b) => a.displayName.localeCompare(b.displayName, 'ja'));
 
     return json({ students });
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return json({ students: [] });
   }
 }

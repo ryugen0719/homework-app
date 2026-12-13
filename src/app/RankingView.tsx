@@ -33,6 +33,12 @@ import RaceFullscreenOverlay from '../components/RaceFullscreenOverlay';
 import { playAppSound } from '../components/sounds';
 import { formatDuration } from '../lib/format-duration';
 import {
+  clearQuotaExceeded,
+  inspectQuotaResponse,
+  isQuotaExceededNow,
+  useQuotaState,
+} from '../lib/quota-state';
+import {
   computeInterpolatedSec,
   formatJstClockTime,
   formatTimerClock,
@@ -259,6 +265,8 @@ function computeTrackScale(
 
 // クエリ単位の簡易メモリキャッシュ
 const rankingCache = new Map<string, RankingData>();
+// トークン単位の過去8週履歴キャッシュ（2回目以降の再読込で過去週クエリを省略）
+const recentWeeksCache = new Map<string, RecentWeekSummary[]>();
 
 function SummaryCardSkeleton() {
   return (
@@ -430,6 +438,7 @@ export default function RankingView({
   }, [detailWeekStart, period, customStart, customEnd]);
 
   const cacheKey = `${token}:${queryString || 'current'}`;
+  const { quotaExceeded } = useQuotaState();
   const [fetched, setFetched] = useState<{ key: string; data: RankingData } | null>(() => {
     const cached = rankingCache.get(cacheKey);
     return cached ? { key: cacheKey, data: cached } : null;
@@ -447,6 +456,7 @@ export default function RankingView({
   const [rankDelta, setRankDelta] = useState<number>(0);
   const prevRankRef = useRef<{ key: string; rank: number } | null>(null);
   const requestSeqRef = useRef<number>(0);
+  const lastFetchedAtRef = useRef<number>(0);
   const [tickNow, setTickNow] = useState<number>(0);
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
 
@@ -458,11 +468,18 @@ export default function RankingView({
   const cachedForKey = rankingCache.get(cacheKey) ?? null;
   const currentData = fetched?.key === cacheKey ? fetched.data : cachedForKey;
   const displayData = currentData ?? fetched?.data ?? null;
-  const isInitialLoading = !displayData && !error;
-  const isPeriodLoading = !currentData && Boolean(displayData) && !error;
+  const isInitialLoading = !displayData && !error && !quotaExceeded;
+  const isPeriodLoading = !currentData && Boolean(displayData) && !error && !quotaExceeded;
   const loading = isRefreshing || isInitialLoading || isPeriodLoading;
 
-  const buildUrl = (qs: string) => (qs ? `/api/ranking?${qs}` : '/api/ranking');
+  const buildUrl = (qs: string, includeHistory: boolean) => {
+    const params = new URLSearchParams(qs);
+    if (includeHistory) {
+      params.set('includeHistory', '1');
+    }
+    const str = params.toString();
+    return str ? `/api/ranking?${str}` : '/api/ranking';
+  };
 
   const todayStr = todayJstStr();
   const isDetailView = Boolean(detailWeekStart);
@@ -476,28 +493,51 @@ export default function RankingView({
 
   // 単一スナップショット取得（古いレスポンスはシーケンス番号で破棄）
   const loadSnapshot = useCallback(
-    async (options: { showError?: boolean; signal?: AbortSignal } = {}) => {
+    async (options: { showError?: boolean; force?: boolean; signal?: AbortSignal } = {}) => {
       if (!token) return;
+      if (isQuotaExceededNow() && !options.force) return;
       const reqSeq = ++requestSeqRef.current;
+      const cachedHistory = recentWeeksCache.get(token);
+      const needsHistory = !cachedHistory || Boolean(options.force);
       try {
-        const res = await fetch(buildUrl(queryString), {
+        const res = await fetch(buildUrl(queryString, needsHistory), {
           headers: { 'x-app-token': token },
           cache: 'no-store',
           signal: options.signal,
         });
+        const rawJson = (await res.json().catch(() => null)) as
+          | (RankingData & { error?: string; code?: string; quotaExceeded?: boolean })
+          | null;
         if (!res.ok) {
-          throw new Error('ランキングの取得に失敗しました');
+          const isQuota = inspectQuotaResponse(res, rawJson);
+          if (isQuota) {
+            if (reqSeq === requestSeqRef.current) {
+              setError('データベースの利用上限に達しているため、レースの更新を一時停止しています。');
+            }
+            return;
+          }
+          throw new Error((rawJson && typeof rawJson.error === 'string' && rawJson.error) || 'ランキングの取得に失敗しました');
         }
-        const json: RankingData = await res.json();
-        if (reqSeq !== requestSeqRef.current) return;
-        if (json.serverNow) {
-          const parsed = Date.parse(json.serverNow);
+        if (!rawJson || reqSeq !== requestSeqRef.current) return;
+        clearQuotaExceeded();
+        lastFetchedAtRef.current = Date.now();
+
+        if (Array.isArray(rawJson.recentWeeks)) {
+          recentWeeksCache.set(token, rawJson.recentWeeks);
+        }
+        const mergedJson: RankingData = {
+          ...rawJson,
+          recentWeeks: rawJson.recentWeeks ?? cachedHistory ?? [],
+        };
+
+        if (mergedJson.serverNow) {
+          const parsed = Date.parse(mergedJson.serverNow);
           if (!Number.isNaN(parsed)) {
             setServerOffsetMs(parsed - Date.now());
           }
         }
-        rankingCache.set(cacheKey, json);
-        setFetched({ key: cacheKey, data: json });
+        rankingCache.set(cacheKey, mergedJson);
+        setFetched({ key: cacheKey, data: mergedJson });
         setTickNow(Date.now());
         setError('');
       } catch (e) {
@@ -514,14 +554,15 @@ export default function RankingView({
     setIsRefreshing(true);
     setError('');
     try {
-      await loadSnapshot({ showError: true });
+      await loadSnapshot({ showError: true, force: true });
     } finally {
       setIsRefreshing(false);
     }
   }, [loadSnapshot]);
 
-  // 初回・期間変更・自分の記録保存・誰かのライブ状態変化時に即時同期
+  // 初回・期間変更・自分の記録保存・誰かのライブ状態変化時に同期
   useEffect(() => {
+    if (quotaExceeded) return;
     const controller = new AbortController();
     const timerId = window.setTimeout(() => {
       void loadSnapshot({ signal: controller.signal });
@@ -530,20 +571,23 @@ export default function RankingView({
       window.clearTimeout(timerId);
       controller.abort();
     };
-  }, [loadSnapshot, refreshKey, liveSignature]);
+  }, [loadSnapshot, refreshKey, liveSignature, quotaExceeded]);
 
-  // ライブ対象期間を表示中は15秒ごとにサイレント同期（他メンバーの手動記録や終了も自動反映）
+  // 低頻度（180秒ごと）＋ タブ復帰時の安全網同期（上限到達時は完全停止）
   useEffect(() => {
-    if (!isLiveEligible || !token) return;
+    if (!isLiveEligible || !token || quotaExceeded) return;
 
     const pollId = window.setInterval(() => {
+      if (isQuotaExceededNow()) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       void loadSnapshot();
-    }, 15000);
+    }, 180_000);
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        void loadSnapshot();
+      if (document.visibilityState === 'visible' && !isQuotaExceededNow()) {
+        if (Date.now() - lastFetchedAtRef.current >= 30_000) {
+          void loadSnapshot();
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -552,7 +596,7 @@ export default function RankingView({
       window.clearInterval(pollId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [isLiveEligible, token, loadSnapshot]);
+  }, [isLiveEligible, token, quotaExceeded, loadSnapshot]);
 
   // スナップショット内に勉強中メンバーがいれば1秒ごとにローカル補間を更新
   const hasAnyRunningInSnapshot = useMemo(() => {
@@ -655,9 +699,10 @@ export default function RankingView({
           inviteCode: joinCode.trim().toUpperCase(),
         }),
       });
-      const resJson = await res.json();
+      const resJson = (await res.json().catch(() => null)) as { error?: string; code?: string; quotaExceeded?: boolean } | null;
       if (!res.ok) {
-        setJoinMessage(resJson.error || '参加に失敗しました');
+        inspectQuotaResponse(res, resJson);
+        setJoinMessage(resJson?.error || '参加に失敗しました');
         return;
       }
       setJoinCode('');
@@ -681,7 +726,9 @@ export default function RankingView({
   if (!displayData) {
     return (
       <div className="rounded-2xl bg-card p-8 text-center my-6 shadow-card">
-        <p className="text-danger text-sm mb-4">{error || 'データを読み込めませんでした'}</p>
+        <p className="text-danger text-sm mb-4">
+          {error || (quotaExceeded ? 'データベースの利用上限に達しているため、レースの更新を一時停止しています。' : 'データを読み込めませんでした')}
+        </p>
         <button
           type="button"
           onClick={() => void fetchRanking()}
@@ -749,9 +796,10 @@ export default function RankingView({
           weeklyGoalPoints: pts,
         }),
       });
-      const json = await res.json();
+      const json = (await res.json().catch(() => null)) as { error?: string; code?: string; quotaExceeded?: boolean } | null;
       if (!res.ok) {
-        setGoalError(json.error || '目標の保存に失敗しました');
+        inspectQuotaResponse(res, json);
+        setGoalError(json?.error || '目標の保存に失敗しました');
         return;
       }
       // 同一トークンのキャッシュをクリアして即時再取得

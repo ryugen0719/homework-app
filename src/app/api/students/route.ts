@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
 import {
-  authenticate,
+  authenticateOrQuota,
   database,
   DEFAULT_STUDENT_COLORS,
   DEFAULT_STUDENT_ICONS,
@@ -9,16 +10,19 @@ import {
   getStudentsForTeacher,
   hashPassword,
   MAX_STUDENTS_PER_TEACHER,
+  syncGroupLiveStudentMeta,
   verifyPassword,
   type Student,
 } from '../../../lib/homework-server';
+import { invalidateAuthCache, invalidateRankingCache } from '../../../lib/server-cache';
 
 function respond(message: string, status: number) {
   return NextResponse.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function GET(request: Request) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth) return respond('ページを表示できません', 404);
 
   try {
@@ -55,13 +59,15 @@ export async function GET(request: Request) {
     };
 
     return NextResponse.json({ student }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respond('生徒情報を読み込めませんでした', 503);
   }
 }
 
 export async function POST(request: Request) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth || auth.role !== 'teacher') return respond('この操作はできません', 403);
 
   try {
@@ -122,14 +128,17 @@ export async function POST(request: Request) {
     };
 
     await db.collection('students').doc(newStudentId).set(newStudent);
+    invalidateRankingCache();
     return NextResponse.json({ ok: true, student: newStudent }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respond('生徒を作成できませんでした', 503);
   }
 }
 
 export async function PUT(request: Request) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth) return respond('この操作はできません', 403);
 
   try {
@@ -217,6 +226,21 @@ export async function PUT(request: Request) {
 
     await studentRef.set(updates, { merge: true });
 
+    if (updates.token !== undefined || updates.status === 'suspended') {
+      invalidateAuthCache(targetStudentId);
+    }
+    invalidateRankingCache();
+
+    const teacherIdForSync = (typeof data.teacherId === 'string' && data.teacherId) || auth.teacherId || 'default-teacher';
+    await syncGroupLiveStudentMeta(db, teacherIdForSync, targetStudentId, {
+      ...(updates.displayName !== undefined ? { displayName: updates.displayName } : {}),
+      ...(updates.color !== undefined ? { color: updates.color } : {}),
+      ...(updates.icon !== undefined ? { icon: updates.icon } : {}),
+      ...(updates.avatarUrl !== undefined ? { avatarUrl: updates.avatarUrl } : {}),
+      ...(updates.rankingOptOut !== undefined ? { rankingOptOut: updates.rankingOptOut } : {}),
+      ...(updates.status !== undefined ? { suspended: updates.status === 'suspended' } : {}),
+    });
+
     // 所属するレースグループのメンバー情報も同期更新
     try {
       const groupSync: Record<string, unknown> = {};
@@ -246,7 +270,8 @@ export async function PUT(request: Request) {
     }
 
     return NextResponse.json({ ok: true, updates: safeUpdates }, { headers: { 'Cache-Control': 'no-store' } });
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respond('生徒情報を更新できませんでした', 503);
   }
 }

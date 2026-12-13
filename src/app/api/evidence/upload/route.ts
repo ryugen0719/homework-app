@@ -1,6 +1,7 @@
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
 import { NextResponse } from 'next/server';
-import { authenticate, database, isStudentDate, parseEvidencePath, sessionsFromDay } from '../../../../lib/homework-server';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
+import { authenticateOrQuota, database, isStudentDate, parseEvidencePath, sessionsFromDay } from '../../../../lib/homework-server';
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
 
@@ -9,7 +10,8 @@ function respond(message: string, status: number) {
 }
 
 export async function POST(request: Request) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth || auth.role !== 'student') return respond('この操作はできません', 403);
   if (!process.env.BLOB_READ_WRITE_TOKEN) return respond('画像保存の設定がありません', 503);
 
@@ -55,7 +57,8 @@ export async function POST(request: Request) {
       },
     });
     return NextResponse.json(response, { headers: { 'Cache-Control': 'no-store' } });
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respond('画像をアップロードできませんでした', 400);
   }
 }
