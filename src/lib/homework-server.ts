@@ -6,6 +6,12 @@ import {
   calculateSavePointsBreakdown,
 } from './points';
 import {
+  CUSTOM_SUBJECT_COLOR_OPTIONS,
+  isValidSubjectCategoryId,
+  normalizeSubjectName,
+  type CustomSubject,
+} from './subject-classifier';
+import {
   FirestoreQuotaExceededError,
   isFirestoreQuotaError,
   quotaExceededResponse,
@@ -21,6 +27,7 @@ export type AppRole = 'teacher' | 'student';
 export type StudySession = {
   id: string;
   content: string;
+  subject?: string;
   minutes?: number;
   evidencePath?: string;
   createdAt?: string;
@@ -141,6 +148,8 @@ export type Student = {
   token: string;
   status: 'active' | 'suspended';
   rankingOptOut?: boolean;
+  customSubjects?: CustomSubject[];
+  pinnedSubjects?: string[];
   passwordHash?: string;
   passwordSalt?: string;
   passwordPlain?: string;
@@ -455,15 +464,63 @@ export function validDate(date: unknown): date is string {
   return value.getUTCFullYear() === year && value.getUTCMonth() === month - 1 && value.getUTCDate() === day;
 }
 
+export function sanitizeCustomSubjects(raw: unknown): CustomSubject[] {
+  if (!Array.isArray(raw)) return [];
+  const seenNames = new Set<string>();
+  const result: CustomSubject[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const name = typeof rec.name === 'string' ? normalizeSubjectName(rec.name) : '';
+    if (!name) continue;
+    const key = name.toLowerCase();
+    if (seenNames.has(key)) continue;
+    seenNames.add(key);
+
+    const id =
+      typeof rec.id === 'string' && /^[a-zA-Z0-9_-]{1,48}$/.test(rec.id)
+        ? rec.id
+        : `csub_${crypto.randomBytes(6).toString('hex')}`;
+    const categoryId = isValidSubjectCategoryId(rec.categoryId) ? rec.categoryId : 'other';
+    const color =
+      typeof rec.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(rec.color)
+        ? rec.color
+        : CUSTOM_SUBJECT_COLOR_OPTIONS[result.length % CUSTOM_SUBJECT_COLOR_OPTIONS.length];
+
+    result.push({ id, name, categoryId, color });
+    if (result.length >= 20) break;
+  }
+  return result;
+}
+
+export function sanitizePinnedSubjects(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const normalized = normalizeSubjectName(item);
+    if (!normalized) continue;
+    const key = normalized.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(normalized);
+    if (result.length >= 12) break;
+  }
+  return result;
+}
+
 export function sessionsFromDay(day: Record<string, unknown>): StudySession[] {
   if (!Array.isArray(day.sessions)) return [];
   return day.sessions.flatMap((value) => {
     if (!value || typeof value !== 'object') return [];
     const session = value as Record<string, unknown>;
     if (typeof session.id !== 'string' || !/^[a-f0-9-]{36}$/i.test(session.id) || typeof session.content !== 'string' || !session.content.trim()) return [];
+    const subject = typeof session.subject === 'string' ? normalizeSubjectName(session.subject) : '';
     return [{
       id: session.id,
       content: session.content,
+      ...(subject ? { subject } : {}),
       ...(Number.isInteger(session.minutes) && (session.minutes as number) > 0 && (session.minutes as number) <= 1440 ? { minutes: session.minutes as number } : {}),
       ...(typeof session.evidencePath === 'string' ? { evidencePath: session.evidencePath } : {}),
       ...(typeof session.createdAt === 'string' ? { createdAt: session.createdAt } : {}),
@@ -605,6 +662,8 @@ export async function ensureDefaultStudent(teacherId = 'default-teacher'): Promi
       token: data.token || studentToken,
       status: (data.status as 'active' | 'suspended') || 'active',
       rankingOptOut: Boolean(data.rankingOptOut),
+      customSubjects: sanitizeCustomSubjects(data.customSubjects),
+      pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
       passwordHash: data.passwordHash,
       passwordSalt: data.passwordSalt,
       passwordPlain: data.passwordPlain || '1234',
@@ -657,6 +716,8 @@ export async function getStudentsForTeacher(teacherId = 'default-teacher'): Prom
       token: data.token || '',
       status: (data.status as 'active' | 'suspended') || 'active',
       rankingOptOut: Boolean(data.rankingOptOut),
+      customSubjects: sanitizeCustomSubjects(data.customSubjects),
+      pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
       passwordPlain: data.passwordPlain || '',
       createdAt: data.createdAt || '',
       updatedAt: data.updatedAt || '',

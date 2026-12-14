@@ -17,11 +17,13 @@ import {
 import type { DayEntry } from '../app/TimelineView';
 import FlipCard from './FlipCard/FlipCard';
 import { playAppSound } from './sounds';
+import { resolveSessionSubject, type CustomSubject } from '../lib/subject-classifier';
 
 interface AchievementDeckProps {
   entries: Record<string, DayEntry>;
   longestStreak: number;
-  subjectRules: ReadonlyArray<{ name: string; color: string; keywords: string[] }>;
+  subjectRules?: ReadonlyArray<{ name: string; color: string; keywords: string[] }>;
+  customSubjects?: readonly CustomSubject[];
 }
 
 interface CardTier {
@@ -149,7 +151,7 @@ const CARD_THEMES: Record<
 export default function AchievementDeck({
   entries,
   longestStreak,
-  subjectRules,
+  customSubjects = [],
 }: AchievementDeckProps) {
   const [filter, setFilter] = useState<FilterMode>('all');
 
@@ -173,12 +175,9 @@ export default function AchievementDeck({
 
     const touchedSubjects = new Set<string>();
     allSessions.forEach((s) => {
-      const text = s.content.toLowerCase();
-      for (const rule of subjectRules) {
-        if (rule.keywords.some((kw) => text.includes(kw.toLowerCase()))) {
-          touchedSubjects.add(rule.name);
-          break;
-        }
+      const resolved = resolveSessionSubject(s, customSubjects);
+      if (!resolved.isOther) {
+        touchedSubjects.add(resolved.name);
       }
     });
     const touchedSubjectsCount = touchedSubjects.size;
@@ -267,11 +266,11 @@ export default function AchievementDeck({
         currentValue: touchedSubjectsCount,
         unit: '教科',
         tiers: [
-          { level: 1, title: '二刀流', targetValue: 2, condition: '2教科以上', message: '複数の分野へ視野が広がった。' },
-          { level: 2, title: 'トリコロール', targetValue: 3, condition: '3教科以上', message: '3教科を切り替えて学ぶ好奇心。' },
-          { level: 3, title: '四方八方', targetValue: 4, condition: '4教科以上', message: '4教科をバランスよく攻略中。' },
-          { level: 4, title: '五教科制覇', targetValue: 5, condition: '5教科以上', message: '主要5教科すべてに挑戦した万能型。' },
-          { level: 5, title: '全領域マスター', targetValue: 6, condition: '全6カテゴリ', message: 'あらゆる学びを網羅した知の探求者。' },
+          { level: 1, title: '二刀流', targetValue: 2, condition: '2科目以上', message: '複数の分野へ視野が広がった。' },
+          { level: 2, title: 'カルテット', targetValue: 4, condition: '4科目以上', message: '4科目を切り替えて学ぶ好奇心。' },
+          { level: 3, title: '多科目バランサー', targetValue: 6, condition: '6科目以上', message: '主要教科をバランスよく攻略中。' },
+          { level: 4, title: '八面六臂', targetValue: 8, condition: '8科目以上', message: '文理をまたいで幅広く挑戦中。' },
+          { level: 5, title: '全領域マスター', targetValue: 12, condition: '12科目以上', message: '数多くの科目を網羅した知の探求者。' },
         ],
       },
       {
@@ -342,7 +341,7 @@ export default function AchievementDeck({
         progressText,
       };
     });
-  }, [entries, longestStreak, subjectRules]);
+  }, [entries, longestStreak, customSubjects]);
 
   const unlockedCount = cards.filter((c) => c.currentLevel > 0).length;
   const totalLevel = cards.reduce((sum, c) => sum + c.currentLevel, 0);

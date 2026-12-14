@@ -10,6 +10,8 @@ import {
   getStudentsForTeacher,
   hashPassword,
   MAX_STUDENTS_PER_TEACHER,
+  sanitizeCustomSubjects,
+  sanitizePinnedSubjects,
   syncGroupLiveStudentMeta,
   verifyPassword,
   type Student,
@@ -54,6 +56,8 @@ export async function GET(request: Request) {
       token: data.token || '',
       status: data.status || 'active',
       rankingOptOut: Boolean(data.rankingOptOut),
+      customSubjects: sanitizeCustomSubjects(data.customSubjects),
+      pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
       createdAt: data.createdAt || '',
       updatedAt: data.updatedAt || '',
     };
@@ -153,6 +157,8 @@ export async function PUT(request: Request) {
       password?: unknown;
       status?: unknown;
       rankingOptOut?: unknown;
+      customSubjects?: unknown;
+      pinnedSubjects?: unknown;
       regenerateToken?: unknown;
     };
 
@@ -183,9 +189,11 @@ export async function PUT(request: Request) {
       }
       if (body.status === 'active' || body.status === 'suspended') updates.status = body.status;
       if (typeof body.rankingOptOut === 'boolean') updates.rankingOptOut = body.rankingOptOut;
+      if (body.customSubjects !== undefined) updates.customSubjects = sanitizeCustomSubjects(body.customSubjects);
+      if (body.pinnedSubjects !== undefined) updates.pinnedSubjects = sanitizePinnedSubjects(body.pinnedSubjects);
       if (body.regenerateToken === true) updates.token = crypto.randomBytes(32).toString('base64url');
     } else {
-      // 生徒本人の場合: 自分の表示名・色・アイコン・アバター画像・オプトアウト・パスワードを変更可能
+      // 生徒本人の場合: 自分の表示名・色・アイコン・アバター画像・オプトアウト・科目設定・パスワードを変更可能
       if (targetStudentId !== auth.studentId) {
         return respond('他の生徒の情報は変更できません', 403);
       }
@@ -194,6 +202,8 @@ export async function PUT(request: Request) {
       if (typeof body.icon === 'string' && body.icon.trim()) updates.icon = body.icon.trim();
       if (typeof body.avatarUrl === 'string') updates.avatarUrl = body.avatarUrl.trim();
       if (typeof body.rankingOptOut === 'boolean') updates.rankingOptOut = body.rankingOptOut;
+      if (body.customSubjects !== undefined) updates.customSubjects = sanitizeCustomSubjects(body.customSubjects);
+      if (body.pinnedSubjects !== undefined) updates.pinnedSubjects = sanitizePinnedSubjects(body.pinnedSubjects);
 
       if (typeof body.password === 'string' && body.password.trim()) {
         const nextPlain = body.password.trim();

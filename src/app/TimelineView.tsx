@@ -21,10 +21,12 @@ import {
 import { formatDuration } from '../lib/format-duration';
 import GlideSelect from '../components/GlideSelect/GlideSelect';
 import SubjectBadge from '../components/SubjectBadge';
+import { resolveSessionSubject, type CustomSubject } from '../lib/subject-classifier';
 
 export type StudySession = {
   id: string;
   content: string;
+  subject?: string;
   minutes?: number;
   evidencePath?: string;
   createdAt?: string;
@@ -52,6 +54,7 @@ interface TimelineViewProps {
   onRequestAllData?: () => void;
   hasLoadedAll?: boolean;
   loadingAll?: boolean;
+  customSubjects?: readonly CustomSubject[];
 }
 
 function formatDateFull(dateStr: string) {
@@ -183,10 +186,12 @@ export default function TimelineView({
   onRequestAllData,
   hasLoadedAll,
   loadingAll,
+  customSubjects = [],
 }: TimelineViewProps) {
   const [displayMode, setDisplayMode] = useState<'stream' | 'gallery'>('stream');
   const [searchQuery, setSearchQuery] = useState('');
   const [monthFilter, setMonthFilter] = useState<string>('all');
+  const [subjectFilter, setSubjectFilter] = useState<string>('all');
   const [onlyWithPhoto, setOnlyWithPhoto] = useState(false);
   const [onlyReviewed, setOnlyReviewed] = useState(false);
   const [onlyUnreviewed, setOnlyUnreviewed] = useState(false);
@@ -217,6 +222,20 @@ export default function TimelineView({
     return days;
   }, [entries]);
 
+  // 記録に出現する科目一覧
+  const availableSubjects = useMemo(() => {
+    const map = new Map<string, { name: string; count: number; color: string }>();
+    allDaysWithRecords.forEach((day) => {
+      day.sessions.forEach((s) => {
+        const resolved = resolveSessionSubject(s, customSubjects);
+        const cur = map.get(resolved.name) || { name: resolved.name, count: 0, color: resolved.color };
+        cur.count += 1;
+        map.set(resolved.name, cur);
+      });
+    });
+    return Array.from(map.values()).sort((a, b) => b.count - a.count);
+  }, [allDaysWithRecords, customSubjects]);
+
   // フィルター適用後の日別エントリー
   const filteredDays = useMemo(() => {
     let result = allDaysWithRecords;
@@ -237,10 +256,26 @@ export default function TimelineView({
       result = result.filter((day) => day.sessions.some((s) => Boolean(s.evidencePath)));
     }
 
+    if (subjectFilter !== 'all') {
+      result = result
+        .map((day) => ({
+          ...day,
+          sessions: day.sessions.filter(
+            (s) => resolveSessionSubject(s, customSubjects).name === subjectFilter
+          ),
+        }))
+        .filter((day) => day.sessions.length > 0);
+    }
+
     if (searchQuery.trim()) {
       const q = searchQuery.trim().toLowerCase();
       result = result.filter((day) => {
-        const matchesSession = day.sessions.some((s) => s.content.toLowerCase().includes(q));
+        const matchesSession = day.sessions.some(
+          (s) =>
+            s.content.toLowerCase().includes(q) ||
+            (s.subject && s.subject.toLowerCase().includes(q)) ||
+            resolveSessionSubject(s, customSubjects).name.toLowerCase().includes(q)
+        );
         const matchesComment = day.review?.comment?.toLowerCase().includes(q);
         return matchesSession || matchesComment;
       });
@@ -251,7 +286,7 @@ export default function TimelineView({
         ? b.date.localeCompare(a.date)
         : a.date.localeCompare(b.date);
     });
-  }, [allDaysWithRecords, monthFilter, onlyReviewed, onlyUnreviewed, onlyWithPhoto, searchQuery, sortOrder]);
+  }, [allDaysWithRecords, monthFilter, onlyReviewed, onlyUnreviewed, onlyWithPhoto, subjectFilter, searchQuery, sortOrder, customSubjects]);
 
   // 統計サマリー
   const totalSessions = useMemo(() => {
@@ -269,6 +304,7 @@ export default function TimelineView({
     const items: Array<{
       date: string;
       content: string;
+      subject?: string;
       minutes?: number;
       evidencePath: string;
       reviewComment?: string;
@@ -280,6 +316,7 @@ export default function TimelineView({
           items.push({
             date: day.date,
             content: s.content,
+            subject: s.subject,
             minutes: s.minutes,
             evidencePath: s.evidencePath,
             reviewComment: day.review?.comment,
@@ -362,8 +399,8 @@ export default function TimelineView({
             )}
           </div>
 
-          {/* 月選択（React Bits GlideSelect） */}
-          <div className="flex items-center gap-1.5">
+          {/* 月選択・科目選択（React Bits GlideSelect） */}
+          <div className="flex flex-wrap items-center gap-1.5">
             <Filter size={14} className="text-muted shrink-0" />
             <GlideSelect
               ariaLabel="月で絞り込み"
@@ -393,6 +430,31 @@ export default function TimelineView({
                 }),
               ]}
             />
+            {availableSubjects.length > 0 && (
+              <GlideSelect
+                ariaLabel="科目で絞り込み"
+                value={subjectFilter}
+                onChange={(val) => setSubjectFilter(val)}
+                size="md"
+                radius={12}
+                menuWidth={200}
+                surfaceColor="var(--card)"
+                highlightColor="var(--card-subtle)"
+                textColor="var(--text)"
+                accentColor="var(--primary)"
+                options={[
+                  {
+                    value: 'all',
+                    label: 'すべての科目',
+                  },
+                  ...availableSubjects.map((sub) => ({
+                    value: sub.name,
+                    label: sub.name,
+                    tag: `${sub.count}件`,
+                  })),
+                ]}
+              />
+            )}
           </div>
 
           {/* 写真ありフィルター */}
@@ -471,12 +533,13 @@ export default function TimelineView({
             </span>
           </div>
 
-          {(searchQuery || monthFilter !== 'all' || onlyWithPhoto || onlyReviewed || onlyUnreviewed) && (
+          {(searchQuery || monthFilter !== 'all' || subjectFilter !== 'all' || onlyWithPhoto || onlyReviewed || onlyUnreviewed) && (
             <button
               type="button"
               onClick={() => {
                 setSearchQuery('');
                 setMonthFilter('all');
+                setSubjectFilter('all');
                 setOnlyWithPhoto(false);
                 setOnlyReviewed(false);
                 setOnlyUnreviewed(false);
@@ -543,7 +606,12 @@ export default function TimelineView({
                         <p className="text-xs sm:text-sm font-semibold text-ink line-clamp-2 m-0 min-w-0 select-text">
                           {photo.content}
                         </p>
-                        <SubjectBadge content={photo.content} className="mt-0.5" />
+                        <SubjectBadge
+                          content={photo.content}
+                          subject={photo.subject}
+                          customSubjects={customSubjects}
+                          className="mt-0.5"
+                        />
                       </div>
                       {photo.reviewComment && (
                         <p className="mt-1.5 text-xs text-reward-ink bg-reward-soft/55 p-2 rounded-lg line-clamp-2 m-0 select-text">
@@ -655,7 +723,12 @@ export default function TimelineView({
                             <p className="text-sm sm:text-[15px] leading-relaxed text-ink whitespace-pre-wrap break-words m-0 font-normal min-w-0 select-text">
                               {session.content}
                             </p>
-                            <SubjectBadge content={session.content} className="mt-1" />
+                            <SubjectBadge
+                              content={session.content}
+                              subject={session.subject}
+                              customSubjects={customSubjects}
+                              className="mt-1"
+                            />
                           </div>
 
                           {session.evidencePath && (

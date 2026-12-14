@@ -20,10 +20,12 @@ import {
 import HoldButton from './HoldButton/HoldButton';
 import DurationWheelPicker from './DurationWheelPicker';
 import CountUp from './CountUp/CountUp';
+import SubjectPicker from './SubjectPicker';
 import { formatDuration } from '../lib/format-duration';
 import { ui } from '../app/ui';
 import { playAppSound } from './sounds';
 import type { BonusBreakdownItem, BonusType, SavePointsPreview } from '../lib/points';
+import type { CustomSubject } from '../lib/subject-classifier';
 
 function subscribeMobile(callback: () => void) {
   if (typeof window === 'undefined') return () => {};
@@ -45,6 +47,7 @@ export interface StudyComposerDraft {
   id: string;
   content: string;
   minutes: string;
+  subject: string;
 }
 
 export type StudyPointPreview = SavePointsPreview;
@@ -111,6 +114,12 @@ interface StudyComposerModalProps {
   saving: boolean;
   disabled: boolean;
   pointPreview: StudyPointPreview | null;
+  customSubjects?: readonly CustomSubject[];
+  pinnedSubjects?: readonly string[];
+  recentSubjects?: readonly string[];
+  onTogglePinSubject?: (subjectName: string) => void;
+  onAddCustomSubject?: (subject: CustomSubject) => Promise<boolean> | boolean | void;
+  onDeleteCustomSubject?: (subjectId: string) => Promise<boolean> | boolean | void;
 }
 
 const AUTO_CLOSE_MS = 3400;
@@ -131,6 +140,12 @@ export default function StudyComposerModal({
   saving,
   disabled,
   pointPreview,
+  customSubjects = [],
+  pinnedSubjects = [],
+  recentSubjects = [],
+  onTogglePinSubject,
+  onAddCustomSubject,
+  onDeleteCustomSubject,
 }: StudyComposerModalProps) {
   const isMobile = useSyncExternalStore(
     subscribeMobile,
@@ -471,7 +486,21 @@ export default function StudyComposerModal({
         data-vaul-no-drag=""
         className="flex-1 overflow-y-auto px-5 py-4 space-y-5"
       >
-        {/* セクション1: 勉強した内容 */}
+        {/* セクション1: 科目ピッカー（高校多科目・カスタム科目対応） */}
+        <SubjectPicker
+          value={draft.subject}
+          contentPreview={draft.content}
+          customSubjects={customSubjects}
+          pinnedSubjects={pinnedSubjects}
+          recentSubjects={recentSubjects}
+          disabled={disabled || saving}
+          onChange={(nextSubject) => onChangeDraft({ subject: nextSubject })}
+          onTogglePin={onTogglePinSubject}
+          onAddCustomSubject={onAddCustomSubject}
+          onDeleteCustomSubject={onDeleteCustomSubject}
+        />
+
+        {/* セクション2: 勉強した内容 */}
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <label
@@ -493,7 +522,7 @@ export default function StudyComposerModal({
             value={draft.content}
             disabled={disabled || saving}
             onChange={(event) => onChangeDraft({ content: event.target.value })}
-            placeholder="例：算数の問題集を5ページ進めた"
+            placeholder="例：青チャート 数ⅡB 微分を5問 / ターゲット1900 101〜200"
           />
         </div>
 

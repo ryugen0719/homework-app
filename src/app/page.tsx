@@ -17,6 +17,7 @@ import {
   KeyRound,
   LoaderCircle,
   LogOut,
+  MessageCircle,
   Moon,
   PencilLine,
   Play,
@@ -52,6 +53,7 @@ import { useLiveTimer } from '../hooks/useLiveTimer';
 import TeacherReviewModal from '../components/TeacherReviewModal';
 import TeacherPasswordModal from '../components/TeacherPasswordModal';
 import QuotaBanner from '../components/QuotaBanner';
+import ChatView from '../components/ChatView';
 import {
   clearQuotaExceeded,
   inspectQuotaResponse,
@@ -76,6 +78,11 @@ import {
 } from '../lib/offline-queue';
 import { formatDuration, formatDurationCompact } from '../lib/format-duration';
 import { calculateSavePointsBreakdown, PHOTO_DAILY_BONUS } from '../lib/points';
+import {
+  normalizeSubjectName,
+  resolveSessionSubject,
+  type CustomSubject,
+} from '../lib/subject-classifier';
 import confetti from 'canvas-confetti';
 import {
   getSoundMuted,
@@ -85,10 +92,10 @@ import {
   setAppSoundRole,
 } from '../components/sounds';
 
-type StudySession = { id: string; content: string; minutes?: number; evidencePath?: string; source?: 'manual' | 'live'; createdAt?: string; updatedAt?: string };
+type StudySession = { id: string; content: string; subject?: string; minutes?: number; evidencePath?: string; source?: 'manual' | 'live'; createdAt?: string; updatedAt?: string };
 type Review = { comment?: string; reviewedAt?: string };
 type DayEntry = { date: string; sessions: StudySession[]; review?: Review };
-type Draft = { id: string; content: string; minutes: string };
+type Draft = { id: string; content: string; minutes: string; subject: string };
 
 type StudentInfo = {
   id: string;
@@ -101,6 +108,8 @@ type StudentInfo = {
   token: string;
   status: 'active' | 'suspended';
   rankingOptOut?: boolean;
+  customSubjects?: CustomSubject[];
+  pinnedSubjects?: string[];
   passwordPlain?: string;
   createdAt?: string;
 };
@@ -368,8 +377,10 @@ export default function Home() {
   const isDesktop = useSyncExternalStore(subscribeDesktop, getDesktopSnapshot, () => true);
   const [calendarViewOverride, setCalendarView] = useState<'week' | 'month' | null>(null);
   const calendarView = calendarViewOverride ?? (isDesktop ? 'month' : 'week');
-  const [activeTab, setActiveTab] = useState<'calendar' | 'timeline' | 'ranking' | 'stats'>('calendar');
-  const currentTab = role === '先生' && (activeTab === 'ranking' || activeTab === 'stats') ? 'calendar' : activeTab;
+  const [activeTab, setActiveTab] = useState<'calendar' | 'timeline' | 'ranking' | 'stats' | 'chat'>('calendar');
+  const currentTab = role === '先生' && activeTab === 'ranking' ? 'calendar' : activeTab;
+  const [hasUnreadChat, setHasUnreadChat] = useState(false);
+  const lastUnreadCheckAtRef = useRef(0);
   const [hasLoadedAll, setHasLoadedAll] = useState(false);
   const [loadingAll, setLoadingAll] = useState(false);
   const day = selectedDate || today || '';
@@ -520,6 +531,55 @@ export default function Home() {
     return students.find((s) => s.id === selectedStudentId) || (students[0] as StudentInfo | undefined);
   }, [students, selectedStudentId]);
 
+  const customSubjects = useMemo(
+    () => currentStudent?.customSubjects || [],
+    [currentStudent]
+  );
+  const pinnedSubjects = useMemo(
+    () => currentStudent?.pinnedSubjects || [],
+    [currentStudent]
+  );
+
+  // チャット未読の軽量チェック（起動時・タブ復帰時に最小120秒間隔、チャット画面中・上限到達時はスキップ）
+  useEffect(() => {
+    if (!token || currentTab === 'chat' || quotaExceeded) return;
+
+    const checkUnread = () => {
+      if (isQuotaExceededNow()) return;
+      const now = Date.now();
+      if (now - lastUnreadCheckAtRef.current < 120_000) return;
+      lastUnreadCheckAtRef.current = now;
+      fetch('/api/chat?mode=rooms', {
+        headers: { 'x-app-token': token },
+        cache: 'no-store',
+      })
+        .then(async (res) => {
+          const data = await res.json().catch(() => null);
+          if (!res.ok) {
+            inspectQuotaResponse(res, data);
+            return null;
+          }
+          return data as { rooms?: Array<{ unread?: boolean }> } | null;
+        })
+        .then((data) => {
+          if (data?.rooms) {
+            setHasUnreadChat(data.rooms.some((r) => Boolean(r.unread)));
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    const timerId = window.setTimeout(checkUnread, 800);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') checkUnread();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearTimeout(timerId);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [token, currentTab, quotaExceeded]);
+
   // 生徒切り替え時にキャッシュクリア
   const handleSelectStudent = (newId: string) => {
     if (newId === selectedStudentId) return;
@@ -549,7 +609,25 @@ export default function Home() {
       })
       .map(({ session }) => session);
   }, [sessions]);
-  const draft = drafts[day] || { id: '', content: '', minutes: '' };
+  const draft = drafts[day] || { id: '', content: '', minutes: '', subject: '' };
+  const recentSubjects = useMemo(() => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    const sortedDates = Object.keys(entries).sort((a, b) => b.localeCompare(a));
+    for (const d of sortedDates) {
+      const list = entries[d]?.sessions || [];
+      for (let i = list.length - 1; i >= 0; i--) {
+        const resolved = resolveSessionSubject(list[i], customSubjects);
+        if (resolved.isOther) continue;
+        const key = resolved.name.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        names.push(resolved.name);
+        if (names.length >= 10) return names;
+      }
+    }
+    return names;
+  }, [entries, customSubjects]);
   const savedReview = entry.review || {};
   const reviewDraft = reviewDrafts[day] || { comment: savedReview.comment || '' };
   const reviewHasChanges = reviewDraft.comment.trim() !== (savedReview.comment || '').trim();
@@ -655,9 +733,9 @@ export default function Home() {
     : `${monthLabel(currentMonth)}のカレンダー`;
 
   const hasUnsavedChanges = Object.entries(drafts).some(([date, item]) => {
-    if (!item.id) return Boolean(item.content.trim() || item.minutes.trim());
+    if (!item.id) return Boolean(item.content.trim() || item.minutes.trim() || item.subject);
     const saved = entries[date]?.sessions.find((session) => session.id === item.id);
-    return Boolean(saved && (item.content !== saved.content || item.minutes !== (saved.minutes?.toString() || '')));
+    return Boolean(saved && (item.content !== saved.content || item.minutes !== (saved.minutes?.toString() || '') || item.subject !== (saved.subject || '')));
   }) || Object.entries(reviewDrafts).some(([date, item]) => {
     const saved = entries[date]?.review || {};
     return item.comment !== (saved.comment || '');
@@ -914,8 +992,79 @@ export default function Home() {
   }
 
   function updateDraft(patch: Partial<Draft>) {
-    setDrafts((current) => ({ ...current, [day]: { ...(current[day] || { id: '', content: '', minutes: '' }), ...patch } }));
+    setDrafts((current) => ({ ...current, [day]: { ...(current[day] || { id: '', content: '', minutes: '', subject: '' }), ...patch } }));
   }
+
+  const persistSubjectPrefs = useCallback(
+    async (patch: { customSubjects?: CustomSubject[]; pinnedSubjects?: string[] }): Promise<boolean> => {
+      if (!token || !currentStudent) return false;
+      const targetId = currentStudent.id;
+      setStudents((prev) => {
+        const next = prev.map((s) => (s.id === targetId ? { ...s, ...patch } : s));
+        saveStudentsCache(token, next);
+        return next;
+      });
+      if (isQuotaExceededNow()) return true;
+      try {
+        const res = await fetch('/api/students', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+          body: JSON.stringify({
+            ...(role === '先生' ? { studentId: targetId } : {}),
+            ...patch,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (!res.ok) {
+          inspectQuotaResponse(res, data);
+          return res.status >= 500;
+        }
+        return true;
+      } catch {
+        return true;
+      }
+    },
+    [token, currentStudent, role]
+  );
+
+  const handleTogglePinSubject = useCallback(
+    (subjectName: string) => {
+      const normalized = normalizeSubjectName(subjectName);
+      if (!normalized) return;
+      const exists = pinnedSubjects.some((s) => s.toLowerCase() === normalized.toLowerCase());
+      const next = exists
+        ? pinnedSubjects.filter((s) => s.toLowerCase() !== normalized.toLowerCase())
+        : [normalized, ...pinnedSubjects].slice(0, 12);
+      void persistSubjectPrefs({ pinnedSubjects: next });
+      toast.success(exists ? `「${normalized}」のピン留めを外しました` : `「${normalized}」をよく使う科目に追加しました`);
+    },
+    [pinnedSubjects, persistSubjectPrefs]
+  );
+
+  const handleAddCustomSubject = useCallback(
+    async (newSubject: CustomSubject): Promise<boolean> => {
+      const nextCustom = [newSubject, ...customSubjects].slice(0, 20);
+      const nextPinned = [newSubject.name, ...pinnedSubjects.filter((s) => s.toLowerCase() !== newSubject.name.toLowerCase())].slice(0, 12);
+      const ok = await persistSubjectPrefs({ customSubjects: nextCustom, pinnedSubjects: nextPinned });
+      if (ok) {
+        toast.success(`科目「${newSubject.name}」を追加しました`);
+      }
+      return ok;
+    },
+    [customSubjects, pinnedSubjects, persistSubjectPrefs]
+  );
+
+  const handleDeleteCustomSubject = useCallback(
+    async (subjectId: string): Promise<boolean> => {
+      const removed = customSubjects.find((c) => c.id === subjectId);
+      const nextCustom = customSubjects.filter((c) => c.id !== subjectId);
+      const nextPinned = removed
+        ? pinnedSubjects.filter((s) => s.toLowerCase() !== removed.name.toLowerCase())
+        : pinnedSubjects;
+      return persistSubjectPrefs({ customSubjects: nextCustom, pinnedSubjects: nextPinned });
+    },
+    [customSubjects, pinnedSubjects, persistSubjectPrefs]
+  );
 
   function notify(message: string) { toast.success(message); }
 
@@ -1141,7 +1290,15 @@ export default function Home() {
 
   function startEdit(session: StudySession) {
     const proceed = () => {
-      setDrafts((current) => ({ ...current, [day]: { id: session.id, content: session.content, minutes: session.minutes?.toString() || '' } }));
+      setDrafts((current) => ({
+        ...current,
+        [day]: {
+          id: session.id,
+          content: session.content,
+          minutes: session.minutes?.toString() || '',
+          subject: session.subject || '',
+        },
+      }));
       setError('');
       setShowPastComposer(true);
     };
@@ -1235,6 +1392,7 @@ export default function Home() {
         id: '',
         content: current[targetDay]?.id ? '' : current[targetDay]?.content || '',
         minutes: String(result.flooredMinutes),
+        subject: current[targetDay]?.id ? '' : current[targetDay]?.subject || '',
       },
     }));
     setPendingLiveMeta({ startedAt: result.startedAt, endedAt: result.endedAt });
@@ -1244,6 +1402,7 @@ export default function Home() {
 
   async function saveSession(): Promise<boolean> {
     const content = draft.content.trim();
+    const subjectTrimmed = draft.subject ? normalizeSubjectName(draft.subject) : '';
     const minutes = draft.minutes.trim() ? Number(draft.minutes) : undefined;
     if ((!dataReady && !quotaExceeded) || !canLog || !content) { setError('勉強した内容を入力してください。'); return false; }
     if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) { setError('学習時間は1〜1440分で入力してください。'); return false; }
@@ -1251,13 +1410,22 @@ export default function Home() {
     const existing = sessions.find((session) => session.id === id);
     const now = new Date().toISOString();
     const isLiveFinish = Boolean(pendingLiveMeta && !existing);
-    const next: StudySession = { id, content, ...(minutes ? { minutes } : {}), ...(existing?.evidencePath ? { evidencePath: existing.evidencePath } : {}), createdAt: existing?.createdAt || now, updatedAt: now };
+    const next: StudySession = {
+      id,
+      content,
+      ...(subjectTrimmed ? { subject: subjectTrimmed } : {}),
+      ...(minutes ? { minutes } : {}),
+      ...(existing?.evidencePath ? { evidencePath: existing.evidencePath } : {}),
+      createdAt: existing?.createdAt || now,
+      updatedAt: now,
+    };
 
     const payload: PendingSessionSavePayload = {
       action: 'session-save',
       date: day,
       id,
       content,
+      subject: subjectTrimmed,
       ...(minutes !== undefined ? { minutes } : {}),
       ...(isLiveFinish && pendingLiveMeta
         ? {
@@ -1670,6 +1838,9 @@ export default function Home() {
         setReviewDrafts({});
         setHasLoadedAll(false);
         setStudents([]);
+        setHasUnreadChat(false);
+        lastUnreadCheckAtRef.current = 0;
+        setActiveTab('calendar');
         notify('ログアウトしました');
       },
     });
@@ -1702,11 +1873,11 @@ export default function Home() {
     setDrafts({});
     setReviewDrafts({});
     setHasLoadedAll(false);
+    setHasUnreadChat(false);
+    lastUnreadCheckAtRef.current = 0;
 
     setAuthOverride({ token: data.token, role: roleLabel });
-    if (data.role === 'teacher') {
-      setActiveTab('calendar');
-    }
+    setActiveTab('calendar');
     if (data.student) {
       setSelectedStudentId(data.student.id);
       setStudents([{
@@ -1913,10 +2084,10 @@ export default function Home() {
               </button>
             </div>
 
-            {/* 先生用2タブ切り替え */}
-            <div className="flex items-center gap-2.5 ml-auto">
+            {/* 先生用タブ切り替え（カレンダー / タイムライン / 統計 / チャット） */}
+            <div className="flex items-center gap-2.5 ml-auto max-w-full overflow-x-auto">
               {dataReady && unreviewedDates.length === 0 && (
-                <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-reward-soft text-reward-ink text-xs font-bold">
+                <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-reward-soft text-reward-ink text-xs font-bold shrink-0">
                   <Check size={12} strokeWidth={2.8} />
                   <span>すべて確認済み</span>
                 </span>
@@ -1925,15 +2096,26 @@ export default function Home() {
                 aria-label="表示モードの切り替え"
                 value={currentTab}
                 onChange={(val) => {
-                  const next = val as 'calendar' | 'timeline';
+                  const next = val as 'calendar' | 'timeline' | 'stats' | 'chat';
                   setActiveTab(next);
-                  if (next === 'timeline' && !hasLoadedAll) {
+                  if ((next === 'timeline' || next === 'stats') && !hasLoadedAll) {
                     void loadAllData();
                   }
                 }}
                 items={[
-                  { value: 'calendar', label: 'カレンダー', icon: <Calendar size={15} /> },
-                  { value: 'timeline', label: 'タイムライン', icon: <Clock size={15} /> },
+                  { value: 'calendar', label: 'カレンダー', icon: <Calendar size={14} /> },
+                  { value: 'timeline', label: 'タイムライン', icon: <Clock size={14} /> },
+                  { value: 'stats', label: '統計', icon: <BarChart3 size={14} /> },
+                  {
+                    value: 'chat',
+                    label: (
+                      <span className="inline-flex items-center gap-1">
+                        <span>チャット</span>
+                        {hasUnreadChat && <span className="size-1.5 rounded-full bg-danger" aria-label="未読" />}
+                      </span>
+                    ),
+                    icon: <MessageCircle size={14} />,
+                  },
                 ]}
                 trackColor="var(--card)"
                 thumbColor="var(--primary)"
@@ -1942,7 +2124,7 @@ export default function Home() {
                 size="md"
                 radius={12}
                 inset={3}
-                equalSlots={true}
+                equalSlots={false}
                 className="shadow-card"
               />
             </div>
@@ -1982,34 +2164,46 @@ export default function Home() {
           )}
         </section>
       ) : (
-        /* 生徒用: 4タブ切り替え（React Bits RubberSegment）＋ 勉強中プレゼンス */
+        /* 生徒用: 5タブ切り替え（React Bits RubberSegment）＋ 勉強中プレゼンス */
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <RubberSegment
-            aria-label="表示モードの切り替え"
-            value={currentTab}
-            onChange={(val) => {
-              const next = val as 'calendar' | 'timeline' | 'ranking' | 'stats';
-              setActiveTab(next);
-              if ((next === 'timeline' || next === 'stats') && !hasLoadedAll) {
-                void loadAllData();
-              }
-            }}
-            items={[
-              { value: 'calendar', label: 'カレンダー', icon: <Calendar size={15} /> },
-              { value: 'timeline', label: 'タイムライン', icon: <Clock size={15} /> },
-              { value: 'ranking', label: 'レース', icon: <Trophy size={15} /> },
-              { value: 'stats', label: '統計', icon: <BarChart3 size={15} /> },
-            ]}
-            trackColor="var(--card)"
-            thumbColor="var(--primary)"
-            textColor="var(--text-sub)"
-            activeTextColor="#ffffff"
-            size="lg"
-            radius={14}
-            inset={4}
-            equalSlots={true}
-            className="w-full sm:w-auto shadow-card"
-          />
+          <div className="max-w-full overflow-x-auto pb-0.5">
+            <RubberSegment
+              aria-label="表示モードの切り替え"
+              value={currentTab}
+              onChange={(val) => {
+                const next = val as 'calendar' | 'timeline' | 'ranking' | 'stats' | 'chat';
+                setActiveTab(next);
+                if ((next === 'timeline' || next === 'stats') && !hasLoadedAll) {
+                  void loadAllData();
+                }
+              }}
+              items={[
+                { value: 'calendar', label: 'カレンダー', icon: <Calendar size={14} /> },
+                { value: 'timeline', label: 'タイムライン', icon: <Clock size={14} /> },
+                { value: 'ranking', label: 'レース', icon: <Trophy size={14} /> },
+                { value: 'stats', label: '統計', icon: <BarChart3 size={14} /> },
+                {
+                  value: 'chat',
+                  label: (
+                    <span className="inline-flex items-center gap-1">
+                      <span>チャット</span>
+                      {hasUnreadChat && <span className="size-1.5 rounded-full bg-danger" aria-label="未読" />}
+                    </span>
+                  ),
+                  icon: <MessageCircle size={14} />,
+                },
+              ]}
+              trackColor="var(--card)"
+              thumbColor="var(--primary)"
+              textColor="var(--text-sub)"
+              activeTextColor="#ffffff"
+              size="md"
+              radius={14}
+              inset={4}
+              equalSlots={false}
+              className="shadow-card"
+            />
+          </div>
 
           {currentTab !== 'ranking' && live.otherRunningMembers.length > 0 && (
             <LivePresencePill
@@ -2285,7 +2479,11 @@ export default function Home() {
                                 {formatDuration(session.minutes)}
                               </span>
                             )}
-                            <SubjectBadge content={session.content} />
+                            <SubjectBadge
+                              content={session.content}
+                              subject={session.subject}
+                              customSubjects={customSubjects}
+                            />
                             {pendingSessionIds.has(session.id) && (
                               <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
                                 未同期（端末保存）
@@ -2427,7 +2625,11 @@ export default function Home() {
                                   {formatDuration(session.minutes)}
                                 </span>
                               )}
-                              <SubjectBadge content={session.content} />
+                              <SubjectBadge
+                                content={session.content}
+                                subject={session.subject}
+                                customSubjects={customSubjects}
+                              />
                               {pendingSessionIds.has(session.id) && (
                                 <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
                                   未同期（端末保存）
@@ -2540,6 +2742,7 @@ export default function Home() {
           token={token}
           role={role}
           today={today}
+          customSubjects={customSubjects}
           onSelectDate={handleTimelineSelectDate}
           onRequestAllData={loadAllData}
           hasLoadedAll={hasLoadedAll}
@@ -2574,14 +2777,25 @@ export default function Home() {
         />
       )}
 
-      {/* 4. 統計タブ（生徒のみ） */}
-      {role !== '先生' && currentTab === 'stats' && (
+      {/* 4. 統計タブ（生徒・先生共通） */}
+      {currentTab === 'stats' && (
         <StatsView
           entries={entries}
           today={today}
+          customSubjects={customSubjects}
           onRequestAllData={loadAllData}
           hasLoadedAll={hasLoadedAll}
           loadingAll={loadingAll}
+        />
+      )}
+
+      {/* 5. チャットタブ（クラスチャット ＋ 1対1個別チャット） */}
+      {currentTab === 'chat' && (
+        <ChatView
+          token={token}
+          role={role}
+          selectedStudentId={selectedStudentId}
+          onUnreadChange={setHasUnreadChat}
         />
       )}
 
@@ -2970,6 +3184,12 @@ export default function Home() {
           saving={saving}
           disabled={(!dataReady && !quotaExceeded) || Boolean(uploading)}
           pointPreview={pointPreview}
+          customSubjects={customSubjects}
+          pinnedSubjects={pinnedSubjects}
+          recentSubjects={recentSubjects}
+          onTogglePinSubject={handleTogglePinSubject}
+          onAddCustomSubject={handleAddCustomSubject}
+          onDeleteCustomSubject={handleDeleteCustomSubject}
         />
       )}
 

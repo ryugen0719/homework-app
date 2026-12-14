@@ -4,8 +4,11 @@ import { useMemo, useState } from 'react';
 import {
   BarChart3,
   Calendar,
+  ChevronDown,
+  ChevronUp,
   LoaderCircle,
   PieChart,
+  X,
 } from 'lucide-react';
 import {
   Bar,
@@ -22,7 +25,12 @@ import CountUp from '../components/CountUp/CountUp';
 import AchievementDeck from '../components/AchievementDeck';
 import GlideSelect from '../components/GlideSelect/GlideSelect';
 import { formatDuration } from '../lib/format-duration';
-import { classifySubject, OTHER_SUBJECT, SUBJECT_RULES } from '../lib/subject-classifier';
+import {
+  resolveSessionSubject,
+  SUBJECT_CATEGORIES,
+  SUBJECT_RULES,
+  type CustomSubject,
+} from '../lib/subject-classifier';
 
 interface StatsViewProps {
   entries: Record<string, DayEntry>;
@@ -30,6 +38,7 @@ interface StatsViewProps {
   onRequestAllData?: () => void;
   hasLoadedAll?: boolean;
   loadingAll?: boolean;
+  customSubjects?: readonly CustomSubject[];
 }
 
 type PeriodType = 'this-month' | 'last-month' | 'last-30' | 'all';
@@ -53,8 +62,17 @@ export default function StatsView({
   onRequestAllData,
   hasLoadedAll,
   loadingAll,
+  customSubjects = [],
 }: StatsViewProps) {
   const [period, setPeriod] = useState<PeriodType>('this-month');
+  const [groupMode, setGroupMode] = useState<'subject' | 'category'>('subject');
+  const [sortBy, setSortBy] = useState<'minutes' | 'count'>('minutes');
+  const [showAllSubjects, setShowAllSubjects] = useState(false);
+  const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<{
+    mode: 'subject' | 'category';
+    name: string;
+    color: string;
+  } | null>(null);
 
   const currentMonth = today ? today.slice(0, 7) : '';
   const lastMonth = useMemo(() => {
@@ -202,36 +220,58 @@ export default function StatsView({
     return { distribution, maxMins };
   }, [periodEntries]);
 
-  // 教科・キーワード別の内訳
+  // 教科・科目別の内訳（科目詳細 ⇄ 教科大分類を切り替え可能）
   const subjectStats = useMemo(() => {
-    const counts: Record<string, { minutes: number; count: number; color: string }> = {};
-    SUBJECT_RULES.forEach((r) => {
-      counts[r.name] = { minutes: 0, count: 0, color: r.color };
-    });
-    counts[OTHER_SUBJECT.name] = { minutes: 0, count: 0, color: OTHER_SUBJECT.color };
+    const counts = new Map<string, { minutes: number; count: number; color: string; categoryName: string }>();
 
     periodEntries.forEach((dayEntry) => {
       dayEntry.sessions?.forEach((session) => {
-        const subject = classifySubject(session.content);
-        counts[subject.name].minutes += session.minutes || 0;
-        counts[subject.name].count += 1;
+        const resolved = resolveSessionSubject(session, customSubjects);
+        const key = groupMode === 'category' ? resolved.categoryName : resolved.name;
+        const color =
+          groupMode === 'category'
+            ? SUBJECT_CATEGORIES.find((c) => c.id === resolved.categoryId)?.color || resolved.color
+            : resolved.color;
+        const cur = counts.get(key) || {
+          minutes: 0,
+          count: 0,
+          color,
+          categoryName: resolved.categoryName,
+        };
+        cur.minutes += session.minutes || 0;
+        cur.count += 1;
+        counts.set(key, cur);
       });
     });
 
-    const result: SubjectStat[] = Object.entries(counts)
-      .map(([name, data]) => ({ name, ...data }))
+    const result: SubjectStat[] = Array.from(counts.entries())
+      .map(([name, data]) => ({ name, color: data.color, minutes: data.minutes, count: data.count }))
       .filter((s) => s.count > 0)
-      .sort((a, b) => b.minutes - a.minutes);
+      .sort((a, b) => {
+        if (sortBy === 'count') {
+          return b.count - a.count || b.minutes - a.minutes;
+        }
+        return b.minutes - a.minutes || b.count - a.count;
+      });
 
     const totalSubjectMinutes = result.reduce((sum, s) => sum + s.minutes, 0) || 1;
+    const totalSubjectCount = result.reduce((sum, s) => sum + s.count, 0) || 1;
 
-    return { list: result, totalMinutes: totalSubjectMinutes };
-  }, [periodEntries]);
+    return { list: result, totalMinutes: totalSubjectMinutes, totalCount: totalSubjectCount };
+  }, [periodEntries, customSubjects, groupMode, sortBy]);
 
-  // Recharts 用データ変換
+  // Recharts 用データ変換（科目・教科フィルタ連動）
   const chartData = useMemo(() => {
     return periodEntries.map((dayEntry) => {
-      const minutes = dayEntry.sessions.reduce((sum, s) => sum + (s.minutes || 0), 0);
+      const minutes = dayEntry.sessions.reduce((sum, s) => {
+        if (selectedSubjectFilter) {
+          const resolved = resolveSessionSubject(s, customSubjects);
+          const matchKey =
+            selectedSubjectFilter.mode === 'category' ? resolved.categoryName : resolved.name;
+          if (matchKey !== selectedSubjectFilter.name) return sum;
+        }
+        return sum + (s.minutes || 0);
+      }, 0);
       const monthNum = Number(dayEntry.date.slice(5, 7));
       const dayNum = Number(dayEntry.date.slice(8, 10));
       return {
@@ -243,7 +283,7 @@ export default function StatsView({
         isToday: dayEntry.date === today,
       };
     });
-  }, [periodEntries, period, today]);
+  }, [periodEntries, period, today, selectedSubjectFilter, customSubjects]);
 
   return (
     <div className="flex flex-col gap-6 w-full">
@@ -354,19 +394,41 @@ export default function StatsView({
       {/* 学習時間の推移チャート（Recharts） */}
       <section className="rounded-2xl bg-card p-4 sm:p-6 shadow-card w-full min-w-0">
         <div className="flex flex-wrap items-center justify-between gap-2 mb-5">
-          <h3 className="text-base font-bold text-ink flex items-center gap-2 m-0">
-            <BarChart3 size={17} className="text-primary" />
-            <span>日別の学習時間推移</span>
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-base font-bold text-ink flex items-center gap-2 m-0">
+              <BarChart3 size={17} className="text-primary" />
+              <span>日別の学習時間推移</span>
+            </h3>
+            {selectedSubjectFilter && (
+              <button
+                type="button"
+                onClick={() => setSelectedSubjectFilter(null)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-card-subtle hover:bg-line/50 text-xs font-bold text-ink transition-colors cursor-pointer"
+                title="クリックで全科目表示に戻す"
+              >
+                <span
+                  className="size-2 rounded-full shrink-0"
+                  style={{ backgroundColor: selectedSubjectFilter.color }}
+                />
+                <span>{selectedSubjectFilter.name}のみ</span>
+                <X size={12} className="text-muted" />
+              </button>
+            )}
+          </div>
           <div className="flex items-center gap-3 text-xs text-muted">
             <span className="flex items-center gap-1.5">
-              <span className="size-2.5 rounded-sm bg-primary inline-block" />
-              学習時間
+              <span
+                className="size-2.5 rounded-sm inline-block"
+                style={{ backgroundColor: selectedSubjectFilter?.color || 'var(--primary)' }}
+              />
+              {selectedSubjectFilter ? selectedSubjectFilter.name : '学習時間'}
             </span>
-            <span className="flex items-center gap-1.5">
-              <span className="size-2.5 rounded-sm bg-reward inline-block" />
-              確認済み
-            </span>
+            {!selectedSubjectFilter && (
+              <span className="flex items-center gap-1.5">
+                <span className="size-2.5 rounded-sm bg-reward inline-block" />
+                確認済み
+              </span>
+            )}
           </div>
         </div>
 
@@ -428,9 +490,11 @@ export default function StatsView({
                     fill={
                       entry.minutes === 0
                         ? 'var(--line)'
-                        : entry.isReviewed
-                        ? 'var(--reward)'
-                        : 'var(--primary)'
+                        : selectedSubjectFilter
+                          ? selectedSubjectFilter.color
+                          : entry.isReviewed
+                            ? 'var(--reward)'
+                            : 'var(--primary)'
                     }
                   />
                 ))}
@@ -483,44 +547,148 @@ export default function StatsView({
           </div>
         </section>
 
-        {/* 教科・学習テーマ別の内訳 */}
+        {/* 教科・科目別の内訳（高校の多科目対応：詳細⇄大分類・比率帯・クリック絞込） */}
         <section className="rounded-2xl bg-card p-4 sm:p-5 shadow-card">
-          <h3 className="text-base font-bold text-ink flex items-center gap-2 mb-1 m-0">
-            <PieChart size={17} className="text-primary" />
-            <span>教科・学習テーマの内訳</span>
-          </h3>
-          <p className="text-xs text-muted mb-4 m-0">
-            記録された勉強内容からキーワードを自動分類しています。
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-2 mb-1">
+            <div>
+              <h3 className="text-base font-bold text-ink flex items-center gap-2 m-0">
+                <PieChart size={17} className="text-primary" />
+                <span>科目・教科の内訳</span>
+                {subjectStats.list.length > 0 && (
+                  <span className="text-[11px] font-numbers font-bold px-2 py-0.5 rounded-full bg-card-subtle text-muted">
+                    {subjectStats.list.length}種類
+                  </span>
+                )}
+              </h3>
+              <p className="text-xs text-muted mt-0.5 mb-0">
+                行をタップすると上の日別グラフをその科目に絞り込めます。
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <div className="inline-flex p-0.5 rounded-xl bg-card-subtle text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setGroupMode('subject')}
+                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                    groupMode === 'subject' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  科目別
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setGroupMode('category')}
+                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                    groupMode === 'category' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  教科別
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setSortBy((s) => (s === 'minutes' ? 'count' : 'minutes'))}
+                className="px-2 py-1 rounded-xl bg-card-subtle text-[11px] font-bold text-muted hover:text-ink transition-colors cursor-pointer"
+                title="並び順を切り替え"
+              >
+                {sortBy === 'minutes' ? '時間順' : '回数順'}
+              </button>
+            </div>
+          </div>
 
           {subjectStats.list.length === 0 ? (
             <p className="text-xs sm:text-sm text-muted py-6 text-center">
               この期間の記録がありません。
             </p>
           ) : (
-            <div className="flex flex-col gap-3">
-              {subjectStats.list.map((sub) => {
-                const percent = Math.round((sub.minutes / subjectStats.totalMinutes) * 100);
-                return (
-                  <div key={sub.name} className="flex flex-col gap-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold flex items-center gap-1.5 text-ink">
-                        <span className="size-2 rounded-full inline-block" style={{ backgroundColor: sub.color }} />
-                        {sub.name}
-                      </span>
-                      <span className="text-muted font-numbers text-[11px]">
-                        <strong className="text-ink">{formatDuration(sub.minutes)}</strong>（{sub.count}回 / {percent}%）
-                      </span>
-                    </div>
-                    <div className="h-2 w-full rounded-full bg-card-subtle overflow-hidden">
-                      <div
-                        className="h-full rounded-full transition-all duration-500"
-                        style={{ width: `${percent}%`, backgroundColor: sub.color }}
-                      />
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="mt-4 space-y-3">
+              {/* 全体バランスを一目で見渡せる100%積み上げ構成比バー */}
+              <div
+                className="h-3 w-full rounded-full overflow-hidden flex bg-card-subtle"
+                aria-label="科目・教科の時間構成比"
+              >
+                {subjectStats.list.map((sub) => {
+                  const share =
+                    sortBy === 'count'
+                      ? (sub.count / subjectStats.totalCount) * 100
+                      : (sub.minutes / subjectStats.totalMinutes) * 100;
+                  if (share <= 0) return null;
+                  return (
+                    <div
+                      key={`bar-${sub.name}`}
+                      style={{ width: `${share}%`, backgroundColor: sub.color }}
+                      className="h-full transition-all duration-500 border-r border-card/40 last:border-r-0"
+                      title={`${sub.name}: ${formatDuration(sub.minutes)} (${Math.round(share)}%)`}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="flex flex-col gap-2">
+                {(showAllSubjects ? subjectStats.list : subjectStats.list.slice(0, 8)).map((sub) => {
+                  const percent =
+                    sortBy === 'count'
+                      ? Math.round((sub.count / subjectStats.totalCount) * 100)
+                      : Math.round((sub.minutes / subjectStats.totalMinutes) * 100);
+                  const isFiltered =
+                    selectedSubjectFilter?.mode === groupMode &&
+                    selectedSubjectFilter?.name === sub.name;
+                  return (
+                    <button
+                      key={sub.name}
+                      type="button"
+                      onClick={() =>
+                        setSelectedSubjectFilter((prev) =>
+                          prev && prev.mode === groupMode && prev.name === sub.name
+                            ? null
+                            : { mode: groupMode, name: sub.name, color: sub.color }
+                        )
+                      }
+                      className={`w-full text-left flex flex-col gap-1 p-2 -mx-2 rounded-xl transition-colors cursor-pointer ${
+                        isFiltered ? 'bg-primary-soft/75 ring-1 ring-primary/30' : 'hover:bg-card-subtle/60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between text-xs gap-2">
+                        <span className="font-semibold flex items-center gap-1.5 text-ink min-w-0 truncate">
+                          <span className="size-2 rounded-full inline-block shrink-0" style={{ backgroundColor: sub.color }} />
+                          <span className="truncate">{sub.name}</span>
+                        </span>
+                        <span className="text-muted font-numbers text-[11px] shrink-0">
+                          <strong className="text-ink">{formatDuration(sub.minutes)}</strong>（{sub.count}回 / {percent}%）
+                        </span>
+                      </div>
+                      <div className="h-2 w-full rounded-full bg-card-subtle overflow-hidden">
+                        <div
+                          className="h-full rounded-full transition-all duration-500"
+                          style={{ width: `${percent}%`, backgroundColor: sub.color }}
+                        />
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {subjectStats.list.length > 8 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllSubjects((v) => !v)}
+                  className="w-full inline-flex items-center justify-center gap-1 py-1.5 rounded-xl bg-card-subtle/70 hover:bg-card-subtle text-xs font-bold text-primary-ink transition-colors cursor-pointer"
+                >
+                  {showAllSubjects ? (
+                    <>
+                      <ChevronUp size={14} />
+                      <span>上位8件に折りたたむ</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown size={14} />
+                      <span>残り {subjectStats.list.length - 8} 件を表示（全 {subjectStats.list.length} 件）</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           )}
         </section>
@@ -531,6 +699,7 @@ export default function StatsView({
         entries={entries}
         longestStreak={streakInfo.longest}
         subjectRules={SUBJECT_RULES}
+        customSubjects={customSubjects}
       />
     </div>
   );

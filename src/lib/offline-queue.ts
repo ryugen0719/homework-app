@@ -3,6 +3,7 @@ export type PendingSessionSavePayload = {
   date: string;
   id: string;
   content: string;
+  subject?: string;
   minutes?: number;
   source?: 'manual' | 'live';
   startedAt?: string;
@@ -40,6 +41,7 @@ export interface PendingOp {
 export interface OfflineSessionLike {
   id: string;
   content: string;
+  subject?: string;
   minutes?: number;
   evidencePath?: string;
   source?: 'manual' | 'live';
@@ -209,9 +211,18 @@ export function applyPendingOpsToEntries<T extends OfflineDayEntryLike>(
     if (p.action === 'session-save') {
       const day = ensureDay(p.date);
       const existing = day.sessions.find((s) => s.id === p.id);
+      const resolvedSubject =
+        p.subject !== undefined
+          ? p.subject.trim()
+            ? { subject: p.subject.trim().slice(0, 24) }
+            : {}
+          : existing?.subject
+            ? { subject: existing.subject }
+            : {};
       const nextSession: OfflineSessionLike = {
         id: p.id,
         content: p.content,
+        ...resolvedSubject,
         ...(p.minutes !== undefined ? { minutes: p.minutes } : {}),
         ...(existing?.evidencePath ? { evidencePath: existing.evidencePath } : {}),
         ...(p.source ? { source: p.source } : existing?.source ? { source: existing.source } : {}),

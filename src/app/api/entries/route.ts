@@ -14,6 +14,7 @@ import {
   weekStartFor,
 } from '../../../lib/homework-server';
 import { invalidateRankingCache } from '../../../lib/server-cache';
+import { normalizeSubjectName } from '../../../lib/subject-classifier';
 
 type Payload = Record<string, unknown>;
 const todayJst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
@@ -234,9 +235,12 @@ export async function PUT(request: Request) {
       if (auth.role !== 'student' || !validDate(value.date) || value.date > todayJst()) return respond('今日までの日付を選んでください', 403);
       if (!validSessionId(value.id) || typeof value.content !== 'string' || !value.content.trim() || value.content.length > 1000) return respond('勉強した内容を入力してください', 400);
       if (value.minutes !== undefined && (!Number.isInteger(value.minutes) || (value.minutes as number) < 1 || (value.minutes as number) > 1440)) return respond('学習時間は1〜1440分で入力してください', 400);
+      if (value.subject !== undefined && typeof value.subject !== 'string') return respond('科目の形式を確認してください', 400);
 
       const id = value.id;
       const content = value.content.trim();
+      const hasSubjectField = value.subject !== undefined;
+      const normalizedSubject = typeof value.subject === 'string' ? normalizeSubjectName(value.subject) : '';
       const date = value.date as string;
       const minutes = value.minutes as number | undefined;
       const source = value.source === 'live' || value.source === 'manual' ? value.source : undefined;
@@ -255,9 +259,13 @@ export async function PUT(request: Request) {
 
         const sessions = sessionsFromDay(previous);
         const old = sessions.find((session) => session.id === id);
+        const subjectField = hasSubjectField
+          ? (normalizedSubject ? { subject: normalizedSubject } : {})
+          : (old?.subject ? { subject: old.subject } : {});
         const next = {
           id,
           content,
+          ...subjectField,
           ...(minutes === undefined ? {} : { minutes }),
           ...(old?.evidencePath ? { evidencePath: old.evidencePath } : {}),
           ...(source ? { source } : old?.source ? { source: old.source } : {}),

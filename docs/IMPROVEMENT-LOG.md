@@ -404,6 +404,42 @@
 - **次回の改善候補**:
   - P0: Vitest 導入と `src/lib/offline-queue.ts` / `src/lib/firestore-quota.ts` / `src/lib/points.ts` の自動テスト組み込み
 
+### Entry #15: 高校多科目システム対応（22科目＋カスタム科目）＆省エネ型デュアルチャット機能実装
+
+- **実施日時**: 2026-12-14 23:10
+- **ステータス**: 完了
+- **発見した問題**:
+  - 科目分類が小中学生向けの 6 カテゴリ固定で高校の多科目（数ⅠA/ⅡB/ⅢC、物理・化学・生物・地学、日本史・世界史・地理・公共、現代文・古文・漢文、情報Ⅰなど）を識別・集計できなかった。また統計ビューも少数科目前提で多科目時の俯瞰・絞り込み手段がなく、タイムラインにも科目フィルターがなかった。さらに生徒と先生・クラス間でやり取りできるチャット機能がなかった。
+- **改善の根拠**:
+  - 2階層モデル（8教科系統 × 22標準高校科目 ＋ ユーザー定義カスタム科目＋ピン留め）を導入し、`StudySession.subject` の任意指定とキーワード自動分類をシームレスに併用。チャットは Firestore 無料枠を守るため直近 60 件を 1 ドキュメント（`chatRooms/{roomId}/buckets/latest`）へ集約し、チャット画面を開いている間のみ 30 秒ポーリング・上限到達時は即時停止する構成とした。
+- **実施した変更**:
+  - **高校多科目システム**:
+    - 修正: `src/lib/subject-classifier.ts`（8教科系統 × 22高校科目、参考書・単元キーワード大幅拡充、`CustomSubject` 型、`resolveSessionSubject()`）
+    - 修正: `src/lib/homework-server.ts` / `src/app/api/entries/route.ts` / `src/app/api/students/route.ts` / `src/lib/offline-queue.ts`（`subject`・`customSubjects`・`pinnedSubjects` の保存とバリデーション）
+    - 新設: `src/components/SubjectPicker.tsx`（クイックチップ・教科タブ・検索・ピン留め・カスタム科目追加/削除）
+    - 修正: `src/components/SubjectBadge.tsx` / `src/components/StudyComposerModal.tsx`
+    - 修正: `src/app/StatsView.tsx`（`科目別 ⇄ 教科別`・`時間順 ⇄ 回数順`・100%構成比バー・上位8件展開・行クリックによる日別グラフ連動絞り込み）
+    - 修正: `src/app/TimelineView.tsx`（科目フィルター追加・検索対象拡張）
+    - 修正: `src/components/AchievementDeck.tsx`（実績「学びのパレット」を 2/4/6/8/12 科目へ拡張）
+  - **省エネ型デュアルチャット機能**:
+    - 新設: `src/lib/chat-types.ts`（リアクション定義、バケット上限 60 件ローテーション、純粋関数群）
+    - 修正: `src/lib/server-cache.ts`（`chatRoomsCache` 15 秒 TTL 追加）
+    - 新設: `src/app/api/chat/route.ts`（クラスチャット `group_*` ＋ 先生との1対1 `dm_*`、厳格な認可境界、60件超過時の月別アーカイブ退避、既読・リアクション・メッセージ取消、上限検知）
+    - 新設: `src/components/ChatView.tsx`（2ペイン／レスポンシブ、未読ドット、1対1既読表示、絵文字リアクション、過去アーカイブ読込、`localStorage` オフライン閲覧キャッシュ、表示中のみ 30 秒更新）
+    - 修正: `src/app/page.tsx`（生徒 5 タブ・先生 4 タブへ統合、先生画面にも統計・チャット解放、軽量未読チェック）
+- **テスト結果**:
+  - `npm run lint`: 通過（エラー 0 / 警告 0）
+  - `npx tsc --noEmit`: 通過（エラー 0）
+  - `npm run build`: Next.js `16.4.6` にてコンパイル・型検査・全 22 ルート（`/api/chat` 含む）生成成功
+  - スクラッチ単体テスト（`verify-subjects-chat.ts`）: 高校科目自動判定・カスタム科目解決・チャットリアクショントグル・バケットローテーション・オフラインキュー科目保持/解除 すべて通過
+  - 本番サーバー疎通確認（`npm run start -p 3101`）: `GET /` → `200`、`GET /api/chat` 未認証 → `401`、`POST /api/chat` 未認証 → `401`
+- **改善前後の比較**:
+  - 6カテゴリ固定から高校22科目＋カスタム無制限対応（統計の俯瞰・連動フィルタ・タイムライン絞り込み・1タップ入力）へ進化し、Firestore 読み取りを最小化した1対1＆クラス共有チャットも利用可能になった。
+- **未解決の問題**:
+  - なし（実ブラウザでの対話操作確認は次回デプロイ環境またはリモートデバッグ接続時に推奨）
+- **次回の改善候補**:
+  - P0: Vitest 導入と `src/lib/subject-classifier.ts` / `chat-types.ts` / `offline-queue.ts` / `points.ts` の CI テスト化
+
 ---
 
 <!--
