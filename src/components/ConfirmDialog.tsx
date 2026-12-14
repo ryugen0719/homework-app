@@ -29,7 +29,7 @@ function renderIcon(icon: ConfirmDialogIcon | undefined, tone: ConfirmDialogTone
     tone === 'danger'
       ? 'bg-error-soft text-danger'
       : tone === 'warning'
-        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
         : 'bg-primary-soft text-primary';
 
   let node = <AlertTriangle size={iconSize} />;
@@ -53,10 +53,10 @@ export default function ConfirmDialog({ options, busy = false, onClose }: Confir
 
   const confirmBtnClass =
     tone === 'danger'
-      ? 'bg-danger hover:bg-danger/90 !text-white'
+      ? 'bg-danger-fill hover:opacity-90 !text-white'
       : tone === 'warning'
-        ? 'bg-amber-600 hover:bg-amber-700 !text-white'
-        : 'bg-primary hover:bg-primary-hover !text-white';
+        ? 'bg-amber-700 hover:bg-amber-800 !text-white'
+        : 'bg-primary-fill hover:bg-primary-hover !text-white';
 
   return (
     <Dialog.Root
@@ -81,7 +81,7 @@ export default function ConfirmDialog({ options, busy = false, onClose }: Confir
               initial={{ opacity: 0, scale: 0.95, y: 6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="rounded-3xl border border-line bg-card p-5 sm:p-6 shadow-2xl"
+              className="rounded-3xl border border-line bg-card-elevated p-5 sm:p-6 shadow-2xl"
             >
               <div className="flex items-start gap-3.5">
                 {renderIcon(options.icon, tone)}
@@ -99,7 +99,7 @@ export default function ConfirmDialog({ options, busy = false, onClose }: Confir
                   type="button"
                   disabled={busy}
                   onClick={onClose}
-                  className="p-1.5 -mr-1 -mt-1 rounded-xl text-muted hover:text-ink hover:bg-card-subtle transition-colors cursor-pointer disabled:opacity-40"
+                  className="grid size-9 place-items-center -mr-1 -mt-1 rounded-xl text-muted hover:text-ink hover:bg-card-subtle active:scale-[0.96] transition-all cursor-pointer disabled:opacity-40"
                   aria-label="閉じる"
                 >
                   <X size={16} />

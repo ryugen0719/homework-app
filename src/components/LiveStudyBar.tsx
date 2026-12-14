@@ -96,11 +96,11 @@ export default function LiveStudyBar({
                 <span className="text-base sm:text-lg font-extrabold font-numbers tabular-nums text-ink tracking-tight leading-none">
                   {formatTimerClock(elapsedSec)}
                 </span>
-                <span className="text-[10px] font-extrabold font-numbers px-1.5 py-0.5 rounded-md bg-primary-soft text-primary-ink shrink-0">
+                <span className="text-[11px] font-extrabold font-numbers px-1.5 py-0.5 rounded-md bg-primary-soft text-primary-ink shrink-0">
                   LAP {lapNumber}
                 </span>
                 {minutePulse && (
-                  <span className="text-[10px] font-extrabold font-numbers px-1.5 py-0.5 rounded-full bg-reward-soft text-reward-ink animate-bounce shrink-0">
+                  <span className="text-[11px] font-extrabold font-numbers px-1.5 py-0.5 rounded-full bg-reward-soft text-reward-ink animate-bounce shrink-0">
                     +1分
                   </span>
                 )}
@@ -163,7 +163,7 @@ export default function LiveStudyBar({
               type="button"
               disabled={busy}
               onClick={onFinish}
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-primary !text-white text-xs font-bold hover:bg-primary-hover active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-primary-fill !text-white text-xs font-bold hover:bg-primary-hover active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
             >
               <Check size={14} strokeWidth={2.6} className="!text-white" />
               <span className="!text-white">終了して記録</span>
@@ -186,7 +186,7 @@ export default function LiveStudyBar({
         {isStalePaused && (
           <div className="border-t border-amber-500/20 bg-amber-500/10 px-3.5 py-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-300 font-numbers tabular-nums">
             <span>2時間以上画面がオフだったため自動で一時停止しました</span>
-            <span className="text-[10px] opacity-90">
+            <span className="text-[11px] opacity-90">
               {startedLabel ? `計測開始 ${startedLabel}` : ''}
               {startedLabel && offlineLabel ? ' · ' : ''}
               {offlineLabel ? `画面オフ ${offlineLabel}頃` : ''}

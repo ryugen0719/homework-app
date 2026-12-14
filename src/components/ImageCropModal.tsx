@@ -151,6 +151,16 @@ export default function ImageCropModal({
   const [processing, setProcessing] = useState(false);
 
   useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !processing) {
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [processing, onCancel]);
+
+  useEffect(() => {
     const url = URL.createObjectURL(file);
     const raf = requestAnimationFrame(() => setImageUrl(url));
     return () => {
@@ -191,7 +201,7 @@ export default function ImageCropModal({
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-lg rounded-3xl border border-line bg-card shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-lg rounded-3xl border border-line bg-card-elevated shadow-2xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ヘッダー */}

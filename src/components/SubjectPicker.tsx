@@ -5,23 +5,26 @@ import { BookOpen, ChevronDown, ChevronUp, Pin, Plus, Search, Trash2, X } from '
 import {
   classifySubject,
   CUSTOM_SUBJECT_COLOR_OPTIONS,
-  DEFAULT_PINNED_SUBJECTS,
+  DEFAULT_PINNED_SUBJECTS_BY_LEVEL,
+  getSubjectRulesForLevel,
   normalizeSubjectName,
   resolveSessionSubject,
   SUBJECT_CATEGORIES,
-  SUBJECT_RULES,
   type CustomSubject,
+  type SchoolLevel,
   type SubjectCategoryId,
 } from '../lib/subject-classifier';
 
 interface SubjectPickerProps {
   value: string;
   contentPreview: string;
+  schoolLevel?: SchoolLevel;
   customSubjects?: readonly CustomSubject[];
   pinnedSubjects?: readonly string[];
   recentSubjects?: readonly string[];
   disabled?: boolean;
   onChange: (nextSubject: string) => void;
+  onChangeSchoolLevel?: (nextLevel: SchoolLevel) => void;
   onTogglePin?: (subjectName: string) => void;
   onAddCustomSubject?: (subject: CustomSubject) => Promise<boolean> | boolean | void;
   onDeleteCustomSubject?: (subjectId: string) => Promise<boolean> | boolean | void;
@@ -32,11 +35,13 @@ type CatalogFilter = 'all' | 'custom' | SubjectCategoryId;
 export default function SubjectPicker({
   value,
   contentPreview,
+  schoolLevel = 'high_school',
   customSubjects = [],
   pinnedSubjects = [],
   recentSubjects = [],
   disabled = false,
   onChange,
+  onChangeSchoolLevel,
   onTogglePin,
   onAddCustomSubject,
   onDeleteCustomSubject,
@@ -50,10 +55,17 @@ export default function SubjectPicker({
   const [customColor, setCustomColor] = useState<string>(CUSTOM_SUBJECT_COLOR_OPTIONS[5]);
   const [customError, setCustomError] = useState('');
 
-  const autoPreview = useMemo(() => classifySubject(contentPreview), [contentPreview]);
+  const levelRules = useMemo(() => getSubjectRulesForLevel(schoolLevel), [schoolLevel]);
+  const autoPreview = useMemo(
+    () => classifySubject(contentPreview, schoolLevel),
+    [contentPreview, schoolLevel]
+  );
   const selectedInfo = useMemo(
-    () => (value ? resolveSessionSubject({ subject: value, content: contentPreview }, customSubjects) : null),
-    [value, contentPreview, customSubjects]
+    () =>
+      value
+        ? resolveSessionSubject({ subject: value, content: contentPreview }, customSubjects, schoolLevel)
+        : null,
+    [value, contentPreview, customSubjects, schoolLevel]
   );
 
   const pinnedSet = useMemo(
@@ -61,29 +73,32 @@ export default function SubjectPicker({
     [pinnedSubjects]
   );
 
-  // クイック選択用（ピン留め ＞ 直近使用 ＞ 既定の高校主要科目、最大8件）
+  // クイック選択用（ピン留め ＞ 直近使用 ＞ 学校区分ごとの既定科目、最大8件）
   const quickSubjects = useMemo(() => {
     const names: string[] = [];
     const seen = new Set<string>();
-    const pushName = (raw: string) => {
+    const levelNames = new Set(levelRules.map((r) => r.name.toLowerCase()));
+    const customNames = new Set(customSubjects.map((c) => c.name.toLowerCase()));
+    const pushName = (raw: string, requireLevelMatch = false) => {
       const normalized = normalizeSubjectName(raw);
       if (!normalized) return;
       const key = normalized.toLowerCase();
+      if (requireLevelMatch && !levelNames.has(key) && !customNames.has(key)) return;
       if (seen.has(key)) return;
       seen.add(key);
       names.push(normalized);
     };
 
     if (value) pushName(value);
-    pinnedSubjects.forEach(pushName);
-    recentSubjects.forEach(pushName);
+    pinnedSubjects.forEach((n) => pushName(n, true));
+    recentSubjects.forEach((n) => pushName(n, true));
     customSubjects.forEach((c) => pushName(c.name));
-    DEFAULT_PINNED_SUBJECTS.forEach(pushName);
+    DEFAULT_PINNED_SUBJECTS_BY_LEVEL[schoolLevel].forEach((n) => pushName(n));
 
     return names.slice(0, 8).map((name) =>
-      resolveSessionSubject({ subject: name, content: '' }, customSubjects)
+      resolveSessionSubject({ subject: name, content: '' }, customSubjects, schoolLevel)
     );
-  }, [value, pinnedSubjects, recentSubjects, customSubjects]);
+  }, [value, pinnedSubjects, recentSubjects, customSubjects, levelRules, schoolLevel]);
 
   // 展開パネル内の全候補リスト
   const catalogItems = useMemo(() => {
@@ -106,7 +121,7 @@ export default function SubjectPicker({
         customId: c.id,
       });
     }
-    for (const r of SUBJECT_RULES) {
+    for (const r of levelRules) {
       all.push({
         key: r.id,
         name: r.name,
@@ -118,14 +133,16 @@ export default function SubjectPicker({
 
     const q = searchQuery.trim().toLowerCase();
     return all.filter((item) => {
-      if (categoryTab === 'custom' && !item.isCustom) return false;
-      if (categoryTab !== 'all' && categoryTab !== 'custom' && item.categoryId !== categoryTab) {
-        return false;
+      if (schoolLevel === 'high_school') {
+        if (categoryTab === 'custom' && !item.isCustom) return false;
+        if (categoryTab !== 'all' && categoryTab !== 'custom' && item.categoryId !== categoryTab) {
+          return false;
+        }
       }
       if (q && !item.name.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [customSubjects, categoryTab, searchQuery]);
+  }, [customSubjects, levelRules, schoolLevel, categoryTab, searchQuery]);
 
   const handleCreateCustom = async () => {
     const normalized = normalizeSubjectName(customName);
@@ -134,7 +151,7 @@ export default function SubjectPicker({
       return;
     }
     const duplicate =
-      SUBJECT_RULES.some((r) => r.name.toLowerCase() === normalized.toLowerCase()) ||
+      levelRules.some((r) => r.name.toLowerCase() === normalized.toLowerCase()) ||
       customSubjects.some((c) => c.name.toLowerCase() === normalized.toLowerCase());
     if (duplicate) {
       setCustomError('同じ名前の科目がすでにあります');
@@ -250,6 +267,34 @@ export default function SubjectPicker({
           data-vaul-no-drag=""
           className="rounded-2xl border border-line bg-card-subtle/50 p-3 space-y-2.5"
         >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {onChangeSchoolLevel && (
+              <div className="inline-flex p-0.5 rounded-lg bg-card border border-line/70 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => onChangeSchoolLevel('junior_high')}
+                  className={`px-2.5 py-0.5 rounded-md transition-colors cursor-pointer ${
+                    schoolLevel === 'junior_high' ? 'bg-primary text-white shadow-subtle' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  中学（{getSubjectRulesForLevel('junior_high').length}科目）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeSchoolLevel('high_school')}
+                  className={`px-2.5 py-0.5 rounded-md transition-colors cursor-pointer ${
+                    schoolLevel === 'high_school' ? 'bg-primary-fill text-white shadow-subtle' : 'text-muted hover:text-ink'
+                  }`}
+                >
+                  高校（{getSubjectRulesForLevel('high_school').length}科目）
+                </button>
+              </div>
+            )}
+            <span className="text-[11px] text-muted">
+              {schoolLevel === 'junior_high' ? '中学の主要科目表示中' : '高校の細分化科目表示中'}
+            </span>
+          </div>
+
           <div className="flex items-center gap-2">
             <div className="relative flex-1">
               <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted" />
@@ -352,8 +397,9 @@ export default function SubjectPicker({
             </div>
           )}
 
-          {/* 教科カテゴリタブ */}
-          <div className="flex items-center gap-1 overflow-x-auto pb-1">
+          {/* 教科カテゴリタブ（高校モード時のみ表示） */}
+          {schoolLevel === 'high_school' && (
+            <div className="flex items-center gap-1 overflow-x-auto pb-1">
             <button
               type="button"
               onClick={() => setCategoryTab('all')}
@@ -386,7 +432,8 @@ export default function SubjectPicker({
                 カスタム ({customSubjects.length})
               </button>
             )}
-          </div>
+            </div>
+          )}
 
           {/* 科目一覧グリッド */}
           <div className="max-h-44 overflow-y-auto pr-1 flex flex-wrap gap-1.5">
@@ -403,14 +450,14 @@ export default function SubjectPicker({
                     key={item.key}
                     className={`inline-flex items-center rounded-xl border text-[11px] font-bold transition-all ${
                       active
-                        ? 'border-primary bg-primary text-white shadow-subtle'
+                        ? 'border-primary-fill bg-primary-fill text-white shadow-subtle'
                         : 'border-line/70 bg-card text-ink'
                     }`}
                   >
                     <button
                       type="button"
                       onClick={() => onChange(active ? '' : item.name)}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 cursor-pointer"
                     >
                       <span
                         className="size-1.5 rounded-full shrink-0"
@@ -422,17 +469,17 @@ export default function SubjectPicker({
                       <button
                         type="button"
                         onClick={() => onTogglePin(item.name)}
-                        className={`p-1 pr-1.5 cursor-pointer transition-colors ${
+                        className={`grid size-7 place-items-center rounded-lg cursor-pointer transition-colors active:scale-95 ${
                           active
-                            ? 'text-white/80 hover:text-white'
+                            ? 'text-white/85 hover:text-white'
                             : isPinned
                               ? 'text-primary'
-                              : 'text-muted/60 hover:text-ink'
+                              : 'text-muted hover:text-ink hover:bg-card-subtle'
                         }`}
                         title={isPinned ? 'よく使う科目から外す' : 'よく使う科目にピン留め'}
                         aria-label={`${item.name}をピン留め`}
                       >
-                        <Pin size={11} className={isPinned ? 'fill-current' : ''} />
+                        <Pin size={12} className={isPinned ? 'fill-current' : ''} />
                       </button>
                     )}
                     {item.isCustom && item.customId && onDeleteCustomSubject && (
@@ -442,13 +489,13 @@ export default function SubjectPicker({
                           if (active) onChange('');
                           void onDeleteCustomSubject(item.customId!);
                         }}
-                        className={`p-1 pr-1.5 cursor-pointer ${
-                          active ? 'text-white/80 hover:text-white' : 'text-muted/60 hover:text-danger'
+                        className={`grid size-7 place-items-center rounded-lg cursor-pointer transition-colors active:scale-95 ${
+                          active ? 'text-white/85 hover:text-white' : 'text-muted hover:text-danger hover:bg-error-soft'
                         }`}
                         title="カスタム科目を削除"
                         aria-label={`${item.name}を削除`}
                       >
-                        <Trash2 size={11} />
+                        <Trash2 size={12} />
                       </button>
                     )}
                   </div>

@@ -1,11 +1,16 @@
 'use client';
 
-import { resolveSessionSubject, type CustomSubject } from '../lib/subject-classifier';
+import {
+  resolveSessionSubject,
+  type CustomSubject,
+  type SchoolLevel,
+} from '../lib/subject-classifier';
 
 interface SubjectBadgeProps {
   content: string;
   subject?: string;
   customSubjects?: readonly CustomSubject[];
+  schoolLevel?: SchoolLevel;
   className?: string;
 }
 
@@ -16,13 +21,14 @@ export default function SubjectBadge({
   content,
   subject,
   customSubjects,
+  schoolLevel = 'high_school',
   className = '',
 }: SubjectBadgeProps) {
-  const resolved = resolveSessionSubject({ subject, content }, customSubjects);
+  const resolved = resolveSessionSubject({ subject, content }, customSubjects, schoolLevel);
 
   return (
     <span
-      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-bold tracking-tight leading-snug shrink-0 whitespace-nowrap ${resolved.pillClass} ${className}`}
+      className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold tracking-tight leading-snug shrink-0 whitespace-nowrap ${resolved.pillClass} ${className}`}
       title={`${resolved.categoryName} / ${resolved.name}`}
     >
       <span

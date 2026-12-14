@@ -21,7 +21,7 @@ import {
 import { formatDuration } from '../lib/format-duration';
 import GlideSelect from '../components/GlideSelect/GlideSelect';
 import SubjectBadge from '../components/SubjectBadge';
-import { resolveSessionSubject, type CustomSubject } from '../lib/subject-classifier';
+import { resolveSessionSubject, type CustomSubject, type SchoolLevel } from '../lib/subject-classifier';
 
 export type StudySession = {
   id: string;
@@ -55,6 +55,7 @@ interface TimelineViewProps {
   hasLoadedAll?: boolean;
   loadingAll?: boolean;
   customSubjects?: readonly CustomSubject[];
+  schoolLevel?: SchoolLevel;
 }
 
 function formatDateFull(dateStr: string) {
@@ -168,9 +169,13 @@ function TimelineInlinePhoto({
       />
       <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/60 via-black/20 to-transparent p-3 pt-6 flex items-center justify-between text-white pointer-events-none">
         <span className="text-xs font-medium truncate max-w-[80%] drop-shadow-sm">{label}</span>
-        <span className="text-[11px] font-semibold bg-black/40 backdrop-blur-md px-2 py-0.5 rounded-full border border-white/20 pointer-events-auto cursor-pointer" onClick={() => onOpenPreview(src, label)}>
+        <button
+          type="button"
+          className="text-[11px] font-semibold bg-black/45 backdrop-blur-md px-2.5 py-1 rounded-full border border-white/25 pointer-events-auto cursor-pointer hover:bg-black/65 active:scale-95 transition-all focus-visible:outline-primary"
+          onClick={() => onOpenPreview(src, label)}
+        >
           拡大表示
-        </span>
+        </button>
       </div>
     </div>
   );
@@ -187,6 +192,7 @@ export default function TimelineView({
   hasLoadedAll,
   loadingAll,
   customSubjects = [],
+  schoolLevel = 'high_school',
 }: TimelineViewProps) {
   const [displayMode, setDisplayMode] = useState<'stream' | 'gallery'>('stream');
   const [searchQuery, setSearchQuery] = useState('');
@@ -227,14 +233,14 @@ export default function TimelineView({
     const map = new Map<string, { name: string; count: number; color: string }>();
     allDaysWithRecords.forEach((day) => {
       day.sessions.forEach((s) => {
-        const resolved = resolveSessionSubject(s, customSubjects);
+        const resolved = resolveSessionSubject(s, customSubjects, schoolLevel);
         const cur = map.get(resolved.name) || { name: resolved.name, count: 0, color: resolved.color };
         cur.count += 1;
         map.set(resolved.name, cur);
       });
     });
     return Array.from(map.values()).sort((a, b) => b.count - a.count);
-  }, [allDaysWithRecords, customSubjects]);
+  }, [allDaysWithRecords, customSubjects, schoolLevel]);
 
   // フィルター適用後の日別エントリー
   const filteredDays = useMemo(() => {
@@ -261,7 +267,7 @@ export default function TimelineView({
         .map((day) => ({
           ...day,
           sessions: day.sessions.filter(
-            (s) => resolveSessionSubject(s, customSubjects).name === subjectFilter
+            (s) => resolveSessionSubject(s, customSubjects, schoolLevel).name === subjectFilter
           ),
         }))
         .filter((day) => day.sessions.length > 0);
@@ -274,7 +280,7 @@ export default function TimelineView({
           (s) =>
             s.content.toLowerCase().includes(q) ||
             (s.subject && s.subject.toLowerCase().includes(q)) ||
-            resolveSessionSubject(s, customSubjects).name.toLowerCase().includes(q)
+            resolveSessionSubject(s, customSubjects, schoolLevel).name.toLowerCase().includes(q)
         );
         const matchesComment = day.review?.comment?.toLowerCase().includes(q);
         return matchesSession || matchesComment;
@@ -286,7 +292,7 @@ export default function TimelineView({
         ? b.date.localeCompare(a.date)
         : a.date.localeCompare(b.date);
     });
-  }, [allDaysWithRecords, monthFilter, onlyReviewed, onlyUnreviewed, onlyWithPhoto, subjectFilter, searchQuery, sortOrder, customSubjects]);
+  }, [allDaysWithRecords, monthFilter, onlyReviewed, onlyUnreviewed, onlyWithPhoto, subjectFilter, searchQuery, sortOrder, customSubjects, schoolLevel]);
 
   // 統計サマリー
   const totalSessions = useMemo(() => {
@@ -338,11 +344,10 @@ export default function TimelineView({
             <button
               type="button"
               onClick={() => setDisplayMode('stream')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                displayMode === 'stream'
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${displayMode === 'stream'
                   ? 'bg-card text-ink shadow-subtle'
                   : 'text-muted hover:text-ink'
-              }`}
+                }`}
             >
               <ListFilter size={14} />
               <span>ノート</span>
@@ -350,11 +355,10 @@ export default function TimelineView({
             <button
               type="button"
               onClick={() => setDisplayMode('gallery')}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                displayMode === 'gallery'
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${displayMode === 'gallery'
                   ? 'bg-card text-ink shadow-subtle'
                   : 'text-muted hover:text-ink'
-              }`}
+                }`}
             >
               <LayoutGrid size={14} />
               <span>写真 ({allPhotos.length})</span>
@@ -461,11 +465,10 @@ export default function TimelineView({
           <button
             type="button"
             onClick={() => setOnlyWithPhoto(!onlyWithPhoto)}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer active:scale-95 ${
-              onlyWithPhoto
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer active:scale-95 ${onlyWithPhoto
                 ? 'bg-primary text-white shadow-subtle'
                 : 'bg-card-subtle/80 text-muted hover:text-ink hover:bg-card-subtle'
-            }`}
+              }`}
           >
             <ImageIcon size={13} />
             写真あり
@@ -480,11 +483,10 @@ export default function TimelineView({
                 setOnlyUnreviewed(next);
                 if (next) setOnlyReviewed(false);
               }}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer active:scale-95 ${
-                onlyUnreviewed
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer active:scale-95 ${onlyUnreviewed
                   ? 'bg-amber-600 text-white shadow-subtle'
                   : 'bg-card-subtle/80 text-muted hover:text-ink hover:bg-card-subtle'
-              }`}
+                }`}
             >
               <Clock size={13} />
               未確認のみ
@@ -499,11 +501,10 @@ export default function TimelineView({
               setOnlyReviewed(next);
               if (next) setOnlyUnreviewed(false);
             }}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer active:scale-95 ${
-              onlyReviewed
-                ? 'bg-reward text-white shadow-subtle'
+            className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer active:scale-95 ${onlyReviewed
+                ? 'bg-reward text-on-reward shadow-subtle'
                 : 'bg-card-subtle/80 text-muted hover:text-ink hover:bg-card-subtle'
-            }`}
+              }`}
           >
             <CheckCircle2 size={13} />
             {role === '先生' ? '確認済み' : '先生の返信あり'}
@@ -610,6 +611,7 @@ export default function TimelineView({
                           content={photo.content}
                           subject={photo.subject}
                           customSubjects={customSubjects}
+                          schoolLevel={schoolLevel}
                           className="mt-0.5"
                         />
                       </div>
@@ -659,12 +661,12 @@ export default function TimelineView({
                       {dateInfo.year}年 {dateInfo.display}
                     </span>
                     {isToday && (
-                      <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-primary text-white">
+                      <span className="px-2 py-0.5 text-[11px] font-bold rounded-full bg-primary-fill text-white">
                         今日
                       </span>
                     )}
                     {dayItem.review?.reviewedAt && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-reward-soft text-reward-ink">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-bold rounded-full bg-reward-soft text-reward-ink">
                         <Award size={11} />
                         確認済み
                       </span>
@@ -727,6 +729,7 @@ export default function TimelineView({
                               content={session.content}
                               subject={session.subject}
                               customSubjects={customSubjects}
+                              schoolLevel={schoolLevel}
                               className="mt-1"
                             />
                           </div>
@@ -752,7 +755,7 @@ export default function TimelineView({
                   <div className="bg-reward-soft/30 border-t border-reward-line/30 p-4 sm:p-5">
                     <div className="flex items-center justify-between gap-2 mb-2">
                       <div className="flex items-center gap-2 text-xs font-bold text-reward-ink">
-                        <span className="size-6 rounded-full bg-reward text-white inline-flex items-center justify-center">
+                        <span className="size-6 rounded-full bg-reward text-on-reward inline-flex items-center justify-center">
                           <MessageCircle size={13} />
                         </span>
                         <span>先生からのメッセージ</span>

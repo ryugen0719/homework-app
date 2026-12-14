@@ -17,13 +17,14 @@ import {
 import type { DayEntry } from '../app/TimelineView';
 import FlipCard from './FlipCard/FlipCard';
 import { playAppSound } from './sounds';
-import { resolveSessionSubject, type CustomSubject } from '../lib/subject-classifier';
+import { resolveSessionSubject, type CustomSubject, type SchoolLevel } from '../lib/subject-classifier';
 
 interface AchievementDeckProps {
   entries: Record<string, DayEntry>;
   longestStreak: number;
   subjectRules?: ReadonlyArray<{ name: string; color: string; keywords: string[] }>;
   customSubjects?: readonly CustomSubject[];
+  schoolLevel?: SchoolLevel;
 }
 
 interface CardTier {
@@ -152,6 +153,7 @@ export default function AchievementDeck({
   entries,
   longestStreak,
   customSubjects = [],
+  schoolLevel = 'high_school',
 }: AchievementDeckProps) {
   const [filter, setFilter] = useState<FilterMode>('all');
 
@@ -175,7 +177,7 @@ export default function AchievementDeck({
 
     const touchedSubjects = new Set<string>();
     allSessions.forEach((s) => {
-      const resolved = resolveSessionSubject(s, customSubjects);
+      const resolved = resolveSessionSubject(s, customSubjects, schoolLevel);
       if (!resolved.isOther) {
         touchedSubjects.add(resolved.name);
       }
@@ -265,13 +267,22 @@ export default function AchievementDeck({
         icon: Compass,
         currentValue: touchedSubjectsCount,
         unit: '教科',
-        tiers: [
-          { level: 1, title: '二刀流', targetValue: 2, condition: '2科目以上', message: '複数の分野へ視野が広がった。' },
-          { level: 2, title: 'カルテット', targetValue: 4, condition: '4科目以上', message: '4科目を切り替えて学ぶ好奇心。' },
-          { level: 3, title: '多科目バランサー', targetValue: 6, condition: '6科目以上', message: '主要教科をバランスよく攻略中。' },
-          { level: 4, title: '八面六臂', targetValue: 8, condition: '8科目以上', message: '文理をまたいで幅広く挑戦中。' },
-          { level: 5, title: '全領域マスター', targetValue: 12, condition: '12科目以上', message: '数多くの科目を網羅した知の探求者。' },
-        ],
+        tiers:
+          schoolLevel === 'junior_high'
+            ? [
+                { level: 1, title: '二刀流', targetValue: 2, condition: '2科目以上', message: '複数の分野へ視野が広がった。' },
+                { level: 2, title: 'トリコロール', targetValue: 3, condition: '3科目以上', message: '3教科を切り替えて学ぶ好奇心。' },
+                { level: 3, title: '四方八方', targetValue: 4, condition: '4科目以上', message: '4教科をバランスよく攻略中。' },
+                { level: 4, title: '五教科制覇', targetValue: 5, condition: '5科目以上', message: '主要5教科すべてに挑戦した万能型。' },
+                { level: 5, title: '全領域マスター', targetValue: 6, condition: '6科目以上', message: '実技や課題も含めて幅広く習得中。' },
+              ]
+            : [
+                { level: 1, title: '二刀流', targetValue: 2, condition: '2科目以上', message: '複数の分野へ視野が広がった。' },
+                { level: 2, title: 'カルテット', targetValue: 4, condition: '4科目以上', message: '4科目を切り替えて学ぶ好奇心。' },
+                { level: 3, title: '多科目バランサー', targetValue: 6, condition: '6科目以上', message: '主要教科をバランスよく攻略中。' },
+                { level: 4, title: '八面六臂', targetValue: 8, condition: '8科目以上', message: '文理をまたいで幅広く挑戦中。' },
+                { level: 5, title: '全領域マスター', targetValue: 12, condition: '12科目以上', message: '数多くの科目を網羅した知の探求者。' },
+              ],
       },
       {
         id: 'teacher_bond',
@@ -341,7 +352,7 @@ export default function AchievementDeck({
         progressText,
       };
     });
-  }, [entries, longestStreak, customSubjects]);
+  }, [entries, longestStreak, customSubjects, schoolLevel]);
 
   const unlockedCount = cards.filter((c) => c.currentLevel > 0).length;
   const totalLevel = cards.reduce((sum, c) => sum + c.currentLevel, 0);
@@ -381,11 +392,10 @@ export default function AchievementDeck({
               key={tab.key}
               type="button"
               onClick={() => setFilter(tab.key)}
-              className={`px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer font-numbers whitespace-nowrap ${
-                filter === tab.key
+              className={`px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer font-numbers whitespace-nowrap ${filter === tab.key
                   ? 'bg-card text-ink shadow-subtle'
                   : 'text-muted hover:text-ink'
-              }`}
+                }`}
             >
               {tab.label}
             </button>
@@ -445,16 +455,16 @@ export default function AchievementDeck({
 
                 {/* 上部：シリアル番号・レアリティ・めくりアイコン */}
                 <div className="relative z-10 flex items-center justify-between gap-1">
-                  <span className="text-[10px] font-bold font-numbers tracking-widest text-white/55">
+                  <span className="text-[11px] font-bold font-numbers tracking-widest text-white/75">
                     NO.{card.number}
                   </span>
                   <div className="flex items-center gap-1">
                     <span
-                      className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold tracking-wider border font-numbers ${theme.pill}`}
+                      className={`px-1.5 sm:px-2 py-0.5 rounded-full text-[11px] font-extrabold tracking-wider border font-numbers ${theme.pill}`}
                     >
                       {theme.rarity}
                     </span>
-                    <RotateCw size={10} className="text-white/40 shrink-0 hidden sm:block" />
+                    <RotateCw size={10} className="text-white/60 shrink-0 hidden sm:block" />
                   </div>
                 </div>
 
@@ -481,7 +491,7 @@ export default function AchievementDeck({
                     {card.name}
                   </h4>
                   <p
-                    className="text-[10px] sm:text-[11px] font-bold mt-0.5 m-0 truncate max-w-full"
+                    className="text-[11px] font-bold mt-0.5 m-0 truncate max-w-full"
                     style={{ color: theme.accentText }}
                   >
                     {card.currentTier ? card.currentTier.title : '未解放'}
@@ -494,14 +504,13 @@ export default function AchievementDeck({
                     {Array.from({ length: card.maxLevel }).map((_, i) => (
                       <span
                         key={i}
-                        className={`h-1 rounded-full transition-all ${
-                          i < card.currentLevel ? theme.pipActive : 'bg-white/15'
-                        }`}
+                        className={`h-1 rounded-full transition-all ${i < card.currentLevel ? theme.pipActive : 'bg-white/15'
+                          }`}
                       />
                     ))}
                   </div>
-                  <div className="flex items-center justify-between text-[10px] font-numbers">
-                    <span className="font-bold text-white/60">
+                  <div className="flex items-center justify-between text-[11px] font-numbers">
+                    <span className="font-bold text-white/75">
                       {isMax ? 'MAX' : `Lv.${card.currentLevel}`}
                     </span>
                     <span className="font-extrabold text-white/90">{card.progressText}</span>
@@ -524,7 +533,7 @@ export default function AchievementDeck({
                       {card.name}
                     </span>
                     <span
-                      className="text-[10px] font-extrabold font-numbers shrink-0"
+                      className="text-[11px] font-extrabold font-numbers shrink-0"
                       style={{ color: theme.accentText }}
                     >
                       Lv.{card.currentLevel}/{card.maxLevel}
@@ -539,29 +548,27 @@ export default function AchievementDeck({
                       return (
                         <div
                           key={tier.level}
-                          className={`flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-md text-[10px] ${
-                            done
+                          className={`flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-md text-[11px] ${done
                               ? 'bg-white/12 text-white font-semibold'
                               : isNext
-                              ? 'bg-white/8 text-white/95 font-semibold ring-1 ring-white/25'
-                              : 'text-white/45'
-                          }`}
+                                ? 'bg-white/8 text-white/95 font-semibold ring-1 ring-white/25'
+                                : 'text-white/75'
+                            }`}
                         >
                           <div className="flex items-center gap-1 min-w-0">
                             <span
-                              className={`size-3.5 rounded grid place-items-center text-[8px] font-extrabold font-numbers shrink-0 ${
-                                done
+                              className={`size-4 rounded grid place-items-center text-[11px] leading-none font-extrabold font-numbers shrink-0 ${done
                                   ? 'bg-emerald-400 text-slate-950'
                                   : isNext
-                                  ? 'bg-amber-400 text-slate-950'
-                                  : 'bg-white/12 text-white/60'
-                              }`}
+                                    ? 'bg-amber-400 text-slate-950'
+                                    : 'bg-white/15 text-white/80'
+                                }`}
                             >
                               {done ? <Check size={9} strokeWidth={3.5} /> : tier.level}
                             </span>
                             <span className="truncate">{tier.title}</span>
                           </div>
-                          <span className="text-[9px] font-numbers text-white/65 shrink-0">
+                          <span className="text-[11px] font-numbers text-white/70 shrink-0">
                             {tier.targetValue}{card.unit}
                           </span>
                         </div>
@@ -570,12 +577,12 @@ export default function AchievementDeck({
                   </div>
                 </div>
 
-                <p className="relative z-10 text-[10px] leading-snug text-white/75 m-0 pt-1.5 border-t border-white/10 line-clamp-2">
+                <p className="relative z-10 text-[11px] leading-snug text-white/80 m-0 pt-1.5 border-t border-white/10 line-clamp-2">
                   {card.currentTier
                     ? card.currentTier.message
                     : card.nextTier
-                    ? `条件: ${card.nextTier.condition}`
-                    : ''}
+                      ? `条件: ${card.nextTier.condition}`
+                      : ''}
                 </p>
               </div>
             );

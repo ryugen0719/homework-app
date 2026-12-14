@@ -683,7 +683,7 @@ export default function ChatView({
                 <div key={msg.id} className="space-y-2">
                   {showDateDivider && (
                     <div className="flex justify-center py-1">
-                      <span className="px-3 py-0.5 rounded-full bg-card-subtle text-[10px] font-bold text-muted">
+                      <span className="px-3 py-0.5 rounded-full bg-card-subtle text-[11px] font-bold text-muted">
                         {formatChatDayLabel(msg.createdAt)}
                       </span>
                     </div>
@@ -715,7 +715,7 @@ export default function ChatView({
                         <div className="flex items-center gap-1.5 mb-0.5 px-1">
                           <span className="text-[11px] font-bold text-ink">{msg.senderName}</span>
                           {msg.senderRole === 'teacher' && (
-                            <span className="px-1.5 py-0.2 rounded bg-primary-soft text-primary-ink text-[9px] font-extrabold">
+                            <span className="px-1.5 py-0.5 rounded bg-primary-soft text-primary-ink text-[11px] font-extrabold">
                               先生
                             </span>
                           )}
@@ -731,7 +731,7 @@ export default function ChatView({
                           <div
                             className={`px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere] select-text shadow-subtle ${
                               isMine
-                                ? 'bg-primary text-white rounded-br-sm'
+                                ? 'bg-primary-fill text-white rounded-br-sm'
                                 : 'bg-card-subtle text-ink rounded-bl-sm'
                             }`}
                           >
@@ -741,9 +741,9 @@ export default function ChatView({
 
                         <div className="flex flex-col items-end shrink-0 gap-0.5 pb-0.5">
                           {isReadInDm && (
-                            <span className="text-[10px] font-bold text-primary-ink">既読</span>
+                            <span className="text-[11px] font-bold text-primary-ink">既読</span>
                           )}
-                          <span className="text-[10px] font-numbers text-muted tabular-nums">
+                          <span className="text-[11px] font-numbers text-muted tabular-nums">
                             {formatChatTime(msg.createdAt)}
                           </span>
                         </div>
@@ -778,11 +778,11 @@ export default function ChatView({
                             onClick={() =>
                               setOpenReactionForId((cur) => (cur === msg.id ? null : msg.id))
                             }
-                            className="p-1 rounded-full text-muted/70 hover:text-ink hover:bg-card-subtle transition-colors cursor-pointer disabled:opacity-40"
+                            className="grid size-8 sm:size-7 place-items-center rounded-full text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer disabled:opacity-40"
                             title="リアクションを追加"
                             aria-label="リアクションを追加"
                           >
-                            <SmilePlus size={13} />
+                            <SmilePlus size={14} />
                           </button>
 
                           {(isMine || role === '先生') && (
@@ -790,24 +790,24 @@ export default function ChatView({
                               type="button"
                               disabled={quotaExceeded}
                               onClick={() => void handleDeleteMessage(msg.id)}
-                              className="p-1 rounded-full text-muted/60 hover:text-danger hover:bg-error-soft transition-colors cursor-pointer disabled:opacity-40"
+                              className="grid size-8 sm:size-7 place-items-center rounded-full text-muted hover:text-danger hover:bg-error-soft active:scale-95 transition-all cursor-pointer disabled:opacity-40"
                               title="メッセージを取り消す"
                               aria-label="メッセージを取り消す"
                             >
-                              <Trash2 size={12} />
+                              <Trash2 size={13} />
                             </button>
                           )}
                         </div>
                       )}
 
                       {openReactionForId === msg.id && !msg.deleted && (
-                        <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-line bg-card px-2 py-1 shadow-card">
+                        <div className="mt-1 inline-flex items-center gap-1 rounded-full border border-line bg-card-elevated px-2 py-1 shadow-card">
                           {CHAT_REACTIONS.map((emoji) => (
                             <button
                               key={emoji}
                               type="button"
                               onClick={() => void handleToggleReaction(msg.id, emoji)}
-                              className="size-7 grid place-items-center rounded-full hover:bg-card-subtle text-sm transition-transform hover:scale-115 cursor-pointer"
+                              className="size-9 grid place-items-center rounded-full hover:bg-card-subtle text-base transition-transform hover:scale-115 active:scale-95 cursor-pointer"
                             >
                               {emoji}
                             </button>

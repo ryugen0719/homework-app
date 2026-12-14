@@ -25,10 +25,10 @@ import { formatDuration } from '../lib/format-duration';
 import { ui } from '../app/ui';
 import { playAppSound } from './sounds';
 import type { BonusBreakdownItem, BonusType, SavePointsPreview } from '../lib/points';
-import type { CustomSubject } from '../lib/subject-classifier';
+import type { CustomSubject, SchoolLevel } from '../lib/subject-classifier';
 
 function subscribeMobile(callback: () => void) {
-  if (typeof window === 'undefined') return () => {};
+  if (typeof window === 'undefined') return () => { };
   const mql = window.matchMedia('(max-width: 639px)');
   mql.addEventListener('change', callback);
   return () => mql.removeEventListener('change', callback);
@@ -114,6 +114,8 @@ interface StudyComposerModalProps {
   saving: boolean;
   disabled: boolean;
   pointPreview: StudyPointPreview | null;
+  schoolLevel?: SchoolLevel;
+  onChangeSchoolLevel?: (nextLevel: SchoolLevel) => void;
   customSubjects?: readonly CustomSubject[];
   pinnedSubjects?: readonly string[];
   recentSubjects?: readonly string[];
@@ -140,6 +142,8 @@ export default function StudyComposerModal({
   saving,
   disabled,
   pointPreview,
+  schoolLevel = 'high_school',
+  onChangeSchoolLevel,
   customSubjects = [],
   pinnedSubjects = [],
   recentSubjects = [],
@@ -486,15 +490,17 @@ export default function StudyComposerModal({
         data-vaul-no-drag=""
         className="flex-1 overflow-y-auto px-5 py-4 space-y-5"
       >
-        {/* セクション1: 科目ピッカー（高校多科目・カスタム科目対応） */}
+        {/* セクション1: 科目ピッカー（中学/高校切替・カスタム科目対応） */}
         <SubjectPicker
           value={draft.subject}
           contentPreview={draft.content}
+          schoolLevel={schoolLevel}
           customSubjects={customSubjects}
           pinnedSubjects={pinnedSubjects}
           recentSubjects={recentSubjects}
           disabled={disabled || saving}
           onChange={(nextSubject) => onChangeDraft({ subject: nextSubject })}
+          onChangeSchoolLevel={onChangeSchoolLevel}
           onTogglePin={onTogglePinSubject}
           onAddCustomSubject={onAddCustomSubject}
           onDeleteCustomSubject={onDeleteCustomSubject}
@@ -522,7 +528,11 @@ export default function StudyComposerModal({
             value={draft.content}
             disabled={disabled || saving}
             onChange={(event) => onChangeDraft({ content: event.target.value })}
-            placeholder="例：青チャート 数ⅡB 微分を5問 / ターゲット1900 101〜200"
+            placeholder={
+              schoolLevel === 'junior_high'
+                ? '例：数学のワークを5ページ進めた / 英単語を30個覚えた'
+                : '例：青チャート 数ⅡB 微分を5問 / ターゲット1900 101〜200'
+            }
           />
         </div>
 
@@ -534,11 +544,10 @@ export default function StudyComposerModal({
               <span>学習時間（任意）</span>
             </span>
             <span
-              className={`text-xs font-extrabold font-numbers px-2.5 py-0.5 rounded-full transition-colors ${
-                parsedMinutes > 0
+              className={`text-xs font-extrabold font-numbers px-2.5 py-0.5 rounded-full transition-colors ${parsedMinutes > 0
                   ? 'bg-primary-soft text-primary-ink'
                   : 'bg-card-subtle text-muted'
-              }`}
+                }`}
             >
               {parsedMinutes > 0 ? formatDuration(parsedMinutes) : '時間なし'}
             </span>
@@ -670,7 +679,7 @@ export default function StudyComposerModal({
       >
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
-          <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mt-12 flex max-h-[92dvh] flex-col rounded-t-3xl border-t border-line bg-card shadow-2xl outline-none overflow-hidden">
+          <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mt-12 flex max-h-[92dvh] flex-col rounded-t-3xl border-t border-line bg-card-elevated shadow-2xl outline-none overflow-hidden">
             {/* ドラッグハンドル */}
             <div className="mx-auto mt-3 mb-1 h-1.5 w-11 shrink-0 rounded-full bg-line-strong/80" />
 
@@ -736,7 +745,7 @@ export default function StudyComposerModal({
               event.preventDefault();
             }
           }}
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl border border-line bg-card shadow-2xl outline-none"
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl border border-line bg-card-elevated shadow-2xl outline-none"
         >
           {!celebration ? (
             <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-line/60">

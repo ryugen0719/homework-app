@@ -440,6 +440,97 @@
 - **次回の改善候補**:
   - P0: Vitest 導入と `src/lib/subject-classifier.ts` / `chat-types.ts` / `offline-queue.ts` / `points.ts` の CI テスト化
 
+### Entry #16: 中学・高校の科目数切替対応＆チャットアイコンのトップバー移動（モバイルタブ最適化）
+
+- **実施日時**: 2026-12-14 23:38
+- **ステータス**: 完了
+- **発見した問題**:
+  - 科目分類が高校向け 22 科目固定で中学生には科目数が細かすぎた（中・高で適切な粒度に切り替えられる必要があった）。またメインの `RubberSegment` タブにチャットを含めたため（生徒 5 タブ / 先生 4 タブ）、スマホ横幅ではタブバーが窮屈になっていた。
+- **改善の根拠**:
+  - 生徒プロフィールに `schoolLevel`（`'junior_high'` 8科目 / `'high_school'` 22科目、後方互換既定値 `'high_school'`）を持たせ、入力ピッカー・統計・タイムライン・実績を一括連動。同時にチャット導線をトップヘッダー右上の専用アイコンボタン（未読赤ドット付き）へ移設し、メインタブバーを従来の生徒 4 タブ・先生 3 タブ（`equalSlots={true}`）に戻してモバイル視認性を回復した。
+- **実施した変更**:
+  - **中学・高校の科目数切替**:
+    - 修正: `src/lib/subject-classifier.ts`（`SchoolLevel` 型、`JUNIOR_HIGH_SUBJECT_RULES` 8 科目、`DEFAULT_PINNED_SUBJECTS_BY_LEVEL`、`getSubjectRulesForLevel()`、`classifySubject` / `resolveSessionSubject` の `schoolLevel` 対応；`jh_science` の単漢字 `音` が `音楽` を誤分類する衝突を検証で検出し `光と音` へ修正）
+    - 修正: `src/lib/homework-server.ts` / `src/app/api/students/route.ts`（`Student.schoolLevel` の読み書き・生徒本人/先生双方からの `PUT` 更新対応）
+    - 修正: `src/components/SubjectBadge.tsx` / `src/components/SubjectPicker.tsx` / `src/components/StudyComposerModal.tsx` / `src/app/TimelineView.tsx` / `src/app/StatsView.tsx` / `src/components/AchievementDeck.tsx` / `src/components/ProfileModal.tsx` / `src/app/page.tsx`（プロフィール・統計・科目ピッカー・先生の生徒作成/編集モーダルから即時切替可能、過去記録の明示タグは切替後も保持）
+  - **トップバーへのチャットアイコン移動＆タブ整理**:
+    - 修正: `src/app/page.tsx`（トップ `<header>` のテーマ切替ボタン左隣に未読ドット・アクティブ配色対応のチャットアイコンボタンを追加。メイン `RubberSegment` からチャットを削除して生徒 4 タブ / 先生 3 タブ・`equalSlots={true}` へ最適化し、チャット表示中は「ノートに戻る」バーを表示）
+- **テスト結果**:
+  - `npm run lint`: 通過（エラー 0）
+  - `npx tsc --noEmit`: 通過（エラー 0）
+  - `npm run build`: Next.js `16.4.6` にてコンパイル・型検査・全 22 ルート生成・本番ビルド成功
+  - スクラッチ単体テスト（`verify-subjects-chat.ts`）: 中学 8 科目 / 高校 22 科目切替、クロスレベル明示タグ保持、チャット・オフラインキュー全アサーション通過
+  - 本番サーバー疎通確認（`npx next start -p 3102` → `GET /`）: HTTP `200` 確認後プロセス停止済み
+- **改善前後の比較**:
+  - 中学生はすっきりした 8 科目・高校生は詳細な 22 科目をワンタップで切替可能になり、スマホ横幅でもメインタブバー（カレンダー・タイムライン・レース・統計）が窮屈にならず快適に操作できるようになった。
+- **未解決の問題**:
+  - なし
+- **次回の改善候補**:
+  - P0: Vitest 導入と `src/lib/subject-classifier.ts` / `chat-types.ts` / `offline-queue.ts` / `points.ts` の CI テスト化
+
+### Entry #17: Apple Human Interface Guidelines（HIG）準拠の厳格監査＆アクセシビリティ・外観・操作性改善
+
+- **実施日時**: 2026-12-14 23:45
+- **ステータス**: 完了
+- **発見した問題**:
+  - **コントラスト不足（Critical）**: ダークモード `--on-primary` `#FFFFFF` on `--primary` `#3B82F6`（3.68:1）、ライト `--reward` `#00A86B`（3.08:1）、`--text-faint`（ライト `#64748B` on `--bg`/`--card-subtle` 4.47:1/4.23:1、ダーク `#6E7E91` on `--card`/`--card-subtle` 4.16:1/3.67:1）、ライト `--error` `#E11D48` on `#EEF2F6`（4.18:1）がいずれも WCAG 4.5:1 未満だった。また `prefers-contrast: more` および `prefers-reduced-transparency: reduce` への応答がなかった。
+  - **タイポグラフィ下限違反（Critical）**: iOS 最小 11 pt 未満の `text-[8px]` / `text-[9px]` / `text-[10px]` が 45 箇所以上存在し、`body` 基本サイズも `15px` だった。
+  - **タッチターゲット＆余白不足（Critical）**: 生徒カラースウォッチ `size-6`（24px）、記録行アクションボタン `size-7`＋`gap-0.5`（2px 間隔で編集と削除が隣接）、モーダル内カメラ/リアクションボタン `size-7`、モバイル `.themeToggle` の横幅 44px 未保証。
+  - **外観・操作性・セマンティクス（High / Medium）**: 初回訪問時に `prefers-color-scheme: dark` を無視してライト固定、`viewport-fit: cover`＆セーフエリア左右余白未設定、全体 `user-select: none` による選択阻害、`TimelineView` の `<span onClick>`、カスタムモーダルの `Escape` 閉じ未対応、`--card-elevated` 欠如、`transition: all` 乱用。
+- **改善の根拠**:
+  - Apple HIG（`accessibility.md`, `color.md`, `dark-mode.md`, `typography.md`, `layout.md`, `buttons.md`, `modality.md`, `design-principles.md`）に基づき、アクセシビリティ基準（4.5:1 以上のコントラスト・11px 以上の最小文字・十分なタップ領域）を最優先で是正し、システム設定（Dark Mode / 高コントラスト / 透明度を下げる / 視差効果を減らす）へ自然に適応する設計へ引き上げた。
+- **実施した変更**:
+  - **トークン＆基盤 (`src/app/globals.css`, `src/app/layout.tsx`, `src/app/ui.ts`)**:
+    - `--primary-fill`（ダーク `#2563EB` 5.17:1）とテキスト/境界用 `--primary`（ダーク `#589CFF` 6.27:1）、`--card-elevated`（ダーク `#1E2530`）、ライト `--reward` `#008253`（4.86:1）、ライト `--error` `#CE153B`（4.92:1〜）、`--text-faint`（ライト `#526075` 5.68:1〜 / ダーク `#8596A9` 5.03:1〜）へ刷新。
+    - `@media (prefers-contrast: more)`、`.backdrop-blur-*` を抑止する `@media (prefers-reduced-transparency: reduce)`、`viewportFit: 'cover'`＋セーフエリア左右/下余白、システム `prefers-color-scheme` 連動（初期ブートスクリプト＋`subscribeTheme`）、`body { font-size: 16px }`・全体 `user-select: none` 解除、限定プロパティ＋Apple イージング `cubic-bezier(0.32, 0.72, 0, 1)`、`active:scale-[0.96]` 押下フィードバックを実装。
+  - **各画面＆モーダル (`page.tsx`, `TimelineView.tsx`, `SubjectBadge.tsx`, `ChatView.tsx`, `StatsView.tsx`, `ProfileModal.tsx`, `TeacherPasswordModal.tsx`, `ImageCropModal.tsx`, `LiveStudyBar.tsx`, `SubjectPicker.tsx`, `AchievementDeck.tsx`, `RankingView.tsx`, `RaceFullscreenOverlay.tsx`)**:
+    - アプリ内の全 `text-[8px]` / `text-[9px]` / `text-[10px]` を撤廃し `text-[11px]` 以上へ引き上げ（`rg` で残存 0 件確認）。
+    - `page.tsx` の記録行操作ボタンを `size-9 sm:size-8`＋`gap-1.5`、生徒カラースウォッチを `size-8`＋`gap-2.5`、`ProfileModal` カメラボタン＆`ChatView` リアクションボタンを `size-9` へ拡大。
+    - `TimelineView.tsx` の拡大表示トリガーを `<button type="button">` 化し、`page.tsx`・`TeacherPasswordModal.tsx`・`ImageCropModal.tsx` に `Escape` キー閉じる対応を追加。
+- **テスト結果**:
+  - Node 16進数コントラスト計算スクリプト: ライト／ダーク全 33 ペアが 4.5:1 以上（4.86:1 〜 18.72:1）で PASS
+  - `rg -n "text-\[(8|9|10)px\]" src/`: 一致 0 件
+  - `npm run lint`: 通過（エラー 0）
+  - `npx tsc --noEmit`: 通過（エラー 0）
+  - `npm run build`: Next.js `16.4.6` にてコンパイル・型検査・全 22 ルート生成・本番ビルド成功
+  - 本番サーバー疎通確認（`npx next start -p 3103` → `GET /`）: HTTP `200` 確認後プロセス停止済み
+- **改善前後の比較**:
+  - 見た目の美しさだけでなく、ダークモード青ボタンや淡色補助テキストの視認性・高コントラスト/透明度低下/システム外観連動・指で誤タップしにくい操作余白・11px 以上の可読性・キーボード Escape 閉じまで Apple HIG 水準で引き締まった。
+- **未解決の問題**:
+  - なし（アプリレベルの `themeToggle` は Web 利用者の要望に応じた明示的オーバーライドとして保持しつつ、未設定時はシステム設定に追従するよう調和）
+- **次回の改善候補**:
+  - P0: Vitest 導入と `src/lib/subject-classifier.ts` / `chat-types.ts` / `offline-queue.ts` / `points.ts` の CI テスト化
+
+### Entry #18: Apple HIG 2次全数監査によるダークモード `bg-reward`/`bg-danger` コントラスト・残存タップ領域・モーダルアクセシビリティ完全是正
+
+- **実施日時**: 2026-12-14 23:51
+- **ステータス**: 完了
+- **発見した問題**:
+  - ダークモードの `bg-reward`（`#34D399`）上に `text-white` が残る 5 箇所（コントラスト比 **1.92:1**）、および `ConfirmDialog` のダーク `bg-danger`（`#FB7185` on white **2.69:1**）・`amber-600`（**3.19:1**）と、選択中 `RecordSeal` の `!text-primary`（Dark `#589CFF` on white ~2.7:1）が 4.5:1 未満だった。
+  - `StatsView` の `text-emerald-600`（3.77:1）、`RankingView` / `RaceFullscreenOverlay` の `amber-500/600` 文字（2.15:1 / 3.19:1）、`AchievementDeck` の暗背景カード上の `text-white/55〜65` の視認性が不足していた。
+  - `LoginView` パスワード表示トグル（`p-1`）・`ChatView` リアクション追加/削除（`p-1`）・`SubjectPicker` ピン/削除（`p-1`）・`page.tsx` 生徒編集キャンセル（`p-1`）が 28px 未満だったほか、`RankingView` のグループ参加モーダルに `role="dialog"` / `Escape` 閉じ / 背景クリック閉じが欠落し、一部ドロワー・ダイアログが `bg-card` のままだった。
+- **改善の根拠**:
+  - 1次監査の取りこぼしを `rg` 全件走査と 16 進数計算で洗い出し、全画面・全コンポーネント・全モーダルにおいて Apple HIG のコントラスト・サイズ・キーボード操作基準を例外なく満たすため。
+- **実施した変更**:
+  - `src/app/globals.css`: `--error-fill`（Light `#CE153B` 5.53:1 / Dark `#C81E3A` 5.67:1）、`--color-danger-fill`、`--color-on-reward`、ダーク `.bg-danger` オーバーライドを追加。
+  - `src/app/RankingView.tsx`, `src/components/RaceFullscreenOverlay.tsx`, `src/app/TimelineView.tsx`, `src/app/page.tsx`, `src/app/ui.ts`: `bg-reward` 上の白文字を `text-on-reward`（Dark `#052E20` **7.70:1** / Light `#FFFFFF` **4.86:1**）へ変更、選択中 `RecordSeal` を `!text-primary-fill`（**5.17:1 / 5.52:1**）へ変更、グループ参加モーダルに `role="dialog" aria-modal="true"`＋`Escape`/背景閉じ追加、`amber-700 dark:text-amber-300`（**5.02:1 / 12.00:1**）統一。
+  - `src/components/ConfirmDialog.tsx`, `src/app/StatsView.tsx`, `src/components/AchievementDeck.tsx`, `src/components/StudyComposerModal.tsx`, `src/components/TeacherReviewModal.tsx`, `src/components/QuotaBanner.tsx`: `ConfirmDialog` ボタン背景コントラスト修正、`text-reward-ink`（**6.59:1**）統一、`text-white/75` 引き上げ、全モーダル/ドロワーの `bg-card-elevated` 統一。
+  - `src/app/LoginView.tsx`, `src/components/ChatView.tsx`, `src/components/SubjectPicker.tsx`, `src/app/page.tsx`: 全小型アイコンボタンを `size-7`〜`size-9`（28〜36px）以上＋押下フィードバックへ拡張。
+- **テスト結果**:
+  - Node 16進数コントラスト計算スクリプト: Light / Dark 全 23 拡張チェック（`--on-reward`, `--error-fill`, `amber-700`, `--primary-fill`, `--text-faint` 含む）すべて **4.5:1 以上（4.86:1〜18.72:1）で PASS**
+  - `rg -n "text-\[(8|9|10)px\]" src/`: 一致 0 件
+  - `verify-subjects-chat.ts`（`npx tsc` + `node`）: 全 4 スイート通過
+  - `npm run lint`: 通過（エラー 0）
+  - `npx tsc --noEmit`: 通過（エラー 0）
+  - `npm run build`: Next.js `16.4.6` にてコンパイル・型検査・全 22 ルート生成・本番ビルド成功
+  - 本番サーバー疎通確認（`npx next start -p 3104` → `GET /`）: HTTP `200` 確認後プロセス停止済み
+- **改善前後の比較**:
+  - 2次全数走査によりダークモード時の `bg-reward` 白文字や `ConfirmDialog`・小アイコンボタン・モーダル構造の抜け漏れを完全に解消。
+- **未解決の問題**:
+  - なし
+- **次回の改善候補**:
+  - P0: Vitest 導入とユニットテストの CI 組み込み
+
 ---
 
 <!--

@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   BadgeCheck,
+  BookOpen,
   Camera,
   Check,
   Eye,
@@ -24,6 +25,7 @@ import StudentAvatar, { STUDENT_COLOR_OPTIONS } from './StudentAvatar';
 import ImageCropModal from './ImageCropModal';
 import { formatDuration } from '../lib/format-duration';
 import { playAppSound } from './sounds';
+import type { SchoolLevel } from '../lib/subject-classifier';
 
 interface StudentProfile {
   id: string;
@@ -33,6 +35,7 @@ interface StudentProfile {
   icon: string;
   avatarUrl?: string;
   rankingOptOut?: boolean;
+  schoolLevel?: SchoolLevel;
   createdAt?: string;
 }
 
@@ -89,6 +92,8 @@ export default function ProfileModal({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [togglingRanking, setTogglingRanking] = useState(false);
+  const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(student.schoolLevel || 'high_school');
+  const [savingSchoolLevel, setSavingSchoolLevel] = useState(false);
   const [error, setError] = useState('');
   const [integrationEnabled, setIntegrationEnabled] = useState(false);
   const [newIntegrationToken, setNewIntegrationToken] = useState('');
@@ -188,6 +193,45 @@ export default function ProfileModal({
     }
     setError('');
     setPendingCropFile(file);
+  };
+
+  const handleToggleSchoolLevel = async (nextLevel: SchoolLevel) => {
+    if (savingSchoolLevel || nextLevel === schoolLevel) return;
+    const prev = schoolLevel;
+    setSchoolLevel(nextLevel);
+    setSavingSchoolLevel(true);
+    setError('');
+    try {
+      const res = await fetch('/api/students', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-app-token': token,
+        },
+        body: JSON.stringify({
+          studentId: student.id,
+          schoolLevel: nextLevel,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setSchoolLevel(prev);
+        setError(json.error || '学校区分を変更できませんでした');
+        return;
+      }
+      playAppSound('heart');
+      onUpdated(
+        { schoolLevel: nextLevel },
+        nextLevel === 'junior_high'
+          ? '中学モード（主要5教科＋実技・課題）に切り替えました'
+          : '高校モード（22科目対応）に切り替えました'
+      );
+    } catch {
+      setSchoolLevel(prev);
+      setError('通信エラーが発生しました');
+    } finally {
+      setSavingSchoolLevel(false);
+    }
   };
 
   const handleToggleRankingQuick = async () => {
@@ -338,7 +382,7 @@ export default function ProfileModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[420px] max-h-[90vh] overflow-y-auto rounded-[28px] border border-line bg-card shadow-2xl"
+        className="w-full max-w-[420px] max-h-[90vh] overflow-y-auto rounded-[28px] border border-line bg-card-elevated shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <input
@@ -441,7 +485,7 @@ export default function ProfileModal({
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading || saving}
-              className="absolute bottom-0.5 right-0.5 size-7 rounded-full bg-card border border-line text-ink hover:text-primary hover:border-primary/50 shadow-md grid place-items-center transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+              className="absolute bottom-0 right-0 size-9 rounded-full bg-card-elevated border border-line text-ink hover:text-primary hover:border-primary/50 shadow-md grid place-items-center transition-all active:scale-95 cursor-pointer disabled:opacity-50"
               aria-label="アイコン画像をアップロード"
               title="アイコン画像を変更"
             >
@@ -578,6 +622,43 @@ export default function ProfileModal({
                 </button>
               </div>
 
+              {/* 学校区分（中学 / 高校の科目数切替） */}
+              <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
+                    <BookOpen size={15} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="m-0 text-xs font-bold text-ink">学校区分（科目数）</p>
+                    <p className="m-0 text-[11px] text-muted">
+                      {schoolLevel === 'junior_high' ? '中学（主要5教科＋実技・課題）' : '高校（22科目＋カスタム）'}
+                    </p>
+                  </div>
+                </div>
+                <div className="inline-flex p-0.5 rounded-full bg-card border border-line shrink-0">
+                  <button
+                    type="button"
+                    disabled={savingSchoolLevel}
+                    onClick={() => void handleToggleSchoolLevel('junior_high')}
+                    className={`px-2.5 py-1 rounded-full text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
+                      schoolLevel === 'junior_high' ? 'bg-primary text-white shadow-subtle' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    中学
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingSchoolLevel}
+                    onClick={() => void handleToggleSchoolLevel('high_school')}
+                    className={`px-2.5 py-1 rounded-full text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
+                      schoolLevel === 'high_school' ? 'bg-primary text-white shadow-subtle' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    高校
+                  </button>
+                </div>
+              </div>
+
               {/* レースランキング表示 */}
               <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -646,7 +727,7 @@ export default function ProfileModal({
                 {newIntegrationToken ? (
                   <div className="space-y-2">
                     <p className="m-0 text-[11px] text-amber-700 dark:text-amber-300">このキーは今だけ表示されます。連携先のサーバーで安全に保管してください。</p>
-                    <input id="integration-token" aria-label="連携キー" readOnly value={newIntegrationToken} onFocus={(event) => event.currentTarget.select()} className="block w-full rounded-lg bg-card p-2 text-[10px] text-ink border border-line select-all" />
+                    <input id="integration-token" aria-label="連携キー" readOnly value={newIntegrationToken} onFocus={(event) => event.currentTarget.select()} className="block w-full rounded-lg bg-card p-2 text-xs text-ink border border-line select-all" />
                     <button type="button" onClick={() => void copyIntegrationToken()} className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer">キーをコピー</button>
                     {integrationCopyMessage && <p role="status" className="m-0 text-[11px] text-muted">{integrationCopyMessage}</p>}
                   </div>

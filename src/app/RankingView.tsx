@@ -560,6 +560,17 @@ export default function RankingView({
     }
   }, [loadSnapshot]);
 
+  useEffect(() => {
+    if (!showJoinModal) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setShowJoinModal(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showJoinModal]);
+
   // 初回・期間変更・自分の記録保存・誰かのライブ状態変化時に同期
   useEffect(() => {
     if (quotaExceeded) return;
@@ -1229,7 +1240,7 @@ export default function RankingView({
               <button
                 type="submit"
                 disabled={savingGoal}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-primary !text-white text-xs font-bold hover:bg-primary-hover active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-primary-fill !text-white text-xs font-bold hover:bg-primary-hover active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
               >
                 <Check size={13} strokeWidth={2.6} className="!text-white" />
                 <span className="!text-white">{savingGoal ? '保存中…' : '目標を保存'}</span>
@@ -1288,7 +1299,7 @@ export default function RankingView({
                 <span
                   className={`text-3xl sm:text-4xl font-extrabold font-numbers tabular-nums tracking-tight leading-none ${
                     myStanding.computedRank === 1 && myStanding.hasScore
-                      ? 'text-amber-500 dark:text-amber-400'
+                      ? 'text-amber-700 dark:text-amber-300'
                       : 'text-ink'
                   }`}
                 >
@@ -1322,7 +1333,7 @@ export default function RankingView({
                     <span
                       className={`text-2xl sm:text-3xl font-extrabold font-numbers tabular-nums tracking-tight leading-none ${
                         gap.tone === 'gold'
-                          ? 'text-amber-500 dark:text-amber-400'
+                          ? 'text-amber-700 dark:text-amber-300'
                           : gap.tone === 'blue'
                             ? 'text-ink'
                             : 'text-muted'
@@ -1500,10 +1511,10 @@ export default function RankingView({
                 type="button"
                 disabled={liveBusy}
                 onClick={onStartLive}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-reward hover:opacity-90 !text-white text-xs font-bold active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-reward hover:opacity-90 !text-on-reward text-xs font-bold active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
               >
-                <Play size={13} className="fill-current !text-white" />
-                <span className="!text-white">勉強スタート</span>
+                <Play size={13} className="fill-current !text-on-reward" />
+                <span className="!text-on-reward">勉強スタート</span>
               </button>
             )}
           </div>
@@ -1619,7 +1630,7 @@ export default function RankingView({
                         <div className="flex items-center gap-2 min-w-0">
                           <span
                             className={`inline-flex items-center gap-1 min-w-[46px] text-xs sm:text-sm font-extrabold font-numbers tabular-nums shrink-0 ${
-                              isFirst ? 'text-amber-600 dark:text-amber-400' : 'text-muted'
+                              isFirst ? 'text-amber-700 dark:text-amber-300' : 'text-muted'
                             }`}
                           >
                             {isFirst && <Crown size={15} className="shrink-0" aria-hidden="true" />}
@@ -1631,7 +1642,7 @@ export default function RankingView({
                           </span>
 
                           {member.isMe && (
-                            <span className="px-1.5 py-0.5 rounded-md bg-primary-soft text-primary-ink text-[10px] font-bold shrink-0">
+                            <span className="px-1.5 py-0.5 rounded-md bg-primary-soft text-primary-ink text-[11px] font-bold shrink-0">
                               あなた
                             </span>
                           )}
@@ -1656,7 +1667,7 @@ export default function RankingView({
                             )}
                             {reachedGoal && (
                               <span
-                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px] font-bold"
+                                className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-bold"
                                 title={`目標 ${formatMetric(goalValue)} 達成`}
                               >
                                 <Flag size={10} aria-hidden="true" />
@@ -1674,7 +1685,7 @@ export default function RankingView({
                         </span>
                         {liveDelta > 0 && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold ${
+                            className={`px-1.5 py-0.5 rounded-md text-[11px] font-extrabold ${
                               member.isMe
                                 ? 'bg-primary-soft text-primary-ink'
                                 : 'bg-reward-soft text-reward-ink'
@@ -1803,7 +1814,7 @@ export default function RankingView({
                       <div className="flex items-baseline gap-1.5">
                         {liveDelta > 0 && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[10px] font-extrabold self-center ${
+                            className={`px-1.5 py-0.5 rounded-md text-[11px] font-extrabold self-center ${
                               member.isMe
                                 ? 'bg-primary-soft text-primary-ink'
                                 : 'bg-reward-soft text-reward-ink'
@@ -1883,7 +1894,7 @@ export default function RankingView({
                         </span>
                       </div>
                       {member.isMe && isLiveRunning ? (
-                        <span className="hidden sm:inline-flex items-center justify-end gap-1.5 text-[10px] font-bold text-primary-ink">
+                        <span className="hidden sm:inline-flex items-center justify-end gap-1.5 text-[11px] font-bold text-primary-ink">
                           <span>次の+1分</span>
                           <span className="inline-block w-12 h-1.5 rounded-full bg-card-subtle overflow-hidden">
                             <span
@@ -1893,7 +1904,7 @@ export default function RankingView({
                           </span>
                         </span>
                       ) : (
-                        <span className="hidden sm:block text-right text-[10px] font-semibold text-muted font-numbers">
+                        <span className="hidden sm:block text-right text-[11px] font-semibold text-muted font-numbers">
                           今回 +{liveMember.liveFlooredMinutes}分
                         </span>
                       )}
@@ -1962,7 +1973,7 @@ export default function RankingView({
                       {formatWeekRange(week.weekStart)}
                     </span>
                     {isSelected && (
-                      <span className="px-2 py-0.5 rounded-md bg-primary text-white text-[10px] font-bold">
+                      <span className="px-2 py-0.5 rounded-md bg-primary-fill text-white text-[11px] font-bold">
                         表示中
                       </span>
                     )}
@@ -1997,7 +2008,7 @@ export default function RankingView({
                       <span
                         className={`text-xs sm:text-sm font-extrabold ${
                           week.myRank === 1
-                            ? 'text-amber-600 dark:text-amber-400'
+                            ? 'text-amber-700 dark:text-amber-300'
                             : 'text-primary'
                         }`}
                       >
@@ -2063,9 +2074,18 @@ export default function RankingView({
 
       {/* 招待コードで参加モーダル */}
       {showJoinModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in">
-          <div className="rounded-3xl border border-line bg-card p-6 w-full max-w-md shadow-2xl">
-            <h3 className="text-lg font-bold text-ink mb-2">グループに参加</h3>
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="join-group-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+          onClick={() => setShowJoinModal(false)}
+        >
+          <div
+            className="rounded-3xl border border-line bg-card-elevated p-6 w-full max-w-md shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="join-group-modal-title" className="text-lg font-bold text-ink mb-2">グループに参加</h3>
             <p className="text-xs text-muted mb-4">
               8文字の招待コードを入力してください。
             </p>
@@ -2094,7 +2114,7 @@ export default function RankingView({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 text-sm font-semibold rounded-xl bg-primary text-white hover:bg-primary-hover cursor-pointer"
+                  className="px-5 py-2 text-sm font-semibold rounded-xl bg-primary-fill text-white hover:bg-primary-hover active:scale-95 transition-all cursor-pointer"
                 >
                   参加
                 </button>

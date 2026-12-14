@@ -30,6 +30,7 @@ import {
   SUBJECT_CATEGORIES,
   SUBJECT_RULES,
   type CustomSubject,
+  type SchoolLevel,
 } from '../lib/subject-classifier';
 
 interface StatsViewProps {
@@ -39,6 +40,8 @@ interface StatsViewProps {
   hasLoadedAll?: boolean;
   loadingAll?: boolean;
   customSubjects?: readonly CustomSubject[];
+  schoolLevel?: SchoolLevel;
+  onChangeSchoolLevel?: (nextLevel: SchoolLevel) => void;
 }
 
 type PeriodType = 'this-month' | 'last-month' | 'last-30' | 'all';
@@ -63,11 +66,14 @@ export default function StatsView({
   hasLoadedAll,
   loadingAll,
   customSubjects = [],
+  schoolLevel = 'high_school',
+  onChangeSchoolLevel,
 }: StatsViewProps) {
   const [period, setPeriod] = useState<PeriodType>('this-month');
   const [groupMode, setGroupMode] = useState<'subject' | 'category'>('subject');
   const [sortBy, setSortBy] = useState<'minutes' | 'count'>('minutes');
   const [showAllSubjects, setShowAllSubjects] = useState(false);
+  const effectiveGroupMode = schoolLevel === 'junior_high' ? 'subject' : groupMode;
   const [selectedSubjectFilter, setSelectedSubjectFilter] = useState<{
     mode: 'subject' | 'category';
     name: string;
@@ -226,10 +232,10 @@ export default function StatsView({
 
     periodEntries.forEach((dayEntry) => {
       dayEntry.sessions?.forEach((session) => {
-        const resolved = resolveSessionSubject(session, customSubjects);
-        const key = groupMode === 'category' ? resolved.categoryName : resolved.name;
+        const resolved = resolveSessionSubject(session, customSubjects, schoolLevel);
+        const key = effectiveGroupMode === 'category' ? resolved.categoryName : resolved.name;
         const color =
-          groupMode === 'category'
+          effectiveGroupMode === 'category'
             ? SUBJECT_CATEGORIES.find((c) => c.id === resolved.categoryId)?.color || resolved.color
             : resolved.color;
         const cur = counts.get(key) || {
@@ -258,14 +264,14 @@ export default function StatsView({
     const totalSubjectCount = result.reduce((sum, s) => sum + s.count, 0) || 1;
 
     return { list: result, totalMinutes: totalSubjectMinutes, totalCount: totalSubjectCount };
-  }, [periodEntries, customSubjects, groupMode, sortBy]);
+  }, [periodEntries, customSubjects, schoolLevel, effectiveGroupMode, sortBy]);
 
   // Recharts 用データ変換（科目・教科フィルタ連動）
   const chartData = useMemo(() => {
     return periodEntries.map((dayEntry) => {
       const minutes = dayEntry.sessions.reduce((sum, s) => {
         if (selectedSubjectFilter) {
-          const resolved = resolveSessionSubject(s, customSubjects);
+          const resolved = resolveSessionSubject(s, customSubjects, schoolLevel);
           const matchKey =
             selectedSubjectFilter.mode === 'category' ? resolved.categoryName : resolved.name;
           if (matchKey !== selectedSubjectFilter.name) return sum;
@@ -283,7 +289,7 @@ export default function StatsView({
         isToday: dayEntry.date === today,
       };
     });
-  }, [periodEntries, period, today, selectedSubjectFilter, customSubjects]);
+  }, [periodEntries, period, today, selectedSubjectFilter, customSubjects, schoolLevel]);
 
   return (
     <div className="flex flex-col gap-6 w-full">
@@ -359,7 +365,7 @@ export default function StatsView({
                 {stats.recordedDaysCount}
                 <span className="text-xs font-normal text-muted ml-1">/ {stats.totalDaysInPeriod}日</span>
               </div>
-              <p className="text-[10px] text-muted font-numbers mt-0.5 m-0">記録率 {stats.studyRate}%</p>
+              <p className="text-[11px] text-muted font-numbers mt-0.5 m-0">記録率 {stats.studyRate}%</p>
             </div>
             <div>
               <span className="text-[11px] font-semibold text-muted block mb-1">継続ストリーク</span>
@@ -367,7 +373,7 @@ export default function StatsView({
                 <span>{streakInfo.current}</span>
                 <span className="text-xs font-normal text-muted">日</span>
               </div>
-              <p className="text-[10px] text-muted font-numbers mt-0.5 m-0">最長: {streakInfo.longest}日</p>
+              <p className="text-[11px] text-muted font-numbers mt-0.5 m-0">最長: {streakInfo.longest}日</p>
             </div>
             <div>
               <span className="text-[11px] font-semibold text-muted block mb-1">勉強日の平均</span>
@@ -375,15 +381,15 @@ export default function StatsView({
                 {stats.avgMinutesPerStudyDay}
                 <span className="text-xs font-normal text-muted ml-1">分</span>
               </div>
-              <p className="text-[10px] text-muted font-numbers mt-0.5 m-0">全体 {stats.avgMinutesPerDay}分/日</p>
+              <p className="text-[11px] text-muted font-numbers mt-0.5 m-0">全体 {stats.avgMinutesPerDay}分/日</p>
             </div>
             <div>
               <span className="text-[11px] font-semibold text-muted block mb-1">先生の確認</span>
-              <div className="text-xl sm:text-2xl font-bold font-numbers text-emerald-600 dark:text-emerald-400 tabular-nums">
+              <div className="text-xl sm:text-2xl font-bold font-numbers text-reward-ink tabular-nums">
                 {stats.reviewedDaysCount}
                 <span className="text-xs font-normal text-muted ml-1">日分</span>
               </div>
-              <p className="text-[10px] text-muted font-numbers mt-0.5 m-0">
+              <p className="text-[11px] text-muted font-numbers mt-0.5 m-0">
                 {stats.recordedDaysCount > 0 ? `確認率 ${Math.round((stats.reviewedDaysCount / stats.recordedDaysCount) * 100)}%` : '—'}
               </p>
             </div>
@@ -474,7 +480,7 @@ export default function StatsView({
                           {formatDuration(item.minutes)}
                         </span>
                         {item.isReviewed && (
-                          <span className="px-1.5 py-0.5 rounded bg-reward-soft text-reward-ink text-[10px] font-bold">
+                          <span className="px-1.5 py-0.5 rounded bg-reward-soft text-reward-ink text-[11px] font-bold">
                             確認済
                           </span>
                         )}
@@ -524,17 +530,15 @@ export default function StatsView({
               return (
                 <div key={dow.name} className="flex items-center gap-3 text-xs">
                   <span
-                    className={`w-6 font-bold text-center ${
-                      index === 0 ? 'text-reward-ink' : index === 6 ? 'text-primary-ink' : 'text-ink'
-                    }`}
+                    className={`w-6 font-bold text-center ${index === 0 ? 'text-reward-ink' : index === 6 ? 'text-primary-ink' : 'text-ink'
+                      }`}
                   >
                     {dow.name}
                   </span>
                   <div className="flex-1 h-2.5 rounded-full bg-card-subtle overflow-hidden">
                     <div
-                      className={`h-full rounded-full transition-all duration-500 ${
-                        isWeekend ? 'bg-reward' : 'bg-primary'
-                      }`}
+                      className={`h-full rounded-full transition-all duration-500 ${isWeekend ? 'bg-reward' : 'bg-primary'
+                        }`}
                       style={{ width: `${percent}%` }}
                     />
                   </div>
@@ -565,27 +569,60 @@ export default function StatsView({
               </p>
             </div>
 
-            <div className="flex items-center gap-1.5 shrink-0">
-              <div className="inline-flex p-0.5 rounded-xl bg-card-subtle text-[11px] font-bold">
-                <button
-                  type="button"
-                  onClick={() => setGroupMode('subject')}
-                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                    groupMode === 'subject' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
-                  }`}
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {onChangeSchoolLevel && (
+                <div
+                  className="inline-flex p-0.5 rounded-xl bg-card-subtle text-[11px] font-bold"
+                  role="group"
+                  aria-label="学校区分（科目数）"
                 >
-                  科目別
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGroupMode('category')}
-                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
-                    groupMode === 'category' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
-                  }`}
-                >
-                  教科別
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSubjectFilter(null);
+                      onChangeSchoolLevel('junior_high');
+                    }}
+                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                      schoolLevel === 'junior_high' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    中学
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSubjectFilter(null);
+                      onChangeSchoolLevel('high_school');
+                    }}
+                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                      schoolLevel === 'high_school' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
+                    }`}
+                  >
+                    高校
+                  </button>
+                </div>
+              )}
+
+              {schoolLevel === 'high_school' && (
+                <div className="inline-flex p-0.5 rounded-xl bg-card-subtle text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setGroupMode('subject')}
+                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${groupMode === 'subject' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
+                      }`}
+                  >
+                    科目別
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGroupMode('category')}
+                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${groupMode === 'category' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
+                      }`}
+                  >
+                    教科別
+                  </button>
+                </div>
+              )}
 
               <button
                 type="button"
@@ -633,7 +670,7 @@ export default function StatsView({
                       ? Math.round((sub.count / subjectStats.totalCount) * 100)
                       : Math.round((sub.minutes / subjectStats.totalMinutes) * 100);
                   const isFiltered =
-                    selectedSubjectFilter?.mode === groupMode &&
+                    selectedSubjectFilter?.mode === effectiveGroupMode &&
                     selectedSubjectFilter?.name === sub.name;
                   return (
                     <button
@@ -641,14 +678,13 @@ export default function StatsView({
                       type="button"
                       onClick={() =>
                         setSelectedSubjectFilter((prev) =>
-                          prev && prev.mode === groupMode && prev.name === sub.name
+                          prev && prev.mode === effectiveGroupMode && prev.name === sub.name
                             ? null
-                            : { mode: groupMode, name: sub.name, color: sub.color }
+                            : { mode: effectiveGroupMode, name: sub.name, color: sub.color }
                         )
                       }
-                      className={`w-full text-left flex flex-col gap-1 p-2 -mx-2 rounded-xl transition-colors cursor-pointer ${
-                        isFiltered ? 'bg-primary-soft/75 ring-1 ring-primary/30' : 'hover:bg-card-subtle/60'
-                      }`}
+                      className={`w-full text-left flex flex-col gap-1 p-2 -mx-2 rounded-xl transition-colors cursor-pointer ${isFiltered ? 'bg-primary-soft/75 ring-1 ring-primary/30' : 'hover:bg-card-subtle/60'
+                        }`}
                     >
                       <div className="flex items-center justify-between text-xs gap-2">
                         <span className="font-semibold flex items-center gap-1.5 text-ink min-w-0 truncate">
@@ -700,6 +736,7 @@ export default function StatsView({
         longestStreak={streakInfo.longest}
         subjectRules={SUBJECT_RULES}
         customSubjects={customSubjects}
+        schoolLevel={schoolLevel}
       />
     </div>
   );

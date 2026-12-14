@@ -400,13 +400,13 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
                       placeholder="例: 1234"
                       value={studentPassword}
                       onChange={(e) => setStudentPassword(e.target.value)}
-                      className="w-full pl-10 pr-10 py-2.5 text-sm font-bold font-numbers rounded-2xl border border-line bg-card text-ink focus:outline-none focus:border-primary shadow-subtle tracking-wider"
+                      className="w-full pl-10 pr-11 py-2.5 text-sm font-bold font-numbers rounded-2xl border border-line bg-card text-ink focus:outline-none focus:border-primary shadow-subtle tracking-wider"
                       required
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink p-1 cursor-pointer"
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 grid size-9 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer"
                       aria-label={showPassword ? 'パスワードを隠す' : 'パスワードを表示'}
                     >
                       {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -419,7 +419,7 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
               <button
                 type="submit"
                 disabled={submitting || !selectedStudentName.trim() || !studentPassword.trim()}
-                className="w-full py-3 px-4 rounded-2xl bg-primary text-white font-bold text-sm shadow-subtle hover:bg-primary-hover active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
+                className="w-full py-3 px-4 rounded-2xl bg-primary-fill text-white font-bold text-sm shadow-subtle hover:bg-primary-hover active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
               >
                 {submitting ? (
                   <>
@@ -449,13 +449,13 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
                     placeholder="先生用パスワードを入力"
                     value={teacherPassword}
                     onChange={(e) => setTeacherPassword(e.target.value)}
-                    className="w-full pl-10 pr-10 py-2.5 text-sm font-semibold rounded-2xl border border-line bg-card text-ink focus:outline-none focus:border-primary shadow-subtle"
+                    className="w-full pl-10 pr-11 py-2.5 text-sm font-semibold rounded-2xl border border-line bg-card text-ink focus:outline-none focus:border-primary shadow-subtle"
                     required
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink p-1 cursor-pointer"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 grid size-9 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer"
                     aria-label={showPassword ? 'パスワードを隠す' : 'パスワードを表示'}
                   >
                     {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
@@ -469,7 +469,7 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
               <button
                 type="submit"
                 disabled={submitting || !teacherPassword.trim()}
-                className="w-full py-3 px-4 rounded-2xl bg-primary text-white font-bold text-sm shadow-subtle hover:bg-primary-hover active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
+                className="w-full py-3 px-4 rounded-2xl bg-primary-fill text-white font-bold text-sm shadow-subtle hover:bg-primary-hover active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
               >
                 {submitting ? (
                   <>

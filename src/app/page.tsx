@@ -82,6 +82,7 @@ import {
   normalizeSubjectName,
   resolveSessionSubject,
   type CustomSubject,
+  type SchoolLevel,
 } from '../lib/subject-classifier';
 import confetti from 'canvas-confetti';
 import {
@@ -108,6 +109,7 @@ type StudentInfo = {
   token: string;
   status: 'active' | 'suspended';
   rankingOptOut?: boolean;
+  schoolLevel?: SchoolLevel;
   customSubjects?: CustomSubject[];
   pinnedSubjects?: string[];
   passwordPlain?: string;
@@ -119,11 +121,35 @@ const DEFAULT_STUDENT_COLORS = STUDENT_COLOR_OPTIONS;
 const emptySubscribe = () => () => { };
 const getThemeSnapshot = (): 'light' | 'dark' => {
   if (typeof window === 'undefined') return 'light';
-  return localStorage.getItem('theme') === 'dark' ? 'dark' : 'light';
+  try {
+    const saved = localStorage.getItem('theme');
+    if (saved === 'dark' || saved === 'light') return saved;
+  } catch {
+    // ignore
+  }
+  return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+    ? 'dark'
+    : 'light';
 };
 const subscribeTheme = (callback: () => void) => {
   window.addEventListener('storage', callback);
-  return () => window.removeEventListener('storage', callback);
+  const mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const handleMediaChange = () => {
+    try {
+      const saved = localStorage.getItem('theme');
+      if (saved !== 'dark' && saved !== 'light') {
+        document.documentElement.setAttribute('data-theme', mq?.matches ? 'dark' : 'light');
+      }
+    } catch {
+      // ignore
+    }
+    callback();
+  };
+  mq?.addEventListener('change', handleMediaChange);
+  return () => {
+    window.removeEventListener('storage', callback);
+    mq?.removeEventListener('change', handleMediaChange);
+  };
 };
 const getAuthSnapshot = () => {
   if (typeof window === 'undefined') return '';
@@ -198,7 +224,7 @@ function RecordSeal({ size = 20, className = '' }: { size?: number; className?: 
   return (
     <span
       style={{ width: size, height: size }}
-      className={`stamp-seal inline-grid place-items-center rounded-full bg-reward text-white ${className}`}
+      className={`stamp-seal inline-grid place-items-center rounded-full bg-reward text-on-reward ${className}`}
       aria-label="勉強完了シール"
     >
       <Check size={Math.round(size * 0.62)} strokeWidth={3} className="stroke-current" />
@@ -351,6 +377,7 @@ export default function Home() {
   const [newStudentDisplayName, setNewStudentDisplayName] = useState('');
   const [newStudentColor, setNewStudentColor] = useState<string>(DEFAULT_STUDENT_COLORS[0]);
   const [newStudentIcon] = useState('book');
+  const [newStudentSchoolLevel, setNewStudentSchoolLevel] = useState<SchoolLevel>('high_school');
   const [newStudentPassword, setNewStudentPassword] = useState('1234');
   const [studentModalError, setStudentModalError] = useState('');
   const [creatingStudent, setCreatingStudent] = useState(false);
@@ -364,6 +391,7 @@ export default function Home() {
   const [editAvatarUrl, setEditAvatarUrl] = useState('');
   const [uploadingTeacherAvatar, setUploadingTeacherAvatar] = useState(false);
   const [editPassword, setEditPassword] = useState('');
+  const [editSchoolLevel, setEditSchoolLevel] = useState<SchoolLevel>('high_school');
   const [updatingStudent, setUpdatingStudent] = useState(false);
   const [showPlainPasswordMap, setShowPlainPasswordMap] = useState<Record<string, boolean>>({});
 
@@ -379,6 +407,26 @@ export default function Home() {
   const calendarView = calendarViewOverride ?? (isDesktop ? 'month' : 'week');
   const [activeTab, setActiveTab] = useState<'calendar' | 'timeline' | 'ranking' | 'stats' | 'chat'>('calendar');
   const currentTab = role === '先生' && activeTab === 'ranking' ? 'calendar' : activeTab;
+  const lastNonChatTabRef = useRef<'calendar' | 'timeline' | 'ranking' | 'stats'>('calendar');
+  const selectNonChatTab = useCallback(
+    (next: 'calendar' | 'timeline' | 'ranking' | 'stats') => {
+      lastNonChatTabRef.current = next;
+      setActiveTab(next);
+    },
+    []
+  );
+  const toggleChatTab = useCallback(() => {
+    if (currentTab === 'chat') {
+      const fallback =
+        role === '先生' && lastNonChatTabRef.current === 'ranking'
+          ? 'calendar'
+          : lastNonChatTabRef.current;
+      setActiveTab(fallback);
+    } else {
+      lastNonChatTabRef.current = currentTab;
+      setActiveTab('chat');
+    }
+  }, [currentTab, role]);
   const [hasUnreadChat, setHasUnreadChat] = useState(false);
   const lastUnreadCheckAtRef = useRef(0);
   const [hasLoadedAll, setHasLoadedAll] = useState(false);
@@ -444,6 +492,22 @@ export default function Home() {
     | null
   >(null);
 
+  useEffect(() => {
+    if (!previewImage && !studentModalOpen) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (previewImage) {
+        setPreviewImage(null);
+        return;
+      }
+      if (studentModalOpen && !confirmDialog && !cropTask) {
+        setStudentModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewImage, studentModalOpen, confirmDialog, cropTask]);
+
   // 生徒一覧の取得
   const fetchStudents = async () => {
     if (!token) return;
@@ -482,9 +546,9 @@ export default function Home() {
     const cachedStudents = loadStudentsCache<StudentInfo>(token);
     const hydrateTimer = cachedStudents.length
       ? window.setTimeout(() => {
-          if (!active) return;
-          setStudents((prev) => (prev.length > 0 ? prev : cachedStudents));
-        }, 0)
+        if (!active) return;
+        setStudents((prev) => (prev.length > 0 ? prev : cachedStudents));
+      }, 0)
       : undefined;
 
     if (!isQuotaExceededNow()) {
@@ -531,6 +595,7 @@ export default function Home() {
     return students.find((s) => s.id === selectedStudentId) || (students[0] as StudentInfo | undefined);
   }, [students, selectedStudentId]);
 
+  const schoolLevel: SchoolLevel = currentStudent?.schoolLevel === 'junior_high' ? 'junior_high' : 'high_school';
   const customSubjects = useMemo(
     () => currentStudent?.customSubjects || [],
     [currentStudent]
@@ -617,7 +682,7 @@ export default function Home() {
     for (const d of sortedDates) {
       const list = entries[d]?.sessions || [];
       for (let i = list.length - 1; i >= 0; i--) {
-        const resolved = resolveSessionSubject(list[i], customSubjects);
+        const resolved = resolveSessionSubject(list[i], customSubjects, schoolLevel);
         if (resolved.isOther) continue;
         const key = resolved.name.toLowerCase();
         if (seen.has(key)) continue;
@@ -627,7 +692,7 @@ export default function Home() {
       }
     }
     return names;
-  }, [entries, customSubjects]);
+  }, [entries, customSubjects, schoolLevel]);
   const savedReview = entry.review || {};
   const reviewDraft = reviewDrafts[day] || { comment: savedReview.comment || '' };
   const reviewHasChanges = reviewDraft.comment.trim() !== (savedReview.comment || '').trim();
@@ -996,7 +1061,7 @@ export default function Home() {
   }
 
   const persistSubjectPrefs = useCallback(
-    async (patch: { customSubjects?: CustomSubject[]; pinnedSubjects?: string[] }): Promise<boolean> => {
+    async (patch: { customSubjects?: CustomSubject[]; pinnedSubjects?: string[]; schoolLevel?: SchoolLevel }): Promise<boolean> => {
       if (!token || !currentStudent) return false;
       const targetId = currentStudent.id;
       setStudents((prev) => {
@@ -1064,6 +1129,19 @@ export default function Home() {
       return persistSubjectPrefs({ customSubjects: nextCustom, pinnedSubjects: nextPinned });
     },
     [customSubjects, pinnedSubjects, persistSubjectPrefs]
+  );
+
+  const handleChangeSchoolLevel = useCallback(
+    (nextLevel: SchoolLevel) => {
+      if (nextLevel === schoolLevel) return;
+      void persistSubjectPrefs({ schoolLevel: nextLevel });
+      toast.success(
+        nextLevel === 'junior_high'
+          ? '学校区分を「中学（8科目）」に切り替えました'
+          : '学校区分を「高校（22科目）」に切り替えました'
+      );
+    },
+    [schoolLevel, persistSubjectPrefs]
   );
 
   function notify(message: string) { toast.success(message); }
@@ -1429,11 +1507,11 @@ export default function Home() {
       ...(minutes !== undefined ? { minutes } : {}),
       ...(isLiveFinish && pendingLiveMeta
         ? {
-            source: 'live',
-            startedAt: pendingLiveMeta.startedAt,
-            endedAt: pendingLiveMeta.endedAt,
-            clearLiveTimer: true,
-          }
+          source: 'live',
+          startedAt: pendingLiveMeta.startedAt,
+          endedAt: pendingLiveMeta.endedAt,
+          clearLiveTimer: true,
+        }
         : {}),
       ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
     };
@@ -1702,6 +1780,7 @@ export default function Home() {
           displayName: newStudentDisplayName.trim() || newStudentName.trim(),
           color: newStudentColor,
           icon: newStudentIcon,
+          schoolLevel: newStudentSchoolLevel,
           password: newStudentPassword.trim() || undefined,
         }),
       });
@@ -1712,6 +1791,7 @@ export default function Home() {
       }
       setNewStudentName('');
       setNewStudentDisplayName('');
+      setNewStudentSchoolLevel('high_school');
       setNewStudentPassword('1234');
       await fetchStudents();
       setSelectedStudentId(json.student.id);
@@ -1731,6 +1811,7 @@ export default function Home() {
     setEditColor(student.color || DEFAULT_STUDENT_COLORS[0]);
     setEditIcon(student.icon || 'book');
     setEditAvatarUrl(student.avatarUrl || '');
+    setEditSchoolLevel(student.schoolLevel === 'junior_high' ? 'junior_high' : 'high_school');
     setEditPassword(student.passwordPlain || '');
     setStudentModalError('');
   };
@@ -1793,6 +1874,7 @@ export default function Home() {
           color: editColor,
           icon: editIcon,
           avatarUrl: editAvatarUrl,
+          schoolLevel: editSchoolLevel,
           password: editPassword.trim() || undefined,
         }),
       });
@@ -2019,6 +2101,27 @@ export default function Home() {
 
           <button
             type="button"
+            className={`${ui.themeToggle} relative ${
+              currentTab === 'chat'
+                ? '!bg-primary-fill !text-white hover:!bg-primary-hover hover:!text-white'
+                : ''
+            }`}
+            onClick={toggleChatTab}
+            aria-label={currentTab === 'chat' ? 'チャットを閉じてノートに戻る' : 'チャットを開く'}
+            aria-pressed={currentTab === 'chat'}
+            title={currentTab === 'chat' ? 'ノートに戻る' : 'チャット'}
+          >
+            <MessageCircle size={17} />
+            {hasUnreadChat && currentTab !== 'chat' && (
+              <span
+                className="absolute top-1.5 right-1.5 size-2 rounded-full bg-danger ring-2 ring-surface"
+                aria-label="未読メッセージあり"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
             className={ui.themeToggle}
             onClick={toggleTheme}
             aria-label={theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
@@ -2050,11 +2153,10 @@ export default function Home() {
                     key={s.id}
                     type="button"
                     onClick={() => handleSelectStudent(s.id)}
-                    className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
-                      active
+                    className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${active
                         ? 'bg-primary text-white shadow-subtle'
                         : 'bg-card-subtle/75 hover:bg-card-subtle text-ink'
-                    }`}
+                      }`}
                   >
                     <StudentAvatar
                       avatarUrl={s.avatarUrl}
@@ -2084,49 +2186,50 @@ export default function Home() {
               </button>
             </div>
 
-            {/* 先生用タブ切り替え（カレンダー / タイムライン / 統計 / チャット） */}
+            {/* 先生用タブ切り替え（カレンダー / タイムライン / 統計） */}
             <div className="flex items-center gap-2.5 ml-auto max-w-full overflow-x-auto">
-              {dataReady && unreviewedDates.length === 0 && (
+              {dataReady && unreviewedDates.length === 0 && currentTab !== 'chat' && (
                 <span className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-reward-soft text-reward-ink text-xs font-bold shrink-0">
                   <Check size={12} strokeWidth={2.8} />
                   <span>すべて確認済み</span>
                 </span>
               )}
-              <RubberSegment
-                aria-label="表示モードの切り替え"
-                value={currentTab}
-                onChange={(val) => {
-                  const next = val as 'calendar' | 'timeline' | 'stats' | 'chat';
-                  setActiveTab(next);
-                  if ((next === 'timeline' || next === 'stats') && !hasLoadedAll) {
-                    void loadAllData();
-                  }
-                }}
-                items={[
-                  { value: 'calendar', label: 'カレンダー', icon: <Calendar size={14} /> },
-                  { value: 'timeline', label: 'タイムライン', icon: <Clock size={14} /> },
-                  { value: 'stats', label: '統計', icon: <BarChart3 size={14} /> },
-                  {
-                    value: 'chat',
-                    label: (
-                      <span className="inline-flex items-center gap-1">
-                        <span>チャット</span>
-                        {hasUnreadChat && <span className="size-1.5 rounded-full bg-danger" aria-label="未読" />}
-                      </span>
-                    ),
-                    icon: <MessageCircle size={14} />,
-                  },
-                ]}
-                trackColor="var(--card)"
-                thumbColor="var(--primary)"
-                textColor="var(--text-sub)"
-                activeTextColor="#ffffff"
-                size="md"
-                radius={12}
-                inset={3}
-                equalSlots={false}
-                className="shadow-card"
-              />
+              {currentTab === 'chat' ? (
+                <button
+                  type="button"
+                  onClick={toggleChatTab}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-card px-3.5 py-2 text-xs font-bold text-ink shadow-card hover:bg-card-subtle transition-colors cursor-pointer"
+                >
+                  <ChevronLeft size={15} />
+                  <span>ノートに戻る</span>
+                </button>
+              ) : (
+                <RubberSegment
+                  aria-label="表示モードの切り替え"
+                  value={currentTab}
+                  onChange={(val) => {
+                    const next = val as 'calendar' | 'timeline' | 'stats';
+                    selectNonChatTab(next);
+                    if ((next === 'timeline' || next === 'stats') && !hasLoadedAll) {
+                      void loadAllData();
+                    }
+                  }}
+                  items={[
+                    { value: 'calendar', label: 'カレンダー', icon: <Calendar size={14} /> },
+                    { value: 'timeline', label: 'タイムライン', icon: <Clock size={14} /> },
+                    { value: 'stats', label: '統計', icon: <BarChart3 size={14} /> },
+                  ]}
+                  trackColor="var(--card)"
+                  thumbColor="var(--primary-fill)"
+                  textColor="var(--text-sub)"
+                  activeTextColor="#ffffff"
+                  size="md"
+                  radius={12}
+                  inset={3}
+                  equalSlots={true}
+                  className="shadow-card"
+                />
+              )}
             </div>
           </div>
 
@@ -2147,14 +2250,13 @@ export default function Home() {
                       setSelectedMonth(item.date.slice(0, 7));
                       setSelectedDate(item.date);
                     }}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                      day === item.date
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${day === item.date
                         ? 'bg-primary text-white shadow-subtle'
                         : 'bg-card hover:bg-card-subtle text-ink shadow-subtle'
-                    }`}
+                      }`}
                   >
                     <span>{formatDate(item.date)}</span>
-                    <span className={`text-[10px] font-numbers ${day === item.date ? 'text-white/85' : 'text-muted'}`}>
+                    <span className={`text-[11px] font-numbers ${day === item.date ? 'text-white/85' : 'text-muted'}`}>
                       {item.count}件{item.minutes > 0 ? `·${formatDuration(item.minutes)}` : ''}
                     </span>
                   </button>
@@ -2164,46 +2266,47 @@ export default function Home() {
           )}
         </section>
       ) : (
-        /* 生徒用: 5タブ切り替え（React Bits RubberSegment）＋ 勉強中プレゼンス */
+        /* 生徒用: 4タブ切り替え（React Bits RubberSegment）＋ 勉強中プレゼンス */
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <div className="max-w-full overflow-x-auto pb-0.5">
-            <RubberSegment
-              aria-label="表示モードの切り替え"
-              value={currentTab}
-              onChange={(val) => {
-                const next = val as 'calendar' | 'timeline' | 'ranking' | 'stats' | 'chat';
-                setActiveTab(next);
-                if ((next === 'timeline' || next === 'stats') && !hasLoadedAll) {
-                  void loadAllData();
-                }
-              }}
-              items={[
-                { value: 'calendar', label: 'カレンダー', icon: <Calendar size={14} /> },
-                { value: 'timeline', label: 'タイムライン', icon: <Clock size={14} /> },
-                { value: 'ranking', label: 'レース', icon: <Trophy size={14} /> },
-                { value: 'stats', label: '統計', icon: <BarChart3 size={14} /> },
-                {
-                  value: 'chat',
-                  label: (
-                    <span className="inline-flex items-center gap-1">
-                      <span>チャット</span>
-                      {hasUnreadChat && <span className="size-1.5 rounded-full bg-danger" aria-label="未読" />}
-                    </span>
-                  ),
-                  icon: <MessageCircle size={14} />,
-                },
-              ]}
-              trackColor="var(--card)"
-              thumbColor="var(--primary)"
-              textColor="var(--text-sub)"
-              activeTextColor="#ffffff"
-              size="md"
-              radius={14}
-              inset={4}
-              equalSlots={false}
-              className="shadow-card"
-            />
-          </div>
+          {currentTab === 'chat' ? (
+            <button
+              type="button"
+              onClick={toggleChatTab}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-line bg-card px-4 py-2 text-xs sm:text-sm font-bold text-ink shadow-card hover:bg-card-subtle transition-colors cursor-pointer"
+            >
+              <ChevronLeft size={16} />
+              <span>ノートに戻る</span>
+            </button>
+          ) : (
+            <div className="max-w-full overflow-x-auto pb-0.5">
+              <RubberSegment
+                aria-label="表示モードの切り替え"
+                value={currentTab}
+                onChange={(val) => {
+                  const next = val as 'calendar' | 'timeline' | 'ranking' | 'stats';
+                  selectNonChatTab(next);
+                  if ((next === 'timeline' || next === 'stats') && !hasLoadedAll) {
+                    void loadAllData();
+                  }
+                }}
+                items={[
+                  { value: 'calendar', label: 'カレンダー', icon: <Calendar size={14} /> },
+                  { value: 'timeline', label: 'タイムライン', icon: <Clock size={14} /> },
+                  { value: 'ranking', label: 'レース', icon: <Trophy size={14} /> },
+                  { value: 'stats', label: '統計', icon: <BarChart3 size={14} /> },
+                ]}
+                trackColor="var(--card)"
+                thumbColor="var(--primary-fill)"
+                textColor="var(--text-sub)"
+                activeTextColor="#ffffff"
+                size="lg"
+                radius={14}
+                inset={4}
+                equalSlots={true}
+                className="shadow-card"
+              />
+            </div>
+          )}
 
           {currentTab !== 'ranking' && live.otherRunningMembers.length > 0 && (
             <LivePresencePill
@@ -2338,14 +2441,14 @@ export default function Home() {
                           {isReviewed ? (
                             <TeacherCheckIcon size={calendarView === 'week' ? 16 : 22} className={isSelected ? '!text-white [&_svg]:!fill-white/25 [&_svg]:!stroke-white' : ''} />
                           ) : hasRecord ? (
-                            <RecordSeal size={calendarView === 'week' ? 14 : 18} className={isSelected ? '!bg-white !text-primary [&_svg]:!stroke-primary' : ''} />
+                            <RecordSeal size={calendarView === 'week' ? 14 : 18} className={isSelected ? '!bg-white !text-primary-fill [&_svg]:!stroke-primary-fill' : ''} />
                           ) : isToday ? (
                             <span className="today-dot size-1.5 rounded-full bg-primary" title="今日" />
                           ) : null}
 
                           {calendarView === 'month' && hasRecord && cellMins > 0 && (
                             <span
-                              className={`text-[10px] sm:text-[11px] tabular-nums font-bold leading-none tracking-tight whitespace-nowrap mt-0.5 ${isSelected ? '!text-white/95' : 'text-muted'}`}
+                              className={`text-[11px] tabular-nums font-bold leading-none tracking-tight whitespace-nowrap mt-0.5 ${isSelected ? '!text-white/95' : 'text-muted'}`}
                               title={formatDuration(cellMins)}
                             >
                               {formatDurationCompact(cellMins)}
@@ -2422,7 +2525,7 @@ export default function Home() {
                               <Check size={13} strokeWidth={3} />
                               <span>確認コメント</span>
                               {pendingReviewDates.has(day) && (
-                                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
                                   未同期（端末保存）
                                 </span>
                               )}
@@ -2483,9 +2586,10 @@ export default function Home() {
                               content={session.content}
                               subject={session.subject}
                               customSubjects={customSubjects}
+                              schoolLevel={schoolLevel}
                             />
                             {pendingSessionIds.has(session.id) && (
-                              <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                              <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
                                 未同期（端末保存）
                               </span>
                             )}
@@ -2629,20 +2733,20 @@ export default function Home() {
                                 content={session.content}
                                 subject={session.subject}
                                 customSubjects={customSubjects}
+                                schoolLevel={schoolLevel}
                               />
                               {pendingSessionIds.has(session.id) && (
-                                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                                <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
                                   未同期（端末保存）
                                 </span>
                               )}
                             </div>
 
-                            <div className="flex items-center gap-0.5">
+                            <div className="flex items-center gap-1.5">
                               {canAddPhoto && (
                                 <label
-                                  className={`relative grid place-items-center rounded-lg text-muted hover:text-ink hover:bg-card-subtle transition-colors cursor-pointer ${
-                                    uploading === session.id ? 'h-7 px-1.5 text-primary' : 'size-7'
-                                  } ${(!dataReady && !quotaExceeded) || quotaExceeded || pendingSessionIds.has(session.id) || Boolean(uploading) || saving ? 'opacity-40 pointer-events-none' : ''}`}
+                                  className={`relative grid place-items-center rounded-lg text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer ${uploading === session.id ? 'h-9 sm:h-8 px-2 text-primary' : 'size-9 sm:size-8'
+                                    } ${(!dataReady && !quotaExceeded) || quotaExceeded || pendingSessionIds.has(session.id) || Boolean(uploading) || saving ? 'opacity-40 pointer-events-none' : ''}`}
                                   title={
                                     quotaExceeded || pendingSessionIds.has(session.id)
                                       ? 'データベース復旧および同期完了後に写真を添付できます'
@@ -2655,11 +2759,11 @@ export default function Home() {
                                   aria-label={session.evidencePath ? '写真を変更' : '写真を追加'}
                                 >
                                   {uploading === session.id ? (
-                                    <span className="text-[10px] font-bold font-numbers tabular-nums">
+                                    <span className="text-[11px] font-bold font-numbers tabular-nums">
                                       {uploadPercent}%
                                     </span>
                                   ) : (
-                                    <Camera size={14} />
+                                    <Camera size={15} />
                                   )}
                                   <input
                                     type="file"
@@ -2688,21 +2792,21 @@ export default function Home() {
                                 type="button"
                                 disabled={(!dataReady && !quotaExceeded) || saving || Boolean(uploading)}
                                 onClick={() => startEdit(session)}
-                                className="grid size-7 place-items-center rounded-lg text-muted hover:text-ink hover:bg-card-subtle transition-colors cursor-pointer disabled:opacity-40"
+                                className="grid size-9 sm:size-8 place-items-center rounded-lg text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer disabled:opacity-40"
                                 title="編集"
                                 aria-label="編集"
                               >
-                                <PencilLine size={14} />
+                                <PencilLine size={15} />
                               </button>
                               <button
                                 type="button"
                                 disabled={(!dataReady && !quotaExceeded) || saving || Boolean(uploading)}
                                 onClick={() => void deleteSession(session)}
-                                className="grid size-7 place-items-center rounded-lg text-muted hover:text-danger hover:bg-error-soft transition-colors cursor-pointer disabled:opacity-40"
+                                className="grid size-9 sm:size-8 place-items-center rounded-lg text-muted hover:text-danger hover:bg-error-soft active:scale-95 transition-all cursor-pointer disabled:opacity-40"
                                 title="削除"
                                 aria-label="削除"
                               >
-                                <Trash2 size={14} />
+                                <Trash2 size={15} />
                               </button>
                             </div>
                           </div>
@@ -2743,6 +2847,7 @@ export default function Home() {
           role={role}
           today={today}
           customSubjects={customSubjects}
+          schoolLevel={schoolLevel}
           onSelectDate={handleTimelineSelectDate}
           onRequestAllData={loadAllData}
           hasLoadedAll={hasLoadedAll}
@@ -2783,6 +2888,8 @@ export default function Home() {
           entries={entries}
           today={today}
           customSubjects={customSubjects}
+          schoolLevel={schoolLevel}
+          onChangeSchoolLevel={handleChangeSchoolLevel}
           onRequestAllData={loadAllData}
           hasLoadedAll={hasLoadedAll}
           loadingAll={loadingAll}
@@ -2808,8 +2915,7 @@ export default function Home() {
           onClick={() => setStudentModalOpen(false)}
         >
           <div
-            className="relative w-full max-w-xl rounded-3xl bg-white dark:bg-[#131417] border border-line p-6 sm:p-7 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto"
-            style={{ backgroundColor: 'var(--card)' }}
+            className="relative w-full max-w-xl rounded-3xl bg-card-elevated border border-line p-6 sm:p-7 shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -2852,7 +2958,7 @@ export default function Home() {
                         <button
                           type="button"
                           onClick={() => setEditingStudentId(null)}
-                          className="p-1 rounded-lg text-muted hover:text-ink hover:bg-card-subtle cursor-pointer"
+                          className="grid size-8 place-items-center rounded-lg text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer"
                           aria-label="編集をやめる"
                         >
                           <X size={15} />
@@ -2895,15 +3001,43 @@ export default function Home() {
                       </div>
 
                       <div>
+                        <label className="block text-xs font-medium text-muted mb-1">学校区分（科目数）</label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditSchoolLevel('junior_high')}
+                            className={`h-8 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                              editSchoolLevel === 'junior_high'
+                                ? 'border-primary bg-primary-soft text-primary'
+                                : 'border-line bg-card text-muted hover:text-ink'
+                            }`}
+                          >
+                            中学（8科目）
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditSchoolLevel('high_school')}
+                            className={`h-8 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                              editSchoolLevel === 'high_school'
+                                ? 'border-primary bg-primary-soft text-primary'
+                                : 'border-line bg-card text-muted hover:text-ink'
+                            }`}
+                          >
+                            高校（22科目）
+                          </button>
+                        </div>
+                      </div>
+
+                      <div>
                         <label className="block text-xs font-medium text-muted mb-1">テーマカラー</label>
-                        <div className="flex gap-2">
+                        <div className="flex flex-wrap gap-2.5">
                           {DEFAULT_STUDENT_COLORS.map((c) => (
                             <button
                               key={c}
                               type="button"
                               onClick={() => setEditColor(c)}
                               style={{ backgroundColor: c }}
-                              className={`size-6 rounded-lg transition-transform cursor-pointer ${editColor === c ? 'ring-2 ring-primary ring-offset-2 scale-110' : 'opacity-70 hover:opacity-100'}`}
+                              className={`size-8 rounded-xl transition-transform cursor-pointer ${editColor === c ? 'ring-2 ring-primary ring-offset-2 scale-110' : 'opacity-75 hover:opacity-100'}`}
                               aria-label={`色 ${c}`}
                             />
                           ))}
@@ -3096,15 +3230,43 @@ export default function Home() {
                 </div>
 
                 <div>
+                  <label className="block text-xs font-medium text-muted mb-1.5">学校区分（科目数）</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setNewStudentSchoolLevel('junior_high')}
+                      className={`h-9 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                        newStudentSchoolLevel === 'junior_high'
+                          ? 'border-primary bg-primary-soft text-primary'
+                          : 'border-line bg-card text-muted hover:text-ink'
+                      }`}
+                    >
+                      中学（8科目）
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setNewStudentSchoolLevel('high_school')}
+                      className={`h-9 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
+                        newStudentSchoolLevel === 'high_school'
+                          ? 'border-primary bg-primary-soft text-primary'
+                          : 'border-line bg-card text-muted hover:text-ink'
+                      }`}
+                    >
+                      高校（22科目）
+                    </button>
+                  </div>
+                </div>
+
+                <div>
                   <label className="block text-xs font-medium text-muted mb-1.5">テーマカラー</label>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2.5">
                     {DEFAULT_STUDENT_COLORS.map((c) => (
                       <button
                         key={c}
                         type="button"
                         onClick={() => setNewStudentColor(c)}
                         style={{ backgroundColor: c }}
-                        className={`size-7 rounded-xl transition-transform ${newStudentColor === c ? 'ring-2 ring-primary ring-offset-2 scale-110' : 'opacity-70 hover:opacity-100'}`}
+                        className={`size-8 rounded-xl transition-transform cursor-pointer ${newStudentColor === c ? 'ring-2 ring-primary ring-offset-2 scale-110' : 'opacity-75 hover:opacity-100'}`}
                         aria-label={`色 ${c}`}
                       />
                     ))}
@@ -3184,6 +3346,8 @@ export default function Home() {
           saving={saving}
           disabled={(!dataReady && !quotaExceeded) || Boolean(uploading)}
           pointPreview={pointPreview}
+          schoolLevel={schoolLevel}
+          onChangeSchoolLevel={handleChangeSchoolLevel}
           customSubjects={customSubjects}
           pinnedSubjects={pinnedSubjects}
           recentSubjects={recentSubjects}
@@ -3289,13 +3453,13 @@ export default function Home() {
           onClick={() => setPreviewImage(null)}
         >
           <div
-            className="relative max-w-2xl max-h-[85vh] rounded-2xl bg-card border border-line p-2 shadow-2xl overflow-hidden flex flex-col items-center"
+            className="relative max-w-2xl max-h-[85vh] rounded-2xl bg-card-elevated border border-line p-2 shadow-2xl overflow-hidden flex flex-col items-center"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               type="button"
               onClick={() => setPreviewImage(null)}
-              className="absolute top-4 right-4 p-2 rounded-full bg-black/60 text-white hover:bg-black/80 transition-colors"
+              className="absolute top-4 right-4 grid size-9 place-items-center rounded-full bg-black/60 text-white hover:bg-black/80 active:scale-[0.96] transition-all cursor-pointer"
               aria-label="閉じる"
             >
               <X size={18} />

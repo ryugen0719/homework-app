@@ -7,9 +7,11 @@ import {
 } from './points';
 import {
   CUSTOM_SUBJECT_COLOR_OPTIONS,
+  isValidSchoolLevel,
   isValidSubjectCategoryId,
   normalizeSubjectName,
   type CustomSubject,
+  type SchoolLevel,
 } from './subject-classifier';
 import {
   FirestoreQuotaExceededError,
@@ -148,6 +150,7 @@ export type Student = {
   token: string;
   status: 'active' | 'suspended';
   rankingOptOut?: boolean;
+  schoolLevel?: SchoolLevel;
   customSubjects?: CustomSubject[];
   pinnedSubjects?: string[];
   passwordHash?: string;
@@ -662,6 +665,7 @@ export async function ensureDefaultStudent(teacherId = 'default-teacher'): Promi
       token: data.token || studentToken,
       status: (data.status as 'active' | 'suspended') || 'active',
       rankingOptOut: Boolean(data.rankingOptOut),
+      schoolLevel: isValidSchoolLevel(data.schoolLevel) ? data.schoolLevel : 'high_school',
       customSubjects: sanitizeCustomSubjects(data.customSubjects),
       pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
       passwordHash: data.passwordHash,
@@ -716,6 +720,7 @@ export async function getStudentsForTeacher(teacherId = 'default-teacher'): Prom
       token: data.token || '',
       status: (data.status as 'active' | 'suspended') || 'active',
       rankingOptOut: Boolean(data.rankingOptOut),
+      schoolLevel: isValidSchoolLevel(data.schoolLevel) ? data.schoolLevel : 'high_school',
       customSubjects: sanitizeCustomSubjects(data.customSubjects),
       pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
       passwordPlain: data.passwordPlain || '',

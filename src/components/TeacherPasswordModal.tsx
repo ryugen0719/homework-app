@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Eye, EyeOff, KeyRound, LoaderCircle, X } from 'lucide-react';
 
 interface TeacherPasswordModalProps {
@@ -20,6 +20,16 @@ export default function TeacherPasswordModal({
   const [showPasswords, setShowPasswords] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !saving) {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [saving, onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -77,7 +87,7 @@ export default function TeacherPasswordModal({
       onClick={() => !saving && onClose()}
     >
       <div
-        className="relative w-full max-w-md rounded-3xl border border-line bg-card p-6 sm:p-7 shadow-2xl space-y-5"
+        className="relative w-full max-w-md rounded-3xl border border-line bg-card-elevated p-6 sm:p-7 shadow-2xl space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         <button

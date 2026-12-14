@@ -38,7 +38,7 @@ export default function QuotaBanner({
           type="button"
           disabled={syncing}
           onClick={onRetrySync}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-primary px-3.5 py-1.5 text-xs font-bold text-white shadow-subtle hover:bg-primary-hover active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-primary-fill px-3.5 py-1.5 text-xs font-bold text-white shadow-subtle hover:bg-primary-hover active:scale-95 transition-all cursor-pointer disabled:opacity-60"
         >
           {syncing ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
           <span>{syncing ? '同期中…' : '今すぐ同期'}</span>

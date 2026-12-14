@@ -438,7 +438,7 @@ export default function RaceFullscreenOverlay({
                   <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-extrabold font-numbers">
                     <span
                       className={`inline-flex items-center gap-1.5 ${
-                        isMyRunning ? 'text-reward-ink' : 'text-amber-600 dark:text-amber-300'
+                        isMyRunning ? 'text-reward-ink' : 'text-amber-700 dark:text-amber-300'
                       }`}
                     >
                       <span
@@ -485,10 +485,10 @@ export default function RaceFullscreenOverlay({
                     type="button"
                     disabled={liveBusy}
                     onClick={onStartLive}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-reward hover:opacity-90 !text-white text-sm font-bold active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-reward hover:opacity-90 !text-on-reward text-sm font-bold active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
                   >
-                    <Play size={15} className="fill-current !text-white" />
-                    <span className="!text-white">勉強スタート</span>
+                    <Play size={15} className="fill-current !text-on-reward" />
+                    <span className="!text-on-reward">勉強スタート</span>
                   </button>
                 )}
               </div>
@@ -640,7 +640,7 @@ export default function RaceFullscreenOverlay({
       <main className="relative z-10 flex-1 min-h-0 flex flex-col px-5 sm:px-10 lg:px-14 pb-9 sm:pb-11 overflow-y-auto">
         {/* スケール目盛り（ズーム時は1分/5分刻みの精密ルーラーを表示） */}
         <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr_170px] lg:grid-cols-[230px_1fr_200px] items-center pb-2.5 text-xs font-bold text-muted/80 font-numbers tabular-nums shrink-0 border-b border-line/50">
-          <span className="hidden sm:block tracking-widest uppercase text-[10px]">
+          <span className="hidden sm:block tracking-widest uppercase text-[11px]">
             {trackWindow.isZoomed
               ? `ZOOM ${trackWindow.span}${metric === 'minutes' ? 'MIN' : 'PT'}`
               : 'RANK / MEMBER'}
@@ -676,7 +676,7 @@ export default function RaceFullscreenOverlay({
                 })}
                 {goalInWindow && (
                   <span
-                    className={`absolute top-1/2 -translate-y-1/2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-[10px] font-extrabold text-amber-600 dark:text-amber-300 whitespace-nowrap ${
+                    className={`absolute top-1/2 -translate-y-1/2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-[11px] font-extrabold text-amber-700 dark:text-amber-300 whitespace-nowrap ${
                       goalPct <= 6
                         ? 'translate-x-0'
                         : goalPct >= 94
@@ -696,7 +696,7 @@ export default function RaceFullscreenOverlay({
                 {isGoalExceeded ? (
                   <>
                     <span
-                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 inline-flex items-center gap-1 text-amber-600 dark:text-amber-300 whitespace-nowrap"
+                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 inline-flex items-center gap-1 text-amber-700 dark:text-amber-300 whitespace-nowrap"
                       style={{ left: `${goalPct}%` }}
                     >
                       <Flag size={11} className="shrink-0" aria-hidden="true" />
@@ -716,7 +716,7 @@ export default function RaceFullscreenOverlay({
             )}
             {myBarPct !== null && myBarPct > 1 && myBarPct < 99 && (
               <span
-                className="pointer-events-none absolute -bottom-2 -translate-x-1/2 text-[10px] leading-none text-primary font-extrabold"
+                className="pointer-events-none absolute -bottom-2 -translate-x-1/2 text-[11px] leading-none text-primary font-extrabold"
                 style={{ left: `${myBarPct}%` }}
                 aria-hidden="true"
               >
@@ -724,7 +724,7 @@ export default function RaceFullscreenOverlay({
               </span>
             )}
           </div>
-          <span className="hidden sm:block text-right tracking-widest uppercase text-[10px]">
+          <span className="hidden sm:block text-right tracking-widest uppercase text-[11px]">
             {metric === 'minutes' ? 'TIME / GAP' : 'SCORE / GAP'}
           </span>
         </div>
@@ -793,7 +793,7 @@ export default function RaceFullscreenOverlay({
                     <div className="flex items-center gap-3 min-w-0">
                       <span
                         className={`inline-flex items-center justify-center min-w-[34px] text-xl sm:text-2xl lg:text-3xl font-extrabold font-numbers tabular-nums leading-none shrink-0 ${
-                          isFirst ? 'text-amber-500 dark:text-amber-400' : 'text-muted/70'
+                          isFirst ? 'text-amber-700 dark:text-amber-300' : 'text-muted'
                         }`}
                       >
                         {hasAnyScore ? member.computedRank : '—'}
@@ -820,7 +820,7 @@ export default function RaceFullscreenOverlay({
                             />
                             <span
                               className={
-                                isRunning ? 'text-reward-ink' : 'text-amber-600 dark:text-amber-300'
+                                isRunning ? 'text-reward-ink' : 'text-amber-700 dark:text-amber-300'
                               }
                             >
                               {formatTimerClock(liveMember.liveElapsedSec)}
@@ -964,7 +964,7 @@ export default function RaceFullscreenOverlay({
 
                       {/* ズーム画面外（左・後ろ）インジケータ */}
                       {isOffLeft && (
-                        <span className="pointer-events-none absolute left-8 top-1/2 -translate-y-1/2 z-[8] inline-flex items-center gap-0.5 rounded-full bg-canvas/90 border border-line px-2 py-0.5 text-[10px] font-bold text-muted font-numbers tabular-nums">
+                        <span className="pointer-events-none absolute left-8 top-1/2 -translate-y-1/2 z-[8] inline-flex items-center gap-0.5 rounded-full bg-canvas/90 border border-line px-2 py-0.5 text-[11px] font-bold text-muted font-numbers tabular-nums">
                           <ChevronLeft size={11} />
                           <span>
                             後方 {formatMetric(Math.max(1, Math.round(trackWindow.min - member.metricValue)))}
@@ -974,7 +974,7 @@ export default function RaceFullscreenOverlay({
 
                       {/* ズーム画面外（右・先行）インジケータ */}
                       {isOffRight && (
-                        <span className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 z-[8] inline-flex items-center gap-0.5 rounded-full bg-canvas/90 border border-primary/35 px-2 py-0.5 text-[10px] font-bold text-primary font-numbers tabular-nums">
+                        <span className="pointer-events-none absolute right-8 top-1/2 -translate-y-1/2 z-[8] inline-flex items-center gap-0.5 rounded-full bg-canvas/90 border border-primary/35 px-2 py-0.5 text-[11px] font-bold text-primary font-numbers tabular-nums">
                           <span>
                             先行 +{formatMetric(Math.max(1, Math.round(member.metricValue - trackWindow.max)))}
                           </span>
@@ -1080,7 +1080,7 @@ export default function RaceFullscreenOverlay({
                             : diffFromMe !== null && diffFromMe > 0
                               ? 'text-primary'
                               : diffFromMe === 0
-                                ? 'text-amber-600 dark:text-amber-300'
+                                ? 'text-amber-700 dark:text-amber-300'
                                 : 'text-muted'
                         }
                       >

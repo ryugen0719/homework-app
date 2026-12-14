@@ -1,3 +1,9 @@
+export type SchoolLevel = 'junior_high' | 'high_school';
+
+export function isValidSchoolLevel(value: unknown): value is SchoolLevel {
+  return value === 'junior_high' || value === 'high_school';
+}
+
 export type SubjectCategoryId =
   | 'japanese'
   | 'math'
@@ -354,16 +360,83 @@ export const SUBJECT_RULES: readonly SubjectRule[] = [
   },
 ] as const;
 
-export const DEFAULT_PINNED_SUBJECTS: readonly string[] = [
-  '数学Ⅰ・A',
-  '数学Ⅱ・B',
-  '英語長文・読解',
-  '英単語・熟語',
-  '現代文',
-  '物理',
-  '化学',
-  '日本史',
-];
+export const JUNIOR_HIGH_SUBJECT_RULES: readonly SubjectRule[] = [
+  {
+    id: 'jh_math',
+    name: '数学',
+    categoryId: 'math',
+    color: '#3B82F6',
+    pillClass: 'bg-blue-500/12 text-blue-700 dark:bg-blue-400/18 dark:text-blue-300',
+    keywords: ['数学', '算数', '計算', '図形', '方程式', '関数', '確率', '証明', 'ドリル', '数研'],
+  },
+  {
+    id: 'jh_english',
+    name: '英語',
+    categoryId: 'english',
+    color: '#10B981',
+    pillClass: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/18 dark:text-emerald-300',
+    keywords: ['英語', '英単語', '単語', '熟語', '文法', '長文', 'リスニング', 'english'],
+  },
+  {
+    id: 'jh_science',
+    name: '理科',
+    categoryId: 'science',
+    color: '#8B5CF6',
+    pillClass: 'bg-violet-500/12 text-violet-700 dark:bg-violet-400/18 dark:text-violet-300',
+    keywords: ['理科', '物理', '化学', '生物', '地学', '実験', '観察', '電流', '化学式', '光と音', '光合成'],
+  },
+  {
+    id: 'jh_social',
+    name: '社会',
+    categoryId: 'social',
+    color: '#F59E0B',
+    pillClass: 'bg-amber-500/14 text-amber-800 dark:bg-amber-400/18 dark:text-amber-300',
+    keywords: ['社会', '歴史', '地理', '公民', '日本史', '世界史', '地図', '年号', '一問一答'],
+  },
+  {
+    id: 'jh_japanese',
+    name: '国語',
+    categoryId: 'japanese',
+    color: '#EF4444',
+    pillClass: 'bg-rose-500/12 text-rose-700 dark:bg-rose-400/18 dark:text-rose-300',
+    keywords: ['国語', '現代文', '古文', '漢文', '漢字', '読書', '作文', '音読', '読解', '本'],
+  },
+  {
+    id: 'jh_practical',
+    name: '実技4教科',
+    categoryId: 'other',
+    color: '#06B6D4',
+    pillClass: 'bg-cyan-500/12 text-cyan-700 dark:bg-cyan-400/18 dark:text-cyan-300',
+    keywords: ['音楽', '美術', '保健', '体育', '技術', '家庭科', '実技', '副教科', 'リコーダー'],
+  },
+  {
+    id: 'jh_cert',
+    name: '資格・検定',
+    categoryId: 'info',
+    color: '#0EA5E9',
+    pillClass: 'bg-sky-500/12 text-sky-700 dark:bg-sky-400/18 dark:text-sky-300',
+    keywords: ['英検', '漢検', '数検', '資格', '検定'],
+  },
+  {
+    id: 'jh_homework',
+    name: '課題・宿題',
+    categoryId: 'homework',
+    color: '#EC4899',
+    pillClass: 'bg-pink-500/12 text-pink-700 dark:bg-pink-400/18 dark:text-pink-300',
+    keywords: ['宿題', 'ワーク', 'プリント', '予習', '復習', '課題', '定期テスト', 'テスト勉強', '模試'],
+  },
+] as const;
+
+export const DEFAULT_PINNED_SUBJECTS_BY_LEVEL: Record<SchoolLevel, readonly string[]> = {
+  junior_high: ['数学', '英語', '国語', '理科', '社会', '実技4教科', '課題・宿題'],
+  high_school: ['数学Ⅰ・A', '数学Ⅱ・B', '英語長文・読解', '英単語・熟語', '現代文', '物理', '化学', '日本史'],
+};
+
+export function getSubjectRulesForLevel(schoolLevel: SchoolLevel = 'high_school'): readonly SubjectRule[] {
+  return schoolLevel === 'junior_high' ? JUNIOR_HIGH_SUBJECT_RULES : SUBJECT_RULES;
+}
+
+export const DEFAULT_PINNED_SUBJECTS: readonly string[] = DEFAULT_PINNED_SUBJECTS_BY_LEVEL.high_school;
 
 export const OTHER_SUBJECT: ClassifiedSubject = {
   id: 'other',
@@ -389,11 +462,15 @@ function stableHashIndex(text: string, mod: number): number {
 }
 
 /**
- * 勉強内容テキストから教科・科目を自動分類する
+ * 勉強内容テキストから教科・科目を自動分類する（中学/高校切替対応）
  */
-export function classifySubject(content: string): ClassifiedSubject {
+export function classifySubject(
+  content: string,
+  schoolLevel: SchoolLevel = 'high_school'
+): ClassifiedSubject {
   const text = (content || '').toLowerCase();
-  for (const rule of SUBJECT_RULES) {
+  const rules = getSubjectRulesForLevel(schoolLevel);
+  for (const rule of rules) {
     if (rule.keywords.some((kw) => text.includes(kw.toLowerCase()))) {
       return {
         id: rule.id,
@@ -414,7 +491,8 @@ export function classifySubject(content: string): ClassifiedSubject {
  */
 export function resolveSessionSubject(
   session: { subject?: string; content: string },
-  customSubjects?: readonly CustomSubject[]
+  customSubjects?: readonly CustomSubject[],
+  schoolLevel: SchoolLevel = 'high_school'
 ): ClassifiedSubject {
   const explicit = typeof session.subject === 'string' ? normalizeSubjectName(session.subject) : '';
   if (explicit) {
@@ -436,7 +514,9 @@ export function resolveSessionSubject(
       };
     }
 
-    const matchedRule = SUBJECT_RULES.find(
+    const levelRules = getSubjectRulesForLevel(schoolLevel);
+    const allRules = [...levelRules, ...SUBJECT_RULES, ...JUNIOR_HIGH_SUBJECT_RULES];
+    const matchedRule = allRules.find(
       (r) => r.name.toLowerCase() === lower || r.id.toLowerCase() === lower
     );
     if (matchedRule) {
@@ -481,5 +561,5 @@ export function resolveSessionSubject(
     };
   }
 
-  return classifySubject(session.content);
+  return classifySubject(session.content, schoolLevel);
 }

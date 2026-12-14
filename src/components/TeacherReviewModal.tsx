@@ -212,7 +212,7 @@ export default function TeacherReviewModal({
       >
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm" />
-          <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mt-12 flex max-h-[90dvh] flex-col rounded-t-3xl border-t border-line bg-card shadow-2xl outline-none overflow-hidden">
+          <Drawer.Content className="fixed inset-x-0 bottom-0 z-50 mt-12 flex max-h-[90dvh] flex-col rounded-t-3xl border-t border-line bg-card-elevated shadow-2xl outline-none overflow-hidden">
             <div className="mx-auto mt-3 mb-1 h-1.5 w-11 shrink-0 rounded-full bg-line-strong/80" />
             <div className="flex items-center justify-between gap-3 px-5 pt-2 pb-3 border-b border-line/60">
               <div className="min-w-0">
@@ -260,7 +260,7 @@ export default function TeacherReviewModal({
           onEscapeKeyDown={(event) => {
             if (saving) event.preventDefault();
           }}
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl border border-line bg-card shadow-2xl outline-none"
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[90vh] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl border border-line bg-card-elevated shadow-2xl outline-none"
         >
           <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-line/60">
             <div className="min-w-0">

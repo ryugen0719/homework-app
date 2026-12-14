@@ -17,6 +17,7 @@ import {
   type Student,
 } from '../../../lib/homework-server';
 import { invalidateAuthCache, invalidateRankingCache } from '../../../lib/server-cache';
+import { isValidSchoolLevel } from '../../../lib/subject-classifier';
 
 function respond(message: string, status: number) {
   return NextResponse.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -56,6 +57,7 @@ export async function GET(request: Request) {
       token: data.token || '',
       status: data.status || 'active',
       rankingOptOut: Boolean(data.rankingOptOut),
+      schoolLevel: isValidSchoolLevel(data.schoolLevel) ? data.schoolLevel : 'high_school',
       customSubjects: sanitizeCustomSubjects(data.customSubjects),
       pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
       createdAt: data.createdAt || '',
@@ -81,6 +83,7 @@ export async function POST(request: Request) {
       color?: unknown;
       icon?: unknown;
       password?: unknown;
+      schoolLevel?: unknown;
     };
 
     if (typeof body.name !== 'string' || !body.name.trim() || body.name.length > 30) {
@@ -124,6 +127,7 @@ export async function POST(request: Request) {
       token,
       status: 'active',
       rankingOptOut: false,
+      schoolLevel: isValidSchoolLevel(body.schoolLevel) ? body.schoolLevel : 'high_school',
       passwordHash: hash,
       passwordSalt: salt,
       passwordPlain: plainPassword,
@@ -157,6 +161,7 @@ export async function PUT(request: Request) {
       password?: unknown;
       status?: unknown;
       rankingOptOut?: unknown;
+      schoolLevel?: unknown;
       customSubjects?: unknown;
       pinnedSubjects?: unknown;
       regenerateToken?: unknown;
@@ -189,6 +194,7 @@ export async function PUT(request: Request) {
       }
       if (body.status === 'active' || body.status === 'suspended') updates.status = body.status;
       if (typeof body.rankingOptOut === 'boolean') updates.rankingOptOut = body.rankingOptOut;
+      if (isValidSchoolLevel(body.schoolLevel)) updates.schoolLevel = body.schoolLevel;
       if (body.customSubjects !== undefined) updates.customSubjects = sanitizeCustomSubjects(body.customSubjects);
       if (body.pinnedSubjects !== undefined) updates.pinnedSubjects = sanitizePinnedSubjects(body.pinnedSubjects);
       if (body.regenerateToken === true) updates.token = crypto.randomBytes(32).toString('base64url');
@@ -202,6 +208,7 @@ export async function PUT(request: Request) {
       if (typeof body.icon === 'string' && body.icon.trim()) updates.icon = body.icon.trim();
       if (typeof body.avatarUrl === 'string') updates.avatarUrl = body.avatarUrl.trim();
       if (typeof body.rankingOptOut === 'boolean') updates.rankingOptOut = body.rankingOptOut;
+      if (isValidSchoolLevel(body.schoolLevel)) updates.schoolLevel = body.schoolLevel;
       if (body.customSubjects !== undefined) updates.customSubjects = sanitizeCustomSubjects(body.customSubjects);
       if (body.pinnedSubjects !== undefined) updates.pinnedSubjects = sanitizePinnedSubjects(body.pinnedSubjects);
 
