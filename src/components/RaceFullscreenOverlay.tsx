@@ -187,14 +187,14 @@ export default function RaceFullscreenOverlay({
 
     const root = document.documentElement;
     if (!document.fullscreenElement && typeof root.requestFullscreen === 'function') {
-      root.requestFullscreen().catch(() => {});
+      root.requestFullscreen().catch(() => { });
     }
 
     return () => {
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
       if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
-        document.exitFullscreen().catch(() => {});
+        document.exitFullscreen().catch(() => { });
       }
     };
   }, [open]);
@@ -210,7 +210,7 @@ export default function RaceFullscreenOverlay({
         if ('wakeLock' in navigator && navigator.wakeLock) {
           const lock = await navigator.wakeLock.request('screen');
           if (!active) {
-            await lock.release().catch(() => {});
+            await lock.release().catch(() => { });
             return;
           }
           sentinel = lock;
@@ -233,7 +233,7 @@ export default function RaceFullscreenOverlay({
       active = false;
       document.removeEventListener('visibilitychange', onVisibility);
       if (sentinel) {
-        sentinel.release().catch(() => {});
+        sentinel.release().catch(() => { });
       }
     };
   }, [open]);
@@ -358,9 +358,8 @@ export default function RaceFullscreenOverlay({
         <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           {/* 3段階ズーム切替（超拡大10分 / 拡大30分 / 全体） */}
           <div
-            className={`transition-opacity duration-500 ${
-              controlsQuiet ? 'opacity-35 hover:opacity-100' : 'opacity-100'
-            }`}
+            className={`transition-opacity duration-500 ${controlsQuiet ? 'opacity-35 hover:opacity-100' : 'opacity-100'
+              }`}
             title="表示ズームを切り替え（Zキー）"
           >
             <RubberSegment
@@ -389,9 +388,8 @@ export default function RaceFullscreenOverlay({
             </span>
           )}
           <div
-            className={`flex items-center gap-1.5 transition-opacity duration-500 ${
-              controlsQuiet ? 'opacity-20 hover:opacity-100' : 'opacity-100'
-            }`}
+            className={`flex items-center gap-1.5 transition-opacity duration-500 ${controlsQuiet ? 'opacity-20 hover:opacity-100' : 'opacity-100'
+              }`}
           >
             {onToggleTheme && (
               <button
@@ -437,14 +435,12 @@ export default function RaceFullscreenOverlay({
                 <div className="flex flex-col gap-1 pb-1">
                   <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm font-extrabold font-numbers">
                     <span
-                      className={`inline-flex items-center gap-1.5 ${
-                        isMyRunning ? 'text-reward-ink' : 'text-amber-700 dark:text-amber-300'
-                      }`}
+                      className={`inline-flex items-center gap-1.5 ${isMyRunning ? 'text-reward-ink' : 'text-amber-700 dark:text-amber-300'
+                        }`}
                     >
                       <span
-                        className={`size-2 rounded-full ${
-                          isMyRunning ? 'bg-reward live-ping' : 'bg-amber-500'
-                        }`}
+                        className={`size-2 rounded-full ${isMyRunning ? 'bg-reward live-ping' : 'bg-amber-500'
+                          }`}
                       />
                       <span>
                         {isMyRunning
@@ -541,9 +537,8 @@ export default function RaceFullscreenOverlay({
             {/* タイマー操作（勉強中の無操作時は静かに薄くして壁紙感を維持） */}
             {myTimer && (
               <div
-                className={`flex items-center gap-2 transition-opacity duration-500 ${
-                  controlsQuiet ? 'opacity-20 hover:opacity-100' : 'opacity-100'
-                }`}
+                className={`flex items-center gap-2 transition-opacity duration-500 ${controlsQuiet ? 'opacity-20 hover:opacity-100' : 'opacity-100'
+                  }`}
               >
                 {isMyRunning ? (
                   onPauseLive && (
@@ -612,9 +607,8 @@ export default function RaceFullscreenOverlay({
                 />
               ))}
               <div
-                className={`relative h-full rounded-full bg-primary transition-[width] duration-700 ease-linear ${
-                  isMyRunning ? 'track-flow-bar' : ''
-                }`}
+                className={`relative h-full rounded-full bg-primary transition-[width] duration-700 ease-linear ${isMyRunning ? 'track-flow-bar' : ''
+                  }`}
                 style={{ width: `${Math.max(1.2, myLap.lapProgressPct)}%` }}
               >
                 {isMyRunning && (
@@ -660,15 +654,13 @@ export default function RaceFullscreenOverlay({
                     <span
                       key={tickVal}
                       style={{ left: `${tickPct}%` }}
-                      className={`absolute top-1/2 -translate-y-1/2 whitespace-nowrap ${
-                        idx === 0
+                      className={`absolute top-1/2 -translate-y-1/2 whitespace-nowrap ${idx === 0
                           ? 'translate-x-0 text-ink/75'
                           : idx === trackWindow.ticks.length - 1
                             ? '-translate-x-full text-ink/75'
                             : '-translate-x-1/2 text-muted/75'
-                      } ${hideOnMobile ? 'hidden sm:inline' : ''} ${
-                        isEdge ? 'font-extrabold' : 'font-semibold text-[11px]'
-                      }`}
+                        } ${hideOnMobile ? 'hidden sm:inline' : ''} ${isEdge ? 'font-extrabold' : 'font-semibold text-[11px]'
+                        }`}
                     >
                       {formatMetric(tickVal)}
                     </span>
@@ -676,13 +668,12 @@ export default function RaceFullscreenOverlay({
                 })}
                 {goalInWindow && (
                   <span
-                    className={`absolute top-1/2 -translate-y-1/2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-[11px] font-extrabold text-amber-700 dark:text-amber-300 whitespace-nowrap ${
-                      goalPct <= 6
+                    className={`absolute top-1/2 -translate-y-1/2 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-500/15 text-[11px] font-extrabold text-amber-700 dark:text-amber-300 whitespace-nowrap ${goalPct <= 6
                         ? 'translate-x-0'
                         : goalPct >= 94
                           ? '-translate-x-full'
                           : '-translate-x-1/2'
-                    }`}
+                      }`}
                     style={{ left: `${goalPct}%` }}
                   >
                     <Flag size={9} className="shrink-0" aria-hidden="true" />
@@ -753,8 +744,8 @@ export default function RaceFullscreenOverlay({
             );
             const isMyBehindChaser = Boolean(
               battle.behind &&
-                battle.behind.member.studentId === member.studentId &&
-                battle.behind.isRunning
+              battle.behind.member.studentId === member.studentId &&
+              battle.behind.isRunning
             );
             const showAheadGap =
               isMyAheadTarget && myBarPct !== null && barPct > myBarPct + 1.5;
@@ -768,8 +759,7 @@ export default function RaceFullscreenOverlay({
             return (
               <div
                 key={member.studentId}
-                className={`relative flex-1 min-h-[96px] max-h-[180px] flex items-center py-3 sm:py-4 transition-colors ${
-                  member.isMe
+                className={`relative flex-1 min-h-[96px] max-h-[180px] flex items-center py-3 sm:py-4 transition-colors ${member.isMe
                     ? isDark
                       ? 'bg-primary/[0.08]'
                       : 'bg-primary/[0.045]'
@@ -778,7 +768,7 @@ export default function RaceFullscreenOverlay({
                         ? 'bg-reward/[0.06]'
                         : 'bg-reward/[0.035]'
                       : ''
-                }`}
+                  }`}
               >
                 {member.isMe && (
                   <span
@@ -792,9 +782,8 @@ export default function RaceFullscreenOverlay({
                   <div className="flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-3 min-w-0">
                       <span
-                        className={`inline-flex items-center justify-center min-w-[34px] text-xl sm:text-2xl lg:text-3xl font-extrabold font-numbers tabular-nums leading-none shrink-0 ${
-                          isFirst ? 'text-amber-700 dark:text-amber-300' : 'text-muted'
-                        }`}
+                        className={`inline-flex items-center justify-center min-w-[34px] text-xl sm:text-2xl lg:text-3xl font-extrabold font-numbers tabular-nums leading-none shrink-0 ${isFirst ? 'text-amber-700 dark:text-amber-300' : 'text-muted'
+                          }`}
                       >
                         {hasAnyScore ? member.computedRank : '—'}
                       </span>
@@ -814,9 +803,8 @@ export default function RaceFullscreenOverlay({
                         {liveMember && (
                           <div className="mt-0.5 flex items-center gap-1.5 text-xs sm:text-sm font-bold font-numbers tabular-nums">
                             <span
-                              className={`size-2 rounded-full shrink-0 ${
-                                isRunning ? 'bg-reward live-ping' : 'bg-amber-500'
-                              }`}
+                              className={`size-2 rounded-full shrink-0 ${isRunning ? 'bg-reward live-ping' : 'bg-amber-500'
+                                }`}
                             />
                             <span
                               className={
@@ -833,17 +821,15 @@ export default function RaceFullscreenOverlay({
                     {/* モバイル用スコア＆差 */}
                     <div className="flex sm:hidden flex-col items-end font-numbers tabular-nums shrink-0">
                       <span
-                        className={`text-xl font-extrabold leading-none ${
-                          member.isMe ? 'text-primary' : 'text-ink'
-                        }`}
+                        className={`text-xl font-extrabold leading-none ${member.isMe ? 'text-primary' : 'text-ink'
+                          }`}
                       >
                         {formatMetric(member.metricValue)}
                       </span>
                       {!member.isMe && diffFromMe !== null && (
                         <span
-                          className={`mt-1 text-xs font-bold ${
-                            diffFromMe > 0 ? 'text-primary' : 'text-muted'
-                          }`}
+                          className={`mt-1 text-xs font-bold ${diffFromMe > 0 ? 'text-primary' : 'text-muted'
+                            }`}
                         >
                           {formatTrackSignedDiff(diffFromMe, metric)}
                         </span>
@@ -862,9 +848,8 @@ export default function RaceFullscreenOverlay({
                           return (
                             <div
                               key={tickVal}
-                              className={`absolute inset-y-1 border-l ${
-                                isMajor ? 'border-line-strong/45' : 'border-line/35'
-                              }`}
+                              className={`absolute inset-y-1 border-l ${isMajor ? 'border-line-strong/45' : 'border-line/35'
+                                }`}
                               style={{ left: `${tickPct}%` }}
                             />
                           );
@@ -877,11 +862,10 @@ export default function RaceFullscreenOverlay({
                       )}
                       {myBarPct !== null && myBarPct > 0.5 && (
                         <div
-                          className={`absolute -inset-y-2 border-l-2 ${
-                            member.isMe
+                          className={`absolute -inset-y-2 border-l-2 ${member.isMe
                               ? 'border-primary/40'
                               : 'border-dashed border-primary/55'
-                          }`}
+                            }`}
                           style={{ left: `${myBarPct}%` }}
                         />
                       )}
@@ -889,9 +873,8 @@ export default function RaceFullscreenOverlay({
 
                     {/* 極太レール本体（h-7 sm:h-9） */}
                     <div
-                      className={`relative w-full h-7 sm:h-9 rounded-full ${
-                        isDark ? 'bg-white/[0.06]' : 'bg-slate-900/[0.06]'
-                      } ${isRunning ? 'track-flow-rail' : ''}`}
+                      className={`relative w-full h-7 sm:h-9 rounded-full ${isDark ? 'bg-white/[0.06]' : 'bg-slate-900/[0.06]'
+                        } ${isRunning ? 'track-flow-rail' : ''}`}
                     >
                       {/* 直前ライバルとのギャップ帯 */}
                       {showAheadGap && myBarPct !== null && (
@@ -934,9 +917,8 @@ export default function RaceFullscreenOverlay({
                           initial={false}
                           animate={{ width: `${barPct}%` }}
                           transition={barTransition}
-                          className={`absolute inset-y-0 left-0 rounded-full ${
-                            isRunning ? 'track-flow-bar' : ''
-                          }`}
+                          className={`absolute inset-y-0 left-0 rounded-full ${isRunning ? 'track-flow-bar' : ''
+                            }`}
                           style={{
                             minWidth: barPct > 0 && !isOffLeft ? '14px' : '0px',
                             backgroundColor: barColor,
@@ -987,9 +969,8 @@ export default function RaceFullscreenOverlay({
                         initial={false}
                         animate={{ left: `${barPct}%` }}
                         transition={barTransition}
-                        className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 z-10 ${
-                          isOffLeft || isOffRight ? 'opacity-70' : 'opacity-100'
-                        }`}
+                        className={`absolute top-1/2 -translate-y-1/2 -translate-x-1/2 z-10 ${isOffLeft || isOffRight ? 'opacity-70' : 'opacity-100'
+                          }`}
                       >
                         <div className="relative size-10 sm:size-12 grid place-items-center">
                           {isRunning && (
@@ -1030,8 +1011,7 @@ export default function RaceFullscreenOverlay({
                             name={member.displayName}
                             size="lg"
                             shape="circle"
-                            className={`!size-10 sm:!size-12 !ring-[3px] ${
-                              isPaused
+                            className={`!size-10 sm:!size-12 !ring-[3px] ${isPaused
                                 ? '!ring-amber-500/80'
                                 : member.isMe
                                   ? '!ring-primary'
@@ -1040,7 +1020,7 @@ export default function RaceFullscreenOverlay({
                                     : isFirst
                                       ? '!ring-amber-500'
                                       : '!ring-card'
-                            } shadow-lg`}
+                              } shadow-lg`}
                           />
                         </div>
                       </motion.div>
@@ -1052,19 +1032,17 @@ export default function RaceFullscreenOverlay({
                     <div className="flex items-baseline gap-2">
                       {liveDelta > 0 && (
                         <span
-                          className={`px-2 py-0.5 rounded-md text-xs font-extrabold self-center ${
-                            member.isMe
+                          className={`px-2 py-0.5 rounded-md text-xs font-extrabold self-center ${member.isMe
                               ? 'bg-primary-soft text-primary-ink'
                               : 'bg-reward-soft text-reward-ink'
-                          }`}
+                            }`}
                         >
                           +{metric === 'minutes' ? `${liveDelta}分` : `${liveDelta}pt`}
                         </span>
                       )}
                       <span
-                        className={`text-2xl lg:text-3xl font-extrabold tracking-tight leading-none ${
-                          member.isMe ? 'text-primary' : 'text-ink'
-                        }`}
+                        className={`text-2xl lg:text-3xl font-extrabold tracking-tight leading-none ${member.isMe ? 'text-primary' : 'text-ink'
+                          }`}
                       >
                         {formatMetric(member.metricValue)}
                       </span>

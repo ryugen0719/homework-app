@@ -2101,11 +2101,10 @@ export default function Home() {
 
           <button
             type="button"
-            className={`${ui.themeToggle} relative ${
-              currentTab === 'chat'
-                ? '!bg-primary-fill !text-white hover:!bg-primary-hover hover:!text-white'
-                : ''
-            }`}
+            className={`${ui.themeToggle} relative ${currentTab === 'chat'
+              ? '!bg-primary-fill !text-white hover:!bg-primary-hover hover:!text-white'
+              : ''
+              }`}
             onClick={toggleChatTab}
             aria-label={currentTab === 'chat' ? 'チャットを閉じてノートに戻る' : 'チャットを開く'}
             aria-pressed={currentTab === 'chat'}
@@ -2154,8 +2153,8 @@ export default function Home() {
                     type="button"
                     onClick={() => handleSelectStudent(s.id)}
                     className={`inline-flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${active
-                        ? 'bg-primary text-white shadow-subtle'
-                        : 'bg-card-subtle/75 hover:bg-card-subtle text-ink'
+                      ? 'bg-primary text-white shadow-subtle'
+                      : 'bg-card-subtle/75 hover:bg-card-subtle text-ink'
                       }`}
                   >
                     <StudentAvatar
@@ -2251,8 +2250,8 @@ export default function Home() {
                       setSelectedDate(item.date);
                     }}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${day === item.date
-                        ? 'bg-primary text-white shadow-subtle'
-                        : 'bg-card hover:bg-card-subtle text-ink shadow-subtle'
+                      ? 'bg-primary text-white shadow-subtle'
+                      : 'bg-card hover:bg-card-subtle text-ink shadow-subtle'
                       }`}
                   >
                     <span>{formatDate(item.date)}</span>
@@ -3006,22 +3005,20 @@ export default function Home() {
                           <button
                             type="button"
                             onClick={() => setEditSchoolLevel('junior_high')}
-                            className={`h-8 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                              editSchoolLevel === 'junior_high'
-                                ? 'border-primary bg-primary-soft text-primary'
-                                : 'border-line bg-card text-muted hover:text-ink'
-                            }`}
+                            className={`h-8 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${editSchoolLevel === 'junior_high'
+                              ? 'border-primary bg-primary-soft text-primary'
+                              : 'border-line bg-card text-muted hover:text-ink'
+                              }`}
                           >
                             中学（8科目）
                           </button>
                           <button
                             type="button"
                             onClick={() => setEditSchoolLevel('high_school')}
-                            className={`h-8 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                              editSchoolLevel === 'high_school'
-                                ? 'border-primary bg-primary-soft text-primary'
-                                : 'border-line bg-card text-muted hover:text-ink'
-                            }`}
+                            className={`h-8 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${editSchoolLevel === 'high_school'
+                              ? 'border-primary bg-primary-soft text-primary'
+                              : 'border-line bg-card text-muted hover:text-ink'
+                              }`}
                           >
                             高校（22科目）
                           </button>
@@ -3235,22 +3232,20 @@ export default function Home() {
                     <button
                       type="button"
                       onClick={() => setNewStudentSchoolLevel('junior_high')}
-                      className={`h-9 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                        newStudentSchoolLevel === 'junior_high'
-                          ? 'border-primary bg-primary-soft text-primary'
-                          : 'border-line bg-card text-muted hover:text-ink'
-                      }`}
+                      className={`h-9 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${newStudentSchoolLevel === 'junior_high'
+                        ? 'border-primary bg-primary-soft text-primary'
+                        : 'border-line bg-card text-muted hover:text-ink'
+                        }`}
                     >
                       中学（8科目）
                     </button>
                     <button
                       type="button"
                       onClick={() => setNewStudentSchoolLevel('high_school')}
-                      className={`h-9 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                        newStudentSchoolLevel === 'high_school'
-                          ? 'border-primary bg-primary-soft text-primary'
-                          : 'border-line bg-card text-muted hover:text-ink'
-                      }`}
+                      className={`h-9 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${newStudentSchoolLevel === 'high_school'
+                        ? 'border-primary bg-primary-soft text-primary'
+                        : 'border-line bg-card text-muted hover:text-ink'
+                        }`}
                     >
                       高校（22科目）
                     </button>

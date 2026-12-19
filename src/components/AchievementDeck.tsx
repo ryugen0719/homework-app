@@ -270,19 +270,19 @@ export default function AchievementDeck({
         tiers:
           schoolLevel === 'junior_high'
             ? [
-                { level: 1, title: '二刀流', targetValue: 2, condition: '2科目以上', message: '複数の分野へ視野が広がった。' },
-                { level: 2, title: 'トリコロール', targetValue: 3, condition: '3科目以上', message: '3教科を切り替えて学ぶ好奇心。' },
-                { level: 3, title: '四方八方', targetValue: 4, condition: '4科目以上', message: '4教科をバランスよく攻略中。' },
-                { level: 4, title: '五教科制覇', targetValue: 5, condition: '5科目以上', message: '主要5教科すべてに挑戦した万能型。' },
-                { level: 5, title: '全領域マスター', targetValue: 6, condition: '6科目以上', message: '実技や課題も含めて幅広く習得中。' },
-              ]
+              { level: 1, title: '二刀流', targetValue: 2, condition: '2科目以上', message: '複数の分野へ視野が広がった。' },
+              { level: 2, title: 'トリコロール', targetValue: 3, condition: '3科目以上', message: '3教科を切り替えて学ぶ好奇心。' },
+              { level: 3, title: '四方八方', targetValue: 4, condition: '4科目以上', message: '4教科をバランスよく攻略中。' },
+              { level: 4, title: '五教科制覇', targetValue: 5, condition: '5科目以上', message: '主要5教科すべてに挑戦した万能型。' },
+              { level: 5, title: '全領域マスター', targetValue: 6, condition: '6科目以上', message: '実技や課題も含めて幅広く習得中。' },
+            ]
             : [
-                { level: 1, title: '二刀流', targetValue: 2, condition: '2科目以上', message: '複数の分野へ視野が広がった。' },
-                { level: 2, title: 'カルテット', targetValue: 4, condition: '4科目以上', message: '4科目を切り替えて学ぶ好奇心。' },
-                { level: 3, title: '多科目バランサー', targetValue: 6, condition: '6科目以上', message: '主要教科をバランスよく攻略中。' },
-                { level: 4, title: '八面六臂', targetValue: 8, condition: '8科目以上', message: '文理をまたいで幅広く挑戦中。' },
-                { level: 5, title: '全領域マスター', targetValue: 12, condition: '12科目以上', message: '数多くの科目を網羅した知の探求者。' },
-              ],
+              { level: 1, title: '二刀流', targetValue: 2, condition: '2科目以上', message: '複数の分野へ視野が広がった。' },
+              { level: 2, title: 'カルテット', targetValue: 4, condition: '4科目以上', message: '4科目を切り替えて学ぶ好奇心。' },
+              { level: 3, title: '多科目バランサー', targetValue: 6, condition: '6科目以上', message: '主要教科をバランスよく攻略中。' },
+              { level: 4, title: '八面六臂', targetValue: 8, condition: '8科目以上', message: '文理をまたいで幅広く挑戦中。' },
+              { level: 5, title: '全領域マスター', targetValue: 12, condition: '12科目以上', message: '数多くの科目を網羅した知の探求者。' },
+            ],
       },
       {
         id: 'teacher_bond',
@@ -393,8 +393,8 @@ export default function AchievementDeck({
               type="button"
               onClick={() => setFilter(tab.key)}
               className={`px-2 sm:px-2.5 py-1.5 sm:py-1 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer font-numbers whitespace-nowrap ${filter === tab.key
-                  ? 'bg-card text-ink shadow-subtle'
-                  : 'text-muted hover:text-ink'
+                ? 'bg-card text-ink shadow-subtle'
+                : 'text-muted hover:text-ink'
                 }`}
             >
               {tab.label}
@@ -549,19 +549,19 @@ export default function AchievementDeck({
                         <div
                           key={tier.level}
                           className={`flex items-center justify-between gap-1 px-1.5 py-0.5 rounded-md text-[11px] ${done
-                              ? 'bg-white/12 text-white font-semibold'
-                              : isNext
-                                ? 'bg-white/8 text-white/95 font-semibold ring-1 ring-white/25'
-                                : 'text-white/75'
+                            ? 'bg-white/12 text-white font-semibold'
+                            : isNext
+                              ? 'bg-white/8 text-white/95 font-semibold ring-1 ring-white/25'
+                              : 'text-white/75'
                             }`}
                         >
                           <div className="flex items-center gap-1 min-w-0">
                             <span
                               className={`size-4 rounded grid place-items-center text-[11px] leading-none font-extrabold font-numbers shrink-0 ${done
-                                  ? 'bg-emerald-400 text-slate-950'
-                                  : isNext
-                                    ? 'bg-amber-400 text-slate-950'
-                                    : 'bg-white/15 text-white/80'
+                                ? 'bg-emerald-400 text-slate-950'
+                                : isNext
+                                  ? 'bg-amber-400 text-slate-950'
+                                  : 'bg-white/15 text-white/80'
                                 }`}
                             >
                               {done ? <Check size={9} strokeWidth={3.5} /> : tier.level}

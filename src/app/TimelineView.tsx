@@ -345,8 +345,8 @@ export default function TimelineView({
               type="button"
               onClick={() => setDisplayMode('stream')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${displayMode === 'stream'
-                  ? 'bg-card text-ink shadow-subtle'
-                  : 'text-muted hover:text-ink'
+                ? 'bg-card text-ink shadow-subtle'
+                : 'text-muted hover:text-ink'
                 }`}
             >
               <ListFilter size={14} />
@@ -356,8 +356,8 @@ export default function TimelineView({
               type="button"
               onClick={() => setDisplayMode('gallery')}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg transition-all cursor-pointer ${displayMode === 'gallery'
-                  ? 'bg-card text-ink shadow-subtle'
-                  : 'text-muted hover:text-ink'
+                ? 'bg-card text-ink shadow-subtle'
+                : 'text-muted hover:text-ink'
                 }`}
             >
               <LayoutGrid size={14} />
@@ -466,8 +466,8 @@ export default function TimelineView({
             type="button"
             onClick={() => setOnlyWithPhoto(!onlyWithPhoto)}
             className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer active:scale-95 ${onlyWithPhoto
-                ? 'bg-primary text-white shadow-subtle'
-                : 'bg-card-subtle/80 text-muted hover:text-ink hover:bg-card-subtle'
+              ? 'bg-primary text-white shadow-subtle'
+              : 'bg-card-subtle/80 text-muted hover:text-ink hover:bg-card-subtle'
               }`}
           >
             <ImageIcon size={13} />
@@ -484,8 +484,8 @@ export default function TimelineView({
                 if (next) setOnlyReviewed(false);
               }}
               className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-xl transition-all cursor-pointer active:scale-95 ${onlyUnreviewed
-                  ? 'bg-amber-600 text-white shadow-subtle'
-                  : 'bg-card-subtle/80 text-muted hover:text-ink hover:bg-card-subtle'
+                ? 'bg-amber-600 text-white shadow-subtle'
+                : 'bg-card-subtle/80 text-muted hover:text-ink hover:bg-card-subtle'
                 }`}
             >
               <Clock size={13} />

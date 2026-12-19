@@ -219,7 +219,9 @@ html[data-theme="dark"] {
   --font-numbers: "IBM Plex Sans", "IBM Plex Sans JP", sans-serif;
 }
 
-* { box-sizing: border-box; }
+* {
+  box-sizing: border-box;
+}
 
 html,
 body {
@@ -272,6 +274,7 @@ h4 {
 }
 
 @layer base {
+
   button,
   input,
   textarea,
@@ -301,172 +304,495 @@ h4 {
     outline-offset: 2px;
   }
 
-  a { color: inherit; }
+  a {
+    color: inherit;
+  }
 }
 
 @keyframes record-complete {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.05); }
+
+  0%,
+  100% {
+    transform: scale(1);
+  }
+
+  50% {
+    transform: scale(1.05);
+  }
 }
 
-.record-complete { animation: record-complete 240ms ease-out; }
+.record-complete {
+  animation: record-complete 240ms ease-out;
+}
 
-.session-minutes { align-self: start; border-radius: var(--radius-s); background: var(--primary-soft); color: var(--primary-ink); padding: 3px 9px; font: 600 13px/1.5 var(--font-numbers); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.session-minutes {
+  align-self: start;
+  border-radius: var(--radius-s);
+  background: var(--primary-soft);
+  color: var(--primary-ink);
+  padding: 3px 9px;
+  font: 600 13px/1.5 var(--font-numbers);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 /* 日付インジケーター */
-.day-has-record-indicator { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--reward); color: var(--on-reward); font-size: 11px; }
-.day-reviewed-indicator { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--reward-soft); border: 1.5px solid var(--reward); color: var(--reward-ink); font-size: 12px; font-weight: 700; line-height: 1; }
-.day-no-record-indicator { color: var(--text-sub); opacity: 0.6; font-size: 14px; }
-.today-mark { display: block; width: 4px; height: 4px; border-radius: 50%; background: var(--primary); margin: 0 auto; }
+.day-has-record-indicator {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--reward);
+  color: var(--on-reward);
+  font-size: 11px;
+}
 
-.session-check { color: var(--reward); margin-top: 3px; }
-.teacher-record-heading { align-items: center; }
-.shell > header { margin-bottom: 24px; }
-.shell > header .brand p { color: var(--text-sub); font-size: 14px; font-weight: 700; }
-.shell > header [aria-label="週を選ぶ"] > div { align-items: center; }
-.shell > header [aria-label="週を選ぶ"] > div > span { display: none; }
-.shell > section:has(> h1) { align-items: flex-start; text-align: left; }
-.shell > section:has(> h1) h1 { font-size: 24px; font-weight: 600; }
-.shell > section:has(> h1) .weekSummary { margin-top: 20px; }
-.shell > section:has(> h1) .weekSummary strong { font-size: 24px; }
-.shell > section:has(> h1) .weekSummary > span { min-width: 0; padding: 0 8px; }
+.day-reviewed-indicator {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--reward-soft);
+  border: 1.5px solid var(--reward);
+  color: var(--reward-ink);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.day-no-record-indicator {
+  color: var(--text-sub);
+  opacity: 0.6;
+  font-size: 14px;
+}
+
+.today-mark {
+  display: block;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--primary);
+  margin: 0 auto;
+}
+
+.session-check {
+  color: var(--reward);
+  margin-top: 3px;
+}
+
+.teacher-record-heading {
+  align-items: center;
+}
+
+.shell>header {
+  margin-bottom: 24px;
+}
+
+.shell>header .brand p {
+  color: var(--text-sub);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.shell>header [aria-label="週を選ぶ"]>div {
+  align-items: center;
+}
+
+.shell>header [aria-label="週を選ぶ"]>div>span {
+  display: none;
+}
+
+.shell>section:has(> h1) {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.shell>section:has(> h1) h1 {
+  font-size: 24px;
+  font-weight: 600;
+}
+
+.shell>section:has(> h1) .weekSummary {
+  margin-top: 20px;
+}
+
+.shell>section:has(> h1) .weekSummary strong {
+  font-size: 24px;
+}
+
+.shell>section:has(> h1) .weekSummary>span {
+  min-width: 0;
+  padding: 0 8px;
+}
 
 /* 7日カレンダーグリッドの完全レスポンシブ等幅化 */
-.shell [role="group"][aria-label="記録の日付"] { border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
-.shell [role="group"][aria-label="記録の日付"] > button { min-height: 74px; height: auto; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); border-radius: 0; gap: 2px; padding: 8px 2px; }
-.shell [role="group"][aria-label="記録の日付"] > button[aria-pressed="true"] { background: var(--primary-fill); color: var(--on-primary); }
-.shell [role="group"][aria-label="記録の日付"] > button[aria-pressed="true"] > span,
-.shell [role="group"][aria-label="記録の日付"] > button[aria-pressed="true"] > strong,
-.shell [role="group"][aria-label="記録の日付"] > button[aria-pressed="true"] > small { color: var(--on-primary); }
-.shell [role="group"][aria-label="記録の日付"] > button[aria-pressed="true"] .day-has-record-indicator { color: var(--reward); background: #FFFFFF; }
-.shell [role="group"][aria-label="記録の日付"] > button[aria-pressed="true"] .day-reviewed-indicator { background: #FFFFFF; border-color: #FFFFFF; color: var(--reward); }
-.shell [role="group"][aria-label="記録の日付"] > button[aria-pressed="true"] .today-mark { background: #FFFFFF; }
-.shell [role="group"][aria-label="記録の日付"] > button.future-day { opacity: .45; }
+.shell [role="group"][aria-label="記録の日付"] {
+  border-top: 1px solid var(--border);
+  border-left: 1px solid var(--border);
+}
+
+.shell [role="group"][aria-label="記録の日付"]>button {
+  min-height: 74px;
+  height: auto;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  gap: 2px;
+  padding: 8px 2px;
+}
+
+.shell [role="group"][aria-label="記録の日付"]>button[aria-pressed="true"] {
+  background: var(--primary-fill);
+  color: var(--on-primary);
+}
+
+.shell [role="group"][aria-label="記録の日付"]>button[aria-pressed="true"]>span,
+.shell [role="group"][aria-label="記録の日付"]>button[aria-pressed="true"]>strong,
+.shell [role="group"][aria-label="記録の日付"]>button[aria-pressed="true"]>small {
+  color: var(--on-primary);
+}
+
+.shell [role="group"][aria-label="記録の日付"]>button[aria-pressed="true"] .day-has-record-indicator {
+  color: var(--reward);
+  background: #FFFFFF;
+}
+
+.shell [role="group"][aria-label="記録の日付"]>button[aria-pressed="true"] .day-reviewed-indicator {
+  background: #FFFFFF;
+  border-color: #FFFFFF;
+  color: var(--reward);
+}
+
+.shell [role="group"][aria-label="記録の日付"]>button[aria-pressed="true"] .today-mark {
+  background: #FFFFFF;
+}
+
+.shell [role="group"][aria-label="記録の日付"]>button.future-day {
+  opacity: .45;
+}
 
 /* 土日の視認性カラー */
-.shell [role="group"][aria-label="記録の日付"] > button.day-sat:not([aria-pressed="true"]) > span { color: var(--primary-ink); font-weight: 600; }
-.shell [role="group"][aria-label="記録の日付"] > button.day-sun:not([aria-pressed="true"]) > span { color: var(--reward-ink); font-weight: 600; }
+.shell [role="group"][aria-label="記録の日付"]>button.day-sat:not([aria-pressed="true"])>span {
+  color: var(--primary-ink);
+  font-weight: 600;
+}
 
-.shell .teacher-record-heading { margin-bottom: 8px; }
-.shell .teacher-record-heading h2 { font-size: 18px; font-weight: 700; }
-.shell .teacher-record-heading .count { font: 600 16px/1.4 var(--font-numbers); font-variant-numeric: tabular-nums; color: var(--text); }
-.shell .teacher-session { grid-template-columns: 24px minmax(0,1fr) auto; align-items: start; gap: 12px; }
-.shell .teacher-session .sessionBody > p { margin: 0; }
+.shell [role="group"][aria-label="記録の日付"]>button.day-sun:not([aria-pressed="true"])>span {
+  color: var(--reward-ink);
+  font-weight: 600;
+}
+
+.shell .teacher-record-heading {
+  margin-bottom: 8px;
+}
+
+.shell .teacher-record-heading h2 {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.shell .teacher-record-heading .count {
+  font: 600 16px/1.4 var(--font-numbers);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.shell .teacher-session {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.shell .teacher-session .sessionBody>p {
+  margin: 0;
+}
 
 .calendar-cell-active {
   border-color: var(--primary);
 }
 
-.shell [role="group"][aria-label="記録の日付"] > button[aria-pressed="true"] { animation: record-complete 200ms ease-out; }
-.shell .primaryButton { background-color: var(--primary-fill); color: var(--on-primary); }
+.shell [role="group"][aria-label="記録の日付"]>button[aria-pressed="true"] {
+  animation: record-complete 200ms ease-out;
+}
+
+.shell .primaryButton {
+  background-color: var(--primary-fill);
+  color: var(--on-primary);
+}
+
 html[data-theme="dark"] .bg-primary,
 html[data-theme="dark"] .hover\:bg-primary:hover {
   background-color: var(--primary-fill);
 }
+
 html[data-theme="dark"] .bg-danger {
   background-color: var(--error-fill);
 }
+
 @media (prefers-color-scheme: dark) {
+
   :root:not([data-theme="light"]) .bg-primary,
   :root:not([data-theme="light"]) .hover\:bg-primary:hover {
     background-color: var(--primary-fill);
   }
+
   :root:not([data-theme="light"]) .bg-danger {
     background-color: var(--error-fill);
   }
 }
-.shell :focus-visible { outline: 3px solid var(--primary); outline-offset: 3px; }
-.shell .dayScrollHint { display: none; }
+
+.shell :focus-visible {
+  outline: 3px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.shell .dayScrollHint {
+  display: none;
+}
 
 /* Geneva Cobalt — Swiss Modern: crisp grid, taut radii, high-clarity hierarchy. */
-.shell .tabBar { grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
-.shell .tabBtn { min-width: 0; white-space: normal; }
-.shell .workspaceGrid { grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr); }
+.shell .tabBar {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: 100%;
+}
+
+.shell .tabBtn {
+  min-width: 0;
+  white-space: normal;
+}
+
+.shell .workspaceGrid {
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.18fr);
+}
+
 .shell .calendarCard,
 .shell .panel,
-.shell .motivationCard { box-shadow: none; border-radius: var(--radius-m); }
-.shell .calendarCell { border-radius: var(--radius-s); }
-.shell .calendarCellSelected { box-shadow: none; }
-.shell .calendarCellToday:not([aria-pressed="true"]) { outline: 1.5px solid var(--primary); outline-offset: -2px; }
-.shell .sessionList { min-width: 0; }
-.shell .sessionBody { min-width: 0; overflow-wrap: anywhere; }
+.shell .motivationCard {
+  box-shadow: none;
+  border-radius: var(--radius-m);
+}
+
+.shell .calendarCell {
+  border-radius: var(--radius-s);
+}
+
+.shell .calendarCellSelected {
+  box-shadow: none;
+}
+
+.shell .calendarCellToday:not([aria-pressed="true"]) {
+  outline: 1.5px solid var(--primary);
+  outline-offset: -2px;
+}
+
+.shell .sessionList {
+  min-width: 0;
+}
+
+.shell .sessionBody {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 
 @media (max-width: 699px) {
-  .shell .workspaceGrid { grid-template-columns: minmax(0, 1fr); }
-  .shell .tabBar { gap: 2px; padding: 3px; }
-  .shell .tabBtn { gap: 5px; padding-inline: 4px; font-size: 12px; }
+  .shell .workspaceGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .shell .tabBar {
+    gap: 2px;
+    padding: 3px;
+  }
+
+  .shell .tabBtn {
+    gap: 5px;
+    padding-inline: 4px;
+    font-size: 12px;
+  }
 }
 
 @media (max-width: 700px) {
-  .shell > header { flex-wrap: wrap; gap: 8px; }
-  .shell > header { margin-bottom: 20px; }
-  .shell > header .brand { flex: 1 1 auto; }
-  .shell > header .todayBadgeBtn { margin-left: auto; }
+  .shell>header {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .shell>header {
+    margin-bottom: 20px;
+  }
+
+  .shell>header .brand {
+    flex: 1 1 auto;
+  }
+
+  .shell>header .todayBadgeBtn {
+    margin-left: auto;
+  }
+
   .shell .themeToggle,
-  .shell .todayBadgeBtn { min-height: 44px; }
-  .shell .themeToggle { min-width: 44px; }
-  .shell > section:has(> h1) h1 { font-size: 24px; }
-  .shell > section:has(> h1) .weekSummary {
+  .shell .todayBadgeBtn {
+    min-height: 44px;
+  }
+
+  .shell .themeToggle {
+    min-width: 44px;
+  }
+
+  .shell>section:has(> h1) h1 {
+    font-size: 24px;
+  }
+
+  .shell>section:has(> h1) .weekSummary {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     width: 100%;
     align-items: start;
   }
-  .shell > section:has(> h1) .weekSummary > span {
+
+  .shell>section:has(> h1) .weekSummary>span {
     min-width: 0;
     align-items: center;
     gap: 4px;
     padding: 0 8px;
     text-align: center;
   }
-  .shell > section:has(> h1) .weekSummary strong { font-size: 22px; }
-  .shell > section:has(> h1) .weekSummary small {
+
+  .shell>section:has(> h1) .weekSummary strong {
+    font-size: 22px;
+  }
+
+  .shell>section:has(> h1) .weekSummary small {
     max-width: 100%;
     font-size: 12px;
     line-height: 1.4;
     overflow-wrap: anywhere;
   }
-  .shell .calendarCard { padding: 12px; }
-  .shell .monthNavBtn { width: 44px; height: 44px; }
-  .shell .calendarViewToggle { width: 44px; height: 44px; }
-  .shell .calendarGrid { gap: 2px; }
-  .shell .calendarWeekdays { font-size: 13px; }
-  .shell .calendarDayNum { font-size: 14px; }
-  .shell .legendPill { font-size: 12px; }
-  .shell .calendarCellSelected { transform: none; }
-  .shell .composerFooter { align-items: stretch; gap: 12px; }
-  .shell .composerFooter > div:first-child { width: 100%; min-width: 0; }
-  .shell .quickMinutesList { display: grid; width: 100%; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .shell .quickMinuteBtn { width: 100%; height: 44px; font-size: 13px; }
+
+  .shell .calendarCard {
+    padding: 12px;
+  }
+
+  .shell .monthNavBtn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .shell .calendarViewToggle {
+    width: 44px;
+    height: 44px;
+  }
+
+  .shell .calendarGrid {
+    gap: 2px;
+  }
+
+  .shell .calendarWeekdays {
+    font-size: 13px;
+  }
+
+  .shell .calendarDayNum {
+    font-size: 14px;
+  }
+
+  .shell .legendPill {
+    font-size: 12px;
+  }
+
+  .shell .calendarCellSelected {
+    transform: none;
+  }
+
+  .shell .composerFooter {
+    align-items: stretch;
+    gap: 12px;
+  }
+
+  .shell .composerFooter>div:first-child {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .shell .quickMinutesList {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .shell .quickMinuteBtn {
+    width: 100%;
+    height: 44px;
+    font-size: 13px;
+  }
+
   .shell .motivationHeading,
-  .shell .motivationCard > p { font-size: 13px; }
-  .shell .formActions { flex-wrap: wrap; }
-  .shell [role="group"][aria-label="記録の日付"] > button { min-width: 0; width: 100%; min-height: 68px; }
-  .shell .teacher-session { grid-template-columns: 24px minmax(0,1fr) auto; }
+  .shell .motivationCard>p {
+    font-size: 13px;
+  }
+
+  .shell .formActions {
+    flex-wrap: wrap;
+  }
+
+  .shell [role="group"][aria-label="記録の日付"]>button {
+    min-width: 0;
+    width: 100%;
+    min-height: 68px;
+  }
+
+  .shell .teacher-session {
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+  }
 }
 
 @media (max-width: 390px) {
-  .shell .composerFooter { flex-direction: column; }
-  .shell .formActions { width: 100%; justify-content: flex-end; }
-  .shell .primaryButton { flex: 1; }
+  .shell .composerFooter {
+    flex-direction: column;
+  }
+
+  .shell .formActions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+
+  .shell .primaryButton {
+    flex: 1;
+  }
 }
 
 @keyframes live-ping {
-  0% { transform: scale(1); opacity: 0.75; }
-  75%, 100% { transform: scale(2.1); opacity: 0; }
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+
+  75%,
+  100% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
 }
 
 @keyframes live-shimmer {
-  0% { background-position: -200% 0; }
-  100% { background-position: 200% 0; }
+  0% {
+    background-position: -200% 0;
+  }
+
+  100% {
+    background-position: 200% 0;
+  }
 }
 
 @keyframes live-avatar-glow {
-  0%, 100% {
+
+  0%,
+  100% {
     box-shadow:
       0 0 0 2px color-mix(in srgb, var(--glow-color, var(--reward)) 26%, transparent),
       0 0 8px 1px color-mix(in srgb, var(--glow-color, var(--reward)) 24%, transparent);
   }
+
   50% {
     box-shadow:
       0 0 0 4px color-mix(in srgb, var(--glow-color, var(--reward)) 16%, transparent),
@@ -479,9 +805,11 @@ html[data-theme="dark"] .bg-danger {
     transform: translate3d(0, 0, 0) scale(0.85);
     opacity: 0;
   }
+
   18% {
     opacity: 0.78;
   }
+
   100% {
     transform: translate3d(-30px, var(--trail-y, 0px), 0) scale(0.3);
     opacity: 0;
@@ -502,12 +830,10 @@ html[data-theme="dark"] .bg-danger {
 }
 
 .live-shimmer {
-  background-image: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(255, 255, 255, 0.35) 50%,
-    transparent 100%
-  );
+  background-image: linear-gradient(90deg,
+      transparent 0%,
+      rgba(255, 255, 255, 0.35) 50%,
+      transparent 100%);
   background-size: 200% 100%;
   animation: live-shimmer 2.2s linear infinite;
 }
@@ -517,16 +843,20 @@ html[data-theme="dark"] .bg-danger {
   0% {
     background-position: 0 0;
   }
+
   100% {
     background-position: 32px 0;
   }
 }
 
 @keyframes track-head-pulse {
-  0%, 100% {
+
+  0%,
+  100% {
     transform: translateY(-50%) scale(0.9);
     opacity: 0.78;
   }
+
   50% {
     transform: translateY(-50%) scale(1.22);
     opacity: 1;
@@ -534,31 +864,27 @@ html[data-theme="dark"] .bg-danger {
 }
 
 .track-flow-bar {
-  background-image: linear-gradient(
-    -45deg,
-    rgba(255, 255, 255, 0.22) 25%,
-    transparent 25%,
-    transparent 50%,
-    rgba(255, 255, 255, 0.22) 50%,
-    rgba(255, 255, 255, 0.22) 75%,
-    transparent 75%,
-    transparent
-  );
+  background-image: linear-gradient(-45deg,
+      rgba(255, 255, 255, 0.22) 25%,
+      transparent 25%,
+      transparent 50%,
+      rgba(255, 255, 255, 0.22) 50%,
+      rgba(255, 255, 255, 0.22) 75%,
+      transparent 75%,
+      transparent);
   background-size: 32px 32px;
   animation: track-flow-tile 1.1s linear infinite;
 }
 
 .track-flow-rail {
-  background-image: linear-gradient(
-    -45deg,
-    color-mix(in srgb, var(--primary) 7%, transparent) 25%,
-    transparent 25%,
-    transparent 50%,
-    color-mix(in srgb, var(--primary) 7%, transparent) 50%,
-    color-mix(in srgb, var(--primary) 7%, transparent) 75%,
-    transparent 75%,
-    transparent
-  );
+  background-image: linear-gradient(-45deg,
+      color-mix(in srgb, var(--primary) 7%, transparent) 25%,
+      transparent 25%,
+      transparent 50%,
+      color-mix(in srgb, var(--primary) 7%, transparent) 50%,
+      color-mix(in srgb, var(--primary) 7%, transparent) 75%,
+      transparent 75%,
+      transparent);
   background-size: 32px 32px;
   animation: track-flow-tile 2.4s linear infinite;
 }
@@ -568,6 +894,7 @@ html[data-theme="dark"] .bg-danger {
 }
 
 @media (prefers-contrast: more) {
+
   :root,
   html[data-theme="light"] {
     --line: #64748B;
@@ -599,6 +926,7 @@ html[data-theme="dark"] .bg-danger {
 }
 
 @media (prefers-reduced-transparency: reduce) {
+
   .backdrop-blur-sm,
   .backdrop-blur-md {
     backdrop-filter: none !important;
@@ -611,6 +939,7 @@ html[data-theme="dark"] .bg-danger {
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   *,
   *::before,
   *::after {

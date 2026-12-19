@@ -665,14 +665,14 @@ export default function RankingView({
     if (!currentData) return [];
     const mergedMembers = isLiveEligible
       ? currentData.members.map((m) => {
-          const live = liveByStudentId.get(m.studentId);
-          if (!live || live.liveFlooredMinutes <= 0) return m;
-          return {
-            ...m,
-            weekMinutes: m.weekMinutes + live.liveFlooredMinutes,
-            weekPoints: m.weekPoints + live.liveFlooredMinutes,
-          };
-        })
+        const live = liveByStudentId.get(m.studentId);
+        if (!live || live.liveFlooredMinutes <= 0) return m;
+        return {
+          ...m,
+          weekMinutes: m.weekMinutes + live.liveFlooredMinutes,
+          weekPoints: m.weekPoints + live.liveFlooredMinutes,
+        };
+      })
       : currentData.members;
     return computeStandings(mergedMembers, metric);
   }, [currentData, metric, isLiveEligible, liveByStudentId]);
@@ -1003,11 +1003,10 @@ export default function RankingView({
                   return next;
                 });
               }}
-              className={`grid size-9 place-items-center rounded-xl transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-primary ${
-                showRules
+              className={`grid size-9 place-items-center rounded-xl transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-primary ${showRules
                   ? 'bg-primary-soft text-primary-ink'
                   : 'text-muted hover:text-ink hover:bg-card-subtle'
-              }`}
+                }`}
               title="ポイントルール"
               aria-label="ポイントルール"
               aria-expanded={showRules}
@@ -1080,11 +1079,10 @@ export default function RankingView({
                   setMetric(opt.value);
                   setRankDelta(0);
                 }}
-                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary ${
-                  metric === opt.value
+                className={`px-3 py-1.5 rounded-lg transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary ${metric === opt.value
                     ? 'bg-card text-ink shadow-subtle'
                     : 'text-muted hover:text-ink'
-                }`}
+                  }`}
               >
                 {opt.label}
               </button>
@@ -1096,11 +1094,10 @@ export default function RankingView({
             onClick={openGoalEditor}
             aria-expanded={showGoalEditor}
             title="自分の週間目標を変更"
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold font-numbers transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-primary ${
-              showGoalEditor
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold font-numbers transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-primary ${showGoalEditor
                 ? 'border-primary/40 bg-primary-soft text-primary-ink'
                 : 'border-line/80 bg-card text-muted hover:border-line-strong hover:text-ink'
-            }`}
+              }`}
           >
             <Target size={13} className="text-primary shrink-0" aria-hidden="true" />
             <span>目標 {formatMetric(goalValue)}</span>
@@ -1160,11 +1157,10 @@ export default function RankingView({
                       key={p.val}
                       type="button"
                       onClick={() => setGoalMinutesInput(String(p.val))}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold font-numbers transition-all cursor-pointer ${
-                        Number(goalMinutesInput) === p.val
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold font-numbers transition-all cursor-pointer ${Number(goalMinutesInput) === p.val
                           ? 'bg-primary text-white'
                           : 'bg-card-subtle text-muted hover:text-ink'
-                      }`}
+                        }`}
                     >
                       {p.label}
                     </button>
@@ -1198,11 +1194,10 @@ export default function RankingView({
                       key={val}
                       type="button"
                       onClick={() => setGoalPointsInput(String(val))}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold font-numbers transition-all cursor-pointer ${
-                        Number(goalPointsInput) === val
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold font-numbers transition-all cursor-pointer ${Number(goalPointsInput) === val
                           ? 'bg-primary text-white'
                           : 'bg-card-subtle text-muted hover:text-ink'
-                      }`}
+                        }`}
                     >
                       {val}pt
                     </button>
@@ -1297,11 +1292,10 @@ export default function RankingView({
                   <Crown size={22} className="text-amber-500 self-center shrink-0" aria-hidden="true" />
                 )}
                 <span
-                  className={`text-3xl sm:text-4xl font-extrabold font-numbers tabular-nums tracking-tight leading-none ${
-                    myStanding.computedRank === 1 && myStanding.hasScore
+                  className={`text-3xl sm:text-4xl font-extrabold font-numbers tabular-nums tracking-tight leading-none ${myStanding.computedRank === 1 && myStanding.hasScore
                       ? 'text-amber-700 dark:text-amber-300'
                       : 'text-ink'
-                  }`}
+                    }`}
                 >
                   {formatRankText(myStanding.computedRank, myStanding.isTied, hasAnyScore)}
                 </span>
@@ -1331,13 +1325,12 @@ export default function RankingView({
                   </span>
                   <div className="flex items-center gap-2">
                     <span
-                      className={`text-2xl sm:text-3xl font-extrabold font-numbers tabular-nums tracking-tight leading-none ${
-                        gap.tone === 'gold'
+                      className={`text-2xl sm:text-3xl font-extrabold font-numbers tabular-nums tracking-tight leading-none ${gap.tone === 'gold'
                           ? 'text-amber-700 dark:text-amber-300'
                           : gap.tone === 'blue'
                             ? 'text-ink'
                             : 'text-muted'
-                      }`}
+                        }`}
                     >
                       {gap.value}
                     </span>
@@ -1430,13 +1423,12 @@ export default function RankingView({
       {showFocusBar && (
         <section
           aria-label="勉強タイマー"
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 sm:px-5 py-3 ${
-            myTimer
+          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 sm:px-5 py-3 ${myTimer
               ? myTimer.status === 'running'
                 ? 'bg-reward-soft/60'
                 : 'bg-amber-500/10'
               : 'bg-card shadow-card'
-          }`}
+            }`}
         >
           {myTimer ? (
             (() => {
@@ -1461,9 +1453,8 @@ export default function RankingView({
                         {formatTimerClock(myElapsedSec)}
                       </span>
                       <span
-                        className={`text-xs font-bold ${
-                          running ? 'text-reward-ink' : 'text-amber-700 dark:text-amber-300'
-                        }`}
+                        className={`text-xs font-bold ${running ? 'text-reward-ink' : 'text-amber-700 dark:text-amber-300'
+                          }`}
                       >
                         {running ? '勉強中' : isStalePaused ? '自動一時停止（2時間以上非表示）' : '一時停止中'}
                       </span>
@@ -1607,13 +1598,12 @@ export default function RankingView({
               return (
                 <div
                   key={member.studentId}
-                  className={`relative px-4 sm:px-6 py-4 sm:py-5 transition-colors ${
-                    member.isMe
+                  className={`relative px-4 sm:px-6 py-4 sm:py-5 transition-colors ${member.isMe
                       ? 'bg-primary-soft/20'
                       : isLiveRunning
                         ? 'bg-reward-soft/25'
                         : 'hover:bg-card-subtle/35'
-                  }`}
+                    }`}
                 >
                   {/* 自分のレーン左端アクセント（ブルー） */}
                   {member.isMe && (
@@ -1629,9 +1619,8 @@ export default function RankingView({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 min-w-0">
                           <span
-                            className={`inline-flex items-center gap-1 min-w-[46px] text-xs sm:text-sm font-extrabold font-numbers tabular-nums shrink-0 ${
-                              isFirst ? 'text-amber-700 dark:text-amber-300' : 'text-muted'
-                            }`}
+                            className={`inline-flex items-center gap-1 min-w-[46px] text-xs sm:text-sm font-extrabold font-numbers tabular-nums shrink-0 ${isFirst ? 'text-amber-700 dark:text-amber-300' : 'text-muted'
+                              }`}
                           >
                             {isFirst && <Crown size={15} className="shrink-0" aria-hidden="true" />}
                             <span>{formatRankText(member.computedRank, member.isTied, hasAnyScore)}</span>
@@ -1685,11 +1674,10 @@ export default function RankingView({
                         </span>
                         {liveDelta > 0 && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[11px] font-extrabold ${
-                              member.isMe
+                            className={`px-1.5 py-0.5 rounded-md text-[11px] font-extrabold ${member.isMe
                                 ? 'bg-primary-soft text-primary-ink'
                                 : 'bg-reward-soft text-reward-ink'
-                            }`}
+                              }`}
                           >
                             +{metric === 'minutes' ? `${liveDelta}分` : `${liveDelta}pt`}
                           </span>
@@ -1720,11 +1708,10 @@ export default function RankingView({
                         )}
                         {/* GOAL / 上限ライン */}
                         <div
-                          className={`absolute inset-y-0 right-0 border-l-2 ${
-                            !isGoalExceeded && reachedGoal
+                          className={`absolute inset-y-0 right-0 border-l-2 ${!isGoalExceeded && reachedGoal
                               ? 'border-amber-500/85'
                               : 'border-line-strong/80'
-                          }`}
+                            }`}
                         />
                       </div>
 
@@ -1792,8 +1779,7 @@ export default function RankingView({
                               name={member.displayName}
                               size="md"
                               shape="circle"
-                              className={`!ring-2 ${
-                                isLivePaused
+                              className={`!ring-2 ${isLivePaused
                                   ? '!ring-amber-500/80'
                                   : member.isMe
                                     ? '!ring-primary'
@@ -1802,7 +1788,7 @@ export default function RankingView({
                                       : isFirst
                                         ? '!ring-amber-500'
                                         : '!ring-reward/70'
-                              } shadow-card`}
+                                } shadow-card`}
                             />
                           </div>
                         </motion.div>
@@ -1814,11 +1800,10 @@ export default function RankingView({
                       <div className="flex items-baseline gap-1.5">
                         {liveDelta > 0 && (
                           <span
-                            className={`px-1.5 py-0.5 rounded-md text-[11px] font-extrabold self-center ${
-                              member.isMe
+                            className={`px-1.5 py-0.5 rounded-md text-[11px] font-extrabold self-center ${member.isMe
                                 ? 'bg-primary-soft text-primary-ink'
                                 : 'bg-reward-soft text-reward-ink'
-                            }`}
+                              }`}
                             title="今回のライブ計測による加算"
                           >
                             +{metric === 'minutes' ? `${liveDelta}分` : `${liveDelta}pt`}
@@ -1859,11 +1844,10 @@ export default function RankingView({
                       <span className="hidden sm:block" aria-hidden="true" />
                       <div className="flex items-center gap-2.5 px-4 sm:px-5 text-[11px] font-bold font-numbers tabular-nums">
                         <span
-                          className={`shrink-0 px-1.5 py-0.5 rounded-md ${
-                            member.isMe
+                          className={`shrink-0 px-1.5 py-0.5 rounded-md ${member.isMe
                               ? 'bg-primary-soft text-primary-ink'
                               : 'bg-reward-soft text-reward-ink'
-                          }`}
+                            }`}
                           title="30分で1周"
                         >
                           LAP {lapInfo.lapNumber}
@@ -1879,9 +1863,8 @@ export default function RankingView({
                             />
                           ))}
                           <div
-                            className={`h-full rounded-full transition-[width] duration-700 ease-linear ${
-                              isLiveRunning ? 'live-shimmer' : ''
-                            }`}
+                            className={`h-full rounded-full transition-[width] duration-700 ease-linear ${isLiveRunning ? 'live-shimmer' : ''
+                              }`}
                             style={{
                               width: `${Math.max(2, lapInfo.lapProgressPct)}%`,
                               backgroundColor: barColor,
@@ -1961,11 +1944,10 @@ export default function RankingView({
                     setRankDelta(0);
                     window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className={`group w-full text-left px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer active:bg-card-subtle focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary ${
-                    isSelected
+                  className={`group w-full text-left px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 transition-colors cursor-pointer active:bg-card-subtle focus-visible:outline-2 focus-visible:outline-inset focus-visible:outline-primary ${isSelected
                       ? 'bg-primary-soft/35'
                       : 'hover:bg-card-subtle/60'
-                  }`}
+                    }`}
                 >
                   {/* 期間（視認性を維持） */}
                   <div className="flex items-center gap-2 min-w-[116px] sm:min-w-[140px] shrink-0">
@@ -2006,11 +1988,10 @@ export default function RankingView({
                   <div className="flex items-center gap-2.5 shrink-0 font-numbers tabular-nums">
                     {isStudent && week.myRank && (
                       <span
-                        className={`text-xs sm:text-sm font-extrabold ${
-                          week.myRank === 1
+                        className={`text-xs sm:text-sm font-extrabold ${week.myRank === 1
                             ? 'text-amber-700 dark:text-amber-300'
                             : 'text-primary'
-                        }`}
+                          }`}
                       >
                         {formatRankText(week.myRank, Boolean(week.myTied), true)}
                         <span className="text-ink font-semibold ml-1.5">{week.myPoints}pt</span>

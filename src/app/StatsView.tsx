@@ -582,9 +582,8 @@ export default function StatsView({
                       setSelectedSubjectFilter(null);
                       onChangeSchoolLevel('junior_high');
                     }}
-                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
-                      schoolLevel === 'junior_high' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
-                    }`}
+                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${schoolLevel === 'junior_high' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
+                      }`}
                   >
                     中学
                   </button>
@@ -594,9 +593,8 @@ export default function StatsView({
                       setSelectedSubjectFilter(null);
                       onChangeSchoolLevel('high_school');
                     }}
-                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${
-                      schoolLevel === 'high_school' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
-                    }`}
+                    className={`px-2 py-1 rounded-lg transition-colors cursor-pointer ${schoolLevel === 'high_school' ? 'bg-card text-ink shadow-subtle' : 'text-muted hover:text-ink'
+                      }`}
                   >
                     高校
                   </button>

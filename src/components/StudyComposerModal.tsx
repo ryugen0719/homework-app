@@ -545,8 +545,8 @@ export default function StudyComposerModal({
             </span>
             <span
               className={`text-xs font-extrabold font-numbers px-2.5 py-0.5 rounded-full transition-colors ${parsedMinutes > 0
-                  ? 'bg-primary-soft text-primary-ink'
-                  : 'bg-card-subtle text-muted'
+                ? 'bg-primary-soft text-primary-ink'
+                : 'bg-card-subtle text-muted'
                 }`}
             >
               {parsedMinutes > 0 ? formatDuration(parsedMinutes) : '時間なし'}
