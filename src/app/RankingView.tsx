@@ -20,16 +20,19 @@ import {
   History,
   Info,
   Maximize2,
-  Play,
   RefreshCw,
   Target,
   Timer,
+  Trophy,
+  X,
 } from 'lucide-react';
 import StudentAvatar from '../components/StudentAvatar';
 import CountUp from '../components/CountUp/CountUp';
 import GlideSelect from '../components/GlideSelect/GlideSelect';
 import DateRangePicker from '../components/DateRangePicker';
 import RaceFullscreenOverlay from '../components/RaceFullscreenOverlay';
+import StudyRoomSection from '../components/study-room/StudyRoomSection';
+import type { StudyRoomEvent, StudyRoomMember } from '../components/study-room/types';
 import { playAppSound } from '../components/sounds';
 import { formatDuration } from '../lib/format-duration';
 import {
@@ -40,7 +43,6 @@ import {
 } from '../lib/quota-state';
 import {
   computeInterpolatedSec,
-  formatJstClockTime,
   formatTimerClock,
   getLapProgress,
   LiveMemberComputed,
@@ -66,6 +68,7 @@ interface RankingMemberLiveTimer {
   resumedAt: string | null;
   isStale: boolean;
   isCapped: boolean;
+  studyNote?: string;
 }
 
 interface RankingMember {
@@ -123,6 +126,7 @@ interface RankingData {
   isCurrentWeek?: boolean;
   maxPoints: number;
   members: RankingMember[];
+  studyRoomEvents?: StudyRoomEvent[];
   recentWeeks?: RecentWeekSummary[];
   currentUser: {
     role: 'teacher' | 'student';
@@ -151,10 +155,11 @@ interface RankingViewProps {
   liveBusy?: boolean;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
-  onStartLive?: () => void;
+  onStartLive?: (studyNote?: string) => void;
   onPauseLive?: () => void;
   onResumeLive?: () => void;
   onFinishLive?: () => void;
+  onUpdateLiveNote?: (studyNote: string) => void;
 }
 
 const PERIOD_OPTIONS = [
@@ -360,48 +365,6 @@ function RaceTrackSkeleton({ laneCount = 3 }: { laneCount?: number }) {
   );
 }
 
-function RankingFullSkeleton({ showSummary }: { showSummary: boolean }) {
-  return (
-    <div className="space-y-5 sm:space-y-6" role="status" aria-label="クラスレースを読み込み中">
-      {/* ヘッダースケルトン */}
-      <div className="flex flex-wrap items-center justify-between gap-3 animate-pulse">
-        <div className="flex items-baseline gap-2.5">
-          <div className="h-7 w-36 rounded-lg bg-card-subtle" />
-          <div className="h-4 w-24 rounded-md bg-card-subtle/80" />
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="h-9 w-28 rounded-xl bg-card-subtle" />
-          <div className="h-9 w-36 rounded-xl bg-card-subtle" />
-          <div className="size-9 rounded-xl bg-card-subtle" />
-        </div>
-      </div>
-
-      {showSummary && <SummaryCardSkeleton />}
-      <RaceTrackSkeleton laneCount={3} />
-
-      {/* 履歴スケルトン */}
-      <div className="space-y-3 animate-pulse">
-        <div className="flex items-center justify-between px-1">
-          <div className="h-5 w-40 rounded-md bg-card-subtle" />
-          <div className="h-3.5 w-44 rounded-md bg-card-subtle/75 hidden sm:block" />
-        </div>
-        <div className="rounded-2xl bg-card shadow-card divide-y divide-line/50 overflow-hidden">
-          {Array.from({ length: 4 }).map((_, i) => (
-            <div key={i} className="px-4 sm:px-5 py-3.5 flex items-center justify-between gap-4">
-              <div className="h-4 w-24 rounded-md bg-card-subtle" />
-              <div className="flex items-center gap-2 flex-1">
-                <div className="size-6 rounded-full bg-card-subtle" />
-                <div className="h-4 w-28 rounded-md bg-card-subtle" />
-              </div>
-              <div className="h-4 w-16 rounded-md bg-card-subtle" />
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 export default function RankingView({
   token,
   role,
@@ -416,6 +379,7 @@ export default function RankingView({
   onPauseLive,
   onResumeLive,
   onFinishLive,
+  onUpdateLiveNote,
 }: RankingViewProps) {
   const [period, setPeriod] = useState<RankingPeriod>('this-week');
   const [detailWeekStart, setDetailWeekStart] = useState<string>('');
@@ -453,6 +417,7 @@ export default function RankingView({
   const [savingGoal, setSavingGoal] = useState(false);
   const [goalError, setGoalError] = useState('');
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [raceSheetOpen, setRaceSheetOpen] = useState(false);
   const [rankDelta, setRankDelta] = useState<number>(0);
   const prevRankRef = useRef<{ key: string; rank: number } | null>(null);
   const requestSeqRef = useRef<number>(0);
@@ -561,15 +526,16 @@ export default function RankingView({
   }, [loadSnapshot]);
 
   useEffect(() => {
-    if (!showJoinModal) return;
+    if (!showJoinModal && !raceSheetOpen) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setShowJoinModal(false);
+        if (showJoinModal) setShowJoinModal(false);
+        else if (!fullscreenOpen) setRaceSheetOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showJoinModal]);
+  }, [showJoinModal, raceSheetOpen, fullscreenOpen]);
 
   // 初回・期間変更・自分の記録保存・誰かのライブ状態変化時に同期
   useEffect(() => {
@@ -646,6 +612,7 @@ export default function RankingView({
         resumedAt: m.liveTimer.resumedAt,
         isStale: m.liveTimer.isStale,
         isCapped: m.liveTimer.isCapped,
+        studyNote: m.liveTimer.studyNote || '',
         liveElapsedSec,
         liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
       });
@@ -678,6 +645,54 @@ export default function RankingView({
   }, [currentData, metric, isLiveEligible, liveByStudentId]);
 
   const myStanding = useMemo(() => standings.find((m) => m.isMe) ?? null, [standings]);
+
+  // 初期スケルトン・エラーはフルブリード中央表示にするためここで分岐前に goalValue を参照できるよう後段で構築
+  const weeklySourceData = rankingCache.get(`${token}:current`) ?? currentData;
+
+  const studyRoomStandings = useMemo(() => {
+    if (!weeklySourceData) return [];
+    const mergedMembers = weeklySourceData.members.map((m) => {
+      const live = liveByStudentId.get(m.studentId);
+      if (!live || live.liveFlooredMinutes <= 0) return m;
+      return {
+        ...m,
+        weekMinutes: m.weekMinutes + live.liveFlooredMinutes,
+        weekPoints: m.weekPoints + live.liveFlooredMinutes,
+      };
+    });
+    return computeStandings(mergedMembers, 'minutes');
+  }, [weeklySourceData, liveByStudentId]);
+
+  // 自習室では順位変動で席が入れ替わらないよう安定した順序（studentId順）に配置
+  const studyRoomMembers = useMemo<StudyRoomMember[]>(() => {
+    if (studyRoomStandings.length === 0) return [];
+    const weeklyGoalMin =
+      weeklySourceData?.currentUser?.weeklyGoalMinutes ??
+      weeklySourceData?.group?.weeklyGoalMinutes ??
+      120;
+    const sorted = [...studyRoomStandings].sort((a, b) => a.studentId.localeCompare(b.studentId));
+    return sorted.map((m) => {
+      const live = liveByStudentId.get(m.studentId);
+      return {
+        studentId: m.studentId,
+        displayName: m.displayName,
+        color: m.color,
+        icon: m.icon,
+        avatarUrl: m.avatarUrl,
+        isMe: Boolean(m.isMe),
+        status: live ? live.status : 'idle',
+        liveElapsedSec: live ? live.liveElapsedSec : 0,
+        startedAt: live?.startedAt,
+        studyNote: live?.studyNote || '',
+        studyMinutes: m.weekMinutes,
+        studyPoints: m.weekPoints,
+        rank: m.computedRank,
+        isTied: m.isTied,
+        hasScore: m.hasScore,
+        goalReached: m.hasScore && m.weekMinutes >= weeklyGoalMin,
+      };
+    });
+  }, [studyRoomStandings, weeklySourceData, liveByStudentId]);
 
   // 同一期間内での順位変動フィードバック
   useEffect(() => {
@@ -731,30 +746,40 @@ export default function RankingView({
   };
 
   if (isInitialLoading) {
-    return <RankingFullSkeleton showSummary={role === '生徒'} />;
-  }
-
-  if (!displayData) {
     return (
-      <div className="rounded-2xl bg-card p-8 text-center my-6 shadow-card">
-        <p className="text-danger text-sm mb-4">
-          {error || (quotaExceeded ? 'データベースの利用上限に達しているため、レースの更新を一時停止しています。' : 'データを読み込めませんでした')}
-        </p>
-        <button
-          type="button"
-          onClick={() => void fetchRanking()}
-          className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl bg-card-subtle hover:bg-card text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <RefreshCw size={14} />
-          再読み込み
-        </button>
+      <div className="h-full w-full flex items-center justify-center bg-[#F2F6FB] dark:bg-[#131A24]" role="status" aria-label="自習室を読み込み中">
+        <div className="flex flex-col items-center gap-3 animate-pulse">
+          <div className="h-20 w-36 rounded-2xl bg-card-subtle border border-line/60" />
+          <span className="text-xs font-semibold text-muted">自習室を準備しています…</span>
+        </div>
       </div>
     );
   }
 
-  const { group, targetWeekStart, currentWeekStart, recentWeeks = [] } = displayData;
+  if (!displayData) {
+    return (
+      <div className="h-full w-full flex items-center justify-center p-6 bg-canvas">
+        <div className="rounded-2xl bg-card p-8 text-center max-w-md w-full shadow-card border border-line/70">
+          <p className="text-danger text-sm mb-4">
+            {error || (quotaExceeded ? 'データベースの利用上限に達しているため、更新を一時停止しています。' : 'データを読み込めませんでした')}
+          </p>
+          <button
+            type="button"
+            onClick={() => void fetchRanking()}
+            className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-xl bg-card-subtle hover:bg-card text-ink cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+          >
+            <RefreshCw size={14} />
+            再読み込み
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const { group, targetWeekStart, currentWeekStart, recentWeeks = [], studyRoomEvents = [] } = displayData;
   const isStudent = role === '生徒';
-  const showFocusBar = isStudent && isLiveEligible;
+  const showStudyRoomControls = isStudent;
+  const myWeeklyStanding = studyRoomStandings.find((m) => m.isMe) ?? null;
   const hasAnyScore = standings.some((m) => m.hasScore);
   const topVal = standings[0]?.metricValue ?? 0;
   const effectivePeriod: RankingPeriod = isDetailView ? 'last-week' : period;
@@ -894,149 +919,218 @@ export default function RankingView({
     : recentWeeks.slice(0, INITIAL_HISTORY_COUNT);
 
   return (
-    <div className="space-y-5 sm:space-y-6">
-      {/* 過去週の詳細ビュー用ナビゲーションバー */}
-      {isDetailView && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-card px-4 py-3 shadow-card">
-          <button
-            type="button"
-            onClick={() => {
-              setDetailWeekStart('');
-              setPeriod('this-week');
-              setRankDelta(0);
-            }}
-            className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-primary hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-primary rounded-md px-1 py-0.5"
+    <div className="relative h-full w-full overflow-hidden">
+      {/* メイン主役：画面全体の3Dボクセル自習室（2D軽量切替対応） */}
+      <StudyRoomSection
+        groupName={group.name}
+        periodLabel={periodRangeText}
+        members={studyRoomMembers}
+        myStanding={
+          myWeeklyStanding
+            ? {
+                computedRank: myWeeklyStanding.computedRank,
+                isTied: myWeeklyStanding.isTied,
+                hasScore: myWeeklyStanding.hasScore,
+                metricValue: myWeeklyStanding.metricValue,
+                totalCount: studyRoomStandings.length,
+              }
+            : null
+        }
+        serverEvents={studyRoomEvents}
+        showControls={showStudyRoomControls}
+        myTimer={myTimer}
+        myElapsedSec={myElapsedSec}
+        liveBusy={liveBusy}
+        onStartLive={onStartLive}
+        onPauseLive={onPauseLive}
+        onResumeLive={onResumeLive}
+        onFinishLive={onFinishLive}
+        onUpdateLiveNote={onUpdateLiveNote}
+        onOpenRaceSheet={() => setRaceSheetOpen(true)}
+      />
+
+      {/* 下部から開くスライドアップシート：既存のクラスレースUIをそのまま格納 */}
+      {raceSheetOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="class-race-sheet-title"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4 animate-fade-in"
+          onClick={() => setRaceSheetOpen(false)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[88dvh] rounded-t-3xl sm:rounded-3xl bg-canvas border border-line/80 shadow-2xl flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
           >
-            <ArrowLeft size={15} />
-            <span>今週のレースに戻る</span>
-          </button>
+            {/* シートヘッダー（固定） */}
+            <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3.5 bg-card border-b border-line/70 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Trophy size={17} className="text-amber-500 shrink-0" aria-hidden="true" />
+                <div className="min-w-0">
+                  <h2
+                    id="class-race-sheet-title"
+                    className="m-0 text-sm sm:text-base font-extrabold text-ink tracking-tight truncate"
+                  >
+                    クラスレース・順位表
+                  </h2>
+                  <p className="m-0 text-[11px] font-semibold text-muted font-numbers tabular-nums truncate">
+                    {group.name} · {periodRangeText}
+                  </p>
+                </div>
+              </div>
 
-          <div className="inline-flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => shiftDetailWeek(-1)}
-              className="grid size-8 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-              title="前の週を見る"
-              aria-label="前の週を見る"
-            >
-              <ChevronLeft size={16} />
-            </button>
-            <span className="px-2.5 text-xs sm:text-sm font-bold font-numbers text-ink tabular-nums">
-              {formatWeekRange(detailWeekStart)}
-              <span className="ml-1.5 text-[11px] font-semibold text-muted">確定</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => shiftDetailWeek(1)}
-              className="grid size-8 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-              title="次の週を見る"
-              aria-label="次の週を見る"
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* ヘッダー：1段目=情報（タイトル・期間・ライブ状況）＋ツール / 2段目=絞り込み操作 */}
-      <div className="space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-              <h2 className="text-lg sm:text-xl font-extrabold text-ink tracking-tight m-0 truncate">
-                {group.name}
-              </h2>
-              {activeRunningCount > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-reward-soft text-reward-ink text-xs font-bold">
-                  <span className="relative flex size-2" aria-hidden="true">
-                    <span className="live-ping absolute inline-flex h-full w-full rounded-full bg-reward opacity-75" />
-                    <span className="relative inline-flex rounded-full size-2 bg-reward" />
-                  </span>
-                  <span>{activeRunningCount}人が勉強中</span>
-                </span>
-              )}
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setFullscreenOpen(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-card-subtle hover:bg-line/70 text-xs font-bold text-ink transition-colors cursor-pointer"
+                  title="2Dレースを全画面で表示"
+                >
+                  <Maximize2 size={13} />
+                  <span className="hidden sm:inline">全画面レース</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRaceSheetOpen(false)}
+                  className="grid size-8 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle transition-colors cursor-pointer"
+                  aria-label="閉じる"
+                >
+                  <X size={17} />
+                </button>
+              </div>
             </div>
-            {/* custom 時は下の期間指定バーと重複させない */}
-            {(isDetailView || period !== 'custom') && (
-              isPeriodLoading && !isDetailView && period !== 'all' ? (
-                <span
-                  aria-label="期間を読み込み中"
-                  className="mt-1 block h-4 w-24 rounded-md bg-card-subtle animate-pulse"
-                />
-              ) : (
-                <p className="m-0 mt-0.5 text-xs sm:text-sm font-semibold text-muted font-numbers tabular-nums">
-                  {periodRangeText}
-                </p>
-              )
-            )}
-          </div>
 
-          {/* ツール群（アイコンで静かにまとめる） */}
-          <div className="flex items-center gap-0.5 shrink-0">
-            {role === '先生' && group.inviteCode && (
-              <button
-                type="button"
-                onClick={() => copyInviteCode(group.inviteCode!)}
-                className="inline-flex items-center gap-1.5 mr-1 px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-card-subtle/70 hover:bg-card-subtle text-ink transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
-                title="招待コードをコピー"
-              >
-                {copiedInvite ? (
-                  <>
-                    <Check size={13} className="text-reward" />
-                    <span>コピー済</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={13} className="text-muted" />
-                    <span className="font-mono text-primary font-bold">{group.inviteCode}</span>
-                  </>
-                )}
-              </button>
-            )}
+            {/* シート本体（スクロール可能） */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-5 sm:space-y-6">
+              {/* 過去週の詳細ビュー用ナビゲーションバー */}
+              {isDetailView && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-card px-4 py-3 shadow-card">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDetailWeekStart('');
+                      setPeriod('this-week');
+                      setRankDelta(0);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-primary hover:underline cursor-pointer focus-visible:outline-2 focus-visible:outline-primary rounded-md px-1 py-0.5"
+                  >
+                    <ArrowLeft size={15} />
+                    <span>今週のレースに戻る</span>
+                  </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setShowRules((v) => {
-                  const next = !v;
-                  if (next) setShowGoalEditor(false);
-                  return next;
-                });
-              }}
-              className={`grid size-9 place-items-center rounded-xl transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-primary ${showRules
-                  ? 'bg-primary-soft text-primary-ink'
-                  : 'text-muted hover:text-ink hover:bg-card-subtle'
-                }`}
-              title="ポイントルール"
-              aria-label="ポイントルール"
-              aria-expanded={showRules}
-            >
-              <Info size={16} />
-            </button>
+                  <div className="inline-flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => shiftDetailWeek(-1)}
+                      className="grid size-8 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      title="前の週を見る"
+                      aria-label="前の週を見る"
+                    >
+                      <ChevronLeft size={16} />
+                    </button>
+                    <span className="px-2.5 text-xs sm:text-sm font-bold font-numbers text-ink tabular-nums">
+                      {formatWeekRange(detailWeekStart)}
+                      <span className="ml-1.5 text-[11px] font-semibold text-muted">確定</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => shiftDetailWeek(1)}
+                      className="grid size-8 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                      title="次の週を見る"
+                      aria-label="次の週を見る"
+                    >
+                      <ChevronRight size={16} />
+                    </button>
+                  </div>
+                </div>
+              )}
 
-            {!showFocusBar && (
-              <button
-                type="button"
-                onClick={() => setFullscreenOpen(true)}
-                className="grid size-9 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-primary"
-                title="全画面で表示（勉強中モード）"
-                aria-label="全画面表示"
-              >
-                <Maximize2 size={16} />
-              </button>
-            )}
+              {/* ヘッダー：期間・比較軸・ツール */}
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <h3 className="text-base sm:text-lg font-extrabold text-ink tracking-tight m-0 truncate">
+                        {group.name}
+                      </h3>
+                      {activeRunningCount > 0 && (
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-reward-soft text-reward-ink text-xs font-bold">
+                          <span className="relative flex size-2" aria-hidden="true">
+                            <span className="live-ping absolute inline-flex h-full w-full rounded-full bg-reward opacity-75" />
+                            <span className="relative inline-flex rounded-full size-2 bg-reward" />
+                          </span>
+                          <span>{activeRunningCount}人が入室中</span>
+                        </span>
+                      )}
+                    </div>
+                    {(isDetailView || period !== 'custom') && (
+                      isPeriodLoading && !isDetailView && period !== 'all' ? (
+                        <span
+                          aria-label="期間を読み込み中"
+                          className="mt-1 block h-4 w-24 rounded-md bg-card-subtle animate-pulse"
+                        />
+                      ) : (
+                        <p className="m-0 mt-0.5 text-xs sm:text-sm font-semibold text-muted font-numbers tabular-nums">
+                          {periodRangeText}
+                        </p>
+                      )
+                    )}
+                  </div>
 
-            <button
-              type="button"
-              onClick={() => void fetchRanking()}
-              className="grid size-9 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-primary"
-              title="最新の状態に更新"
-              aria-label="更新"
-            >
-              <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
-            </button>
-          </div>
-        </div>
+                  {/* ツール群 */}
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    {role === '先生' && group.inviteCode && (
+                      <button
+                        type="button"
+                        onClick={() => copyInviteCode(group.inviteCode!)}
+                        className="inline-flex items-center gap-1.5 mr-1 px-2.5 py-1.5 text-xs font-semibold rounded-xl bg-card-subtle/70 hover:bg-card-subtle text-ink transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-primary"
+                        title="招待コードをコピー"
+                      >
+                        {copiedInvite ? (
+                          <>
+                            <Check size={13} className="text-reward" />
+                            <span>コピー済</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy size={13} className="text-muted" />
+                            <span className="font-mono text-primary font-bold">{group.inviteCode}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowRules((v) => {
+                          const next = !v;
+                          if (next) setShowGoalEditor(false);
+                          return next;
+                        });
+                      }}
+                      className={`grid size-9 place-items-center rounded-xl transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-primary ${showRules
+                          ? 'bg-primary-soft text-primary-ink'
+                          : 'text-muted hover:text-ink hover:bg-card-subtle'
+                        }`}
+                      title="ポイントルール"
+                      aria-label="ポイントルール"
+                      aria-expanded={showRules}
+                    >
+                      <Info size={16} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => void fetchRanking()}
+                      className="grid size-9 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle transition-all cursor-pointer active:scale-95 focus-visible:outline-2 focus-visible:outline-primary"
+                      title="最新の状態に更新"
+                      aria-label="更新"
+                    >
+                      <RefreshCw size={16} className={loading ? 'animate-spin' : ''} />
+                    </button>
+                  </div>
+                </div>
 
         {/* 2段目：期間・比較軸 */}
         <div className="flex flex-wrap items-center gap-2">
@@ -1275,7 +1369,7 @@ export default function RankingView({
         )}
       </div>
 
-      {/* サマリーカード（順位と1位との差を主役に、下段で学習時間・ボーナス内訳と目標達成を明示） */}
+      {/* クラスレース（これまでの積み上げ）サマリーカード */}
       {isStudent && isPeriodLoading ? (
         <SummaryCardSkeleton />
       ) : isStudent && myStanding ? (
@@ -1418,99 +1512,6 @@ export default function RankingView({
           </div>
         </section>
       ) : null}
-
-      {/* フォーカスバー：勉強の開始・全画面表示をここに集約（生徒・ライブ対象期間のみ） */}
-      {showFocusBar && (
-        <section
-          aria-label="勉強タイマー"
-          className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 sm:px-5 py-3 ${myTimer
-              ? myTimer.status === 'running'
-                ? 'bg-reward-soft/60'
-                : 'bg-amber-500/10'
-              : 'bg-card shadow-card'
-            }`}
-        >
-          {myTimer ? (
-            (() => {
-              const lap = getLapProgress(myElapsedSec);
-              const running = myTimer.status === 'running';
-              const isStalePaused = !running && (myTimer.isStale || myTimer.autoPausedReason === 'stale');
-              const startedLabel = formatJstClockTime(myTimer.startedAt);
-              const offlineLabel = formatJstClockTime(myTimer.offlineSince || myTimer.lastHeartbeatAt);
-              return (
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="relative flex size-2.5 shrink-0" aria-hidden="true">
-                    {running && (
-                      <span className="live-ping absolute inline-flex h-full w-full rounded-full bg-reward opacity-75" />
-                    )}
-                    <span
-                      className={`relative inline-flex rounded-full size-2.5 ${running ? 'bg-reward' : 'bg-amber-500'}`}
-                    />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="m-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-numbers tabular-nums">
-                      <span className="text-xl font-extrabold tracking-tight text-ink leading-none">
-                        {formatTimerClock(myElapsedSec)}
-                      </span>
-                      <span
-                        className={`text-xs font-bold ${running ? 'text-reward-ink' : 'text-amber-700 dark:text-amber-300'
-                          }`}
-                      >
-                        {running ? '勉強中' : isStalePaused ? '自動一時停止（2時間以上非表示）' : '一時停止中'}
-                      </span>
-                    </p>
-                    <p className="m-0 mt-0.5 text-[11px] font-semibold text-muted font-numbers tabular-nums">
-                      {isStalePaused ? (
-                        <span>
-                          2時間以上画面がオフだったため停止しました
-                          {startedLabel ? ` · 計測開始 ${startedLabel}` : ''}
-                          {offlineLabel ? ` · 画面オフ ${offlineLabel}頃` : ''}
-                        </span>
-                      ) : (
-                        <span>
-                          LAP {lap.lapNumber} · 次の周回まであと {formatTimerClock(lap.remainingSecInLap)}
-                          {startedLabel ? ` · 開始 ${startedLabel}` : ''}
-                        </span>
-                      )}
-                    </p>
-                  </div>
-                </div>
-              );
-            })()
-          ) : (
-            <div className="min-w-0">
-              <p className="m-0 text-sm font-bold text-ink">
-                {activeRunningCount > 0 ? 'いっしょに勉強しよう' : 'タイマーで勉強を記録しよう'}
-              </p>
-              <p className="m-0 mt-0.5 text-xs text-muted">
-                計測中はレースにリアルタイムで反映されます
-              </p>
-            </div>
-          )}
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setFullscreenOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-card/80 hover:bg-card text-xs font-bold text-ink border border-line/70 transition-colors cursor-pointer active:scale-95"
-            >
-              <Maximize2 size={13} />
-              <span>全画面で表示</span>
-            </button>
-            {!myTimer && onStartLive && (
-              <button
-                type="button"
-                disabled={liveBusy}
-                onClick={onStartLive}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-reward hover:opacity-90 !text-on-reward text-xs font-bold active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
-              >
-                <Play size={13} className="fill-current !text-on-reward" />
-                <span className="!text-on-reward">勉強スタート</span>
-              </button>
-            )}
-          </div>
-        </section>
-      )}
 
       {/* メイン主役：レーストラック */}
       {error && !currentData ? (
@@ -2029,6 +2030,10 @@ export default function RankingView({
           </div>
         </section>
       )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 勉強中の全画面クラスレース表示 */}
       <RaceFullscreenOverlay
@@ -2047,7 +2052,7 @@ export default function RankingView({
         liveBusy={liveBusy}
         theme={theme}
         onToggleTheme={onToggleTheme}
-        onStartLive={onStartLive}
+        onStartLive={onStartLive ? () => onStartLive() : undefined}
         onPauseLive={onPauseLive}
         onResumeLive={onResumeLive}
         onFinishLive={onFinishLive}
@@ -2059,7 +2064,7 @@ export default function RankingView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="join-group-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
           onClick={() => setShowJoinModal(false)}
         >
           <div

@@ -24,7 +24,7 @@ export default function LivePresencePill({ members, onClick }: LivePresencePillP
       type="button"
       onClick={onClick}
       className="group inline-flex items-center gap-2 pl-2 pr-2.5 py-1.5 rounded-full bg-reward-soft/90 hover:bg-reward-soft border border-reward/25 text-xs font-bold text-reward-ink shadow-subtle transition-all cursor-pointer active:scale-[0.98] max-w-full"
-      title="レース画面で勉強中の様子を見る"
+      title="自習室で勉強中の様子を見る"
     >
       <span className="relative flex size-2 shrink-0" aria-hidden="true">
         <span className="live-ping absolute inline-flex h-full w-full rounded-full bg-reward opacity-75" />

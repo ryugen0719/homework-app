@@ -308,7 +308,7 @@ export default function RaceFullscreenOverlay({
       role="dialog"
       aria-modal="true"
       aria-label="クラスレース全画面表示"
-      className="fixed inset-0 z-50 flex flex-col overflow-hidden select-none text-ink"
+      className="fixed inset-0 z-[60] flex flex-col overflow-hidden select-none text-ink"
       style={{
         height: '100dvh',
         background: isDark

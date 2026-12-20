@@ -41,6 +41,26 @@ export type StudySession = {
 
 export type LiveTimerStatus = 'running' | 'paused';
 
+export type StudyRoomEventType = 'enter' | 'pause' | 'resume' | 'leave';
+
+export type StudyRoomEvent = {
+  id: string;
+  studentId: string;
+  displayName: string;
+  type: StudyRoomEventType;
+  at: string;
+};
+
+export const MAX_STUDY_NOTE_LENGTH = 24;
+export const MAX_STUDY_ROOM_EVENTS = 8;
+
+export function sanitizeStudyNote(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  if (!cleaned) return '';
+  return Array.from(cleaned).slice(0, MAX_STUDY_NOTE_LENGTH).join('');
+}
+
 export type LiveTimerDoc = {
   status: LiveTimerStatus;
   startedAt: string;
@@ -50,6 +70,7 @@ export type LiveTimerDoc = {
   updatedAt: string;
   autoPausedReason?: 'stale' | 'capped' | null;
   offlineSince?: string | null;
+  studyNote?: string | null;
 };
 
 export const LIVE_HEARTBEAT_TIMEOUT_SEC = 2 * 60 * 60;
@@ -59,6 +80,7 @@ export const LIVE_MAX_SESSION_SEC = 4 * 60 * 60;
 
 export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
   const baseAccumulated = Math.max(0, Math.floor(Number(doc.accumulatedSec) || 0));
+  const studyNote = sanitizeStudyNote(doc.studyNote);
 
   if (doc.status !== 'running' || !doc.resumedAt) {
     const clamped = Math.min(LIVE_MAX_SESSION_SEC, baseAccumulated);
@@ -75,6 +97,7 @@ export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
       isCapped,
       autoPausedReason: (isStale ? 'stale' : isCapped ? 'capped' : null) as 'stale' | 'capped' | null,
       offlineSince: isStale ? (doc.offlineSince || doc.lastHeartbeatAt || null) : null,
+      studyNote,
     };
   }
 
@@ -94,6 +117,7 @@ export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
       isCapped: clamped >= LIVE_MAX_SESSION_SEC,
       autoPausedReason: 'stale' as 'stale' | 'capped' | null,
       offlineSince: offlineSinceIso || null,
+      studyNote,
     };
   }
 
@@ -122,6 +146,7 @@ export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
       isCapped,
       autoPausedReason: (isStale ? 'stale' : 'capped') as 'stale' | 'capped' | null,
       offlineSince: isStale ? offlineSinceIso : null,
+      studyNote,
     };
   }
 
@@ -136,6 +161,7 @@ export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
     isCapped: false,
     autoPausedReason: null as 'stale' | 'capped' | null,
     offlineSince: null as string | null,
+    studyNote,
   };
 }
 
@@ -296,7 +322,36 @@ export type GroupLiveStateDoc = {
   version: 1;
   updatedAt: string;
   entries: Record<string, GroupLiveEntry>;
+  recentEvents?: StudyRoomEvent[];
 };
+
+export function sanitizeStudyRoomEvents(raw: unknown): StudyRoomEvent[] {
+  if (!Array.isArray(raw)) return [];
+  const validTypes = new Set<StudyRoomEventType>(['enter', 'pause', 'resume', 'leave']);
+  const out: StudyRoomEvent[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Partial<StudyRoomEvent>;
+    if (
+      typeof rec.id === 'string' &&
+      typeof rec.studentId === 'string' &&
+      typeof rec.displayName === 'string' &&
+      typeof rec.at === 'string' &&
+      rec.type &&
+      validTypes.has(rec.type)
+    ) {
+      out.push({
+        id: rec.id,
+        studentId: rec.studentId,
+        displayName: rec.displayName,
+        type: rec.type,
+        at: rec.at,
+      });
+    }
+    if (out.length >= MAX_STUDY_ROOM_EVENTS) break;
+  }
+  return out;
+}
 
 export async function resolveTeacherGroupId(
   db: FirebaseFirestore.Firestore,
@@ -329,7 +384,8 @@ export async function upsertGroupLiveEntry(
     avatarUrl?: string;
     rankingOptOut?: boolean;
     suspended?: boolean;
-  }
+  },
+  eventType?: 'enter' | 'pause' | 'resume'
 ): Promise<void> {
   const groupId = await resolveTeacherGroupId(db, teacherId || 'default-teacher');
   if (!groupId) return;
@@ -371,39 +427,93 @@ export async function upsertGroupLiveEntry(
     timer,
   };
 
-  await db
-    .collection('groups')
-    .doc(groupId)
-    .collection('state')
-    .doc('live')
-    .set(
-      {
-        version: 1,
-        updatedAt: nowIso,
-        entries: {
-          [studentId]: entry,
+  const stateRef = db.collection('groups').doc(groupId).collection('state').doc('live');
+
+  if (eventType && !entry.rankingOptOut && !entry.suspended) {
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(stateRef);
+      const existingData = snap.exists ? (snap.data() as Partial<GroupLiveStateDoc>) : undefined;
+      const prevEvents = sanitizeStudyRoomEvents(existingData?.recentEvents);
+      const nextEvent: StudyRoomEvent = {
+        id: crypto.randomUUID(),
+        studentId,
+        displayName: entry.displayName,
+        type: eventType,
+        at: nowIso,
+      };
+      const recentEvents = [nextEvent, ...prevEvents].slice(0, MAX_STUDY_ROOM_EVENTS);
+      tx.set(
+        stateRef,
+        {
+          version: 1,
+          updatedAt: nowIso,
+          entries: {
+            [studentId]: entry,
+          },
+          recentEvents,
         },
+        { merge: true }
+      );
+    });
+    return;
+  }
+
+  await stateRef.set(
+    {
+      version: 1,
+      updatedAt: nowIso,
+      entries: {
+        [studentId]: entry,
       },
-      { merge: true }
-    );
+    },
+    { merge: true }
+  );
 }
 
 export async function removeGroupLiveEntry(
   db: FirebaseFirestore.Firestore,
   teacherId: string,
-  studentId: string
+  studentId: string,
+  options?: { recordLeaveEvent?: boolean }
 ): Promise<void> {
   const groupId = await resolveTeacherGroupId(db, teacherId || 'default-teacher');
   if (!groupId) return;
 
-  await db
-    .collection('groups')
-    .doc(groupId)
-    .collection('state')
-    .doc('live')
+  const stateRef = db.collection('groups').doc(groupId).collection('state').doc('live');
+  const nowIso = new Date().toISOString();
+
+  if (options?.recordLeaveEvent) {
+    await db
+      .runTransaction(async (tx) => {
+        const snap = await tx.get(stateRef);
+        if (!snap.exists) return;
+        const data = (snap.data() as Partial<GroupLiveStateDoc>) || {};
+        const existingEntry = data.entries?.[studentId];
+        const updates: Record<string, unknown> = {
+          [`entries.${studentId}`]: FieldValue.delete(),
+          updatedAt: nowIso,
+        };
+        if (existingEntry && !existingEntry.rankingOptOut && !existingEntry.suspended) {
+          const prevEvents = sanitizeStudyRoomEvents(data.recentEvents);
+          const leaveEvent: StudyRoomEvent = {
+            id: crypto.randomUUID(),
+            studentId,
+            displayName: existingEntry.displayName || '生徒',
+            type: 'leave',
+            at: nowIso,
+          };
+          updates.recentEvents = [leaveEvent, ...prevEvents].slice(0, MAX_STUDY_ROOM_EVENTS);
+        }
+        tx.update(stateRef, updates);
+      })
+      .catch(() => undefined);
+    return;
+  }
+
+  await stateRef
     .update({
       [`entries.${studentId}`]: FieldValue.delete(),
-      updatedAt: new Date().toISOString(),
+      updatedAt: nowIso,
     })
     .catch(() => undefined);
 }

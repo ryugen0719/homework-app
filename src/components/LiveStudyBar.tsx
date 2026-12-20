@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, Pause, Play, Trophy, X } from 'lucide-react';
+import { Check, LampDesk, Pause, Play, X } from 'lucide-react';
 import {
   formatJstClockTime,
   formatTimerClock,
@@ -108,13 +108,13 @@ export default function LiveStudyBar({
               <p className="m-0 mt-0.5 text-[11px] font-semibold text-muted truncate font-numbers tabular-nums">
                 {isRunning
                   ? flooredMinutes > 0
-                    ? `勉強中 · ${flooredMinutes}分記録可${startedLabel ? `（${startedLabel}〜）` : ''}`
-                    : `勉強中 · 1分以上で記録可${startedLabel ? `（${startedLabel}〜）` : ''}`
+                    ? `入室中 · ${flooredMinutes}分記録可${startedLabel ? `（${startedLabel}〜）` : ''}`
+                    : `入室中 · 1分以上で記録可${startedLabel ? `（${startedLabel}〜）` : ''}`
                   : isStalePaused
                     ? '2時間以上画面非表示のため自動一時停止'
                     : timer.isCapped
-                      ? '最大4時間に達しました（終了して記録してください）'
-                      : `一時停止中${startedLabel ? ` · 開始 ${startedLabel}` : ''}`}
+                      ? '最大4時間に達しました（退室して記録してください）'
+                      : `少し休憩中${startedLabel ? ` · 入室 ${startedLabel}` : ''}`}
               </p>
             </div>
           </div>
@@ -126,10 +126,10 @@ export default function LiveStudyBar({
                 type="button"
                 onClick={onOpenRace}
                 className="grid size-8 place-items-center rounded-xl text-muted hover:text-primary hover:bg-primary-soft/60 transition-colors cursor-pointer"
-                title="レースを見る"
-                aria-label="レースを見る"
+                title="自習室を見る"
+                aria-label="自習室を見る"
               >
-                <Trophy size={15} />
+                <LampDesk size={15} />
               </button>
             )}
 
@@ -166,7 +166,7 @@ export default function LiveStudyBar({
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-primary-fill !text-white text-xs font-bold hover:bg-primary-hover active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
             >
               <Check size={14} strokeWidth={2.6} className="!text-white" />
-              <span className="!text-white">終了して記録</span>
+              <span className="!text-white">退室して記録</span>
             </button>
 
             <button

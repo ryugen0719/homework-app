@@ -14,7 +14,9 @@ import {
   MAX_MEMBERS_PER_GROUP,
   offsetDateJst,
   resolveTeacherGroupId,
+  sanitizeStudyRoomEvents,
   sessionsFromDay,
+  StudyRoomEvent,
   syncGroupLiveStudentMeta,
   validDate,
   weekStartFor,
@@ -232,6 +234,7 @@ export async function GET(request: NextRequest) {
       groupWeeklyGoalPoints?: unknown;
       memberRows: CachedMemberRow[];
       recentWeekRows?: CachedRecentWeekRow[];
+      studyRoomEvents: StudyRoomEvent[];
     };
 
     let snapshot = getCachedRankingSnapshot<CachedGroupSnapshot>(cacheKey);
@@ -244,9 +247,11 @@ export async function GET(request: NextRequest) {
       ]);
 
       const hasGroupLiveDoc = liveStateSnap.exists;
-      const groupLiveEntries = hasGroupLiveDoc
-        ? ((liveStateSnap.data() as Partial<GroupLiveStateDoc>)?.entries || {})
+      const groupLiveDocData = hasGroupLiveDoc
+        ? ((liveStateSnap.data() as Partial<GroupLiveStateDoc>) || {})
         : {};
+      const groupLiveEntries = groupLiveDocData.entries || {};
+      const studyRoomEvents = sanitizeStudyRoomEvents(groupLiveDocData.recentEvents);
 
       const members = membersSnapshot.docs.map((doc) => {
         const d = doc.data() || {};
@@ -406,6 +411,7 @@ export async function GET(request: NextRequest) {
           liveTimerDoc: m.liveTimerDoc,
         })),
         recentWeekRows,
+        studyRoomEvents,
       };
 
       setCachedRankingSnapshot(cacheKey, snapshot);
@@ -442,6 +448,7 @@ export async function GET(request: NextRequest) {
           resumedAt: string | null;
           isStale: boolean;
           isCapped: boolean;
+          studyNote: string;
         } | null = null;
 
         if (m.liveTimerDoc) {
@@ -462,6 +469,7 @@ export async function GET(request: NextRequest) {
               resumedAt: state.resumedAt,
               isStale: state.isStale,
               isCapped: state.isCapped,
+              studyNote: state.studyNote,
             };
           }
         }
@@ -544,6 +552,13 @@ export async function GET(request: NextRequest) {
       parseGoal(snapshot.groupWeeklyGoalPoints, 30, 2000) ??
       100;
 
+    const optedOutIds = new Set(
+      snapshot.memberRows.filter((m) => m.isOptedOut).map((m) => m.studentId)
+    );
+    const visibleStudyRoomEvents = (snapshot.studyRoomEvents || []).filter(
+      (ev) => !optedOutIds.has(ev.studentId) || ev.studentId === currentStudentId
+    );
+
     return json({
       serverNow,
       group: {
@@ -562,6 +577,7 @@ export async function GET(request: NextRequest) {
       isCurrentWeek,
       maxPoints,
       members: rankedMembers,
+      studyRoomEvents: visibleStudyRoomEvents,
       ...(recentWeeks !== undefined ? { recentWeeks } : {}),
       currentUser: {
         role: auth.role,

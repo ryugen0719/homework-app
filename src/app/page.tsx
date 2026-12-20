@@ -13,6 +13,7 @@ import {
   ChevronRight,
   Clock,
   ImagePlus,
+  LampDesk,
   LoaderCircle,
   MessageCircle,
   Moon,
@@ -22,7 +23,6 @@ import {
   RotateCcw,
   Sun,
   Trash2,
-  Trophy,
   X,
 } from 'lucide-react';
 import { ui } from './ui';
@@ -1259,14 +1259,14 @@ export default function Home() {
     setShowPastComposer(true);
   }
 
-  async function handleStartLiveStudy() {
+  async function handleStartLiveStudy(studyNote?: string) {
     if (live.busy) return;
-    const ok = await live.start();
+    const ok = await live.start(studyNote);
     if (ok) {
       playAppSound('uplink');
-      notify('勉強タイマーを開始しました');
+      notify('自習室に入室しました');
     } else {
-      setError('タイマーを開始できませんでした。通信状況を確認してください。');
+      setError('入室できませんでした。通信状況を確認してください。');
     }
   }
 
@@ -1320,11 +1320,12 @@ export default function Home() {
       setSelectedMonth(today.slice(0, 7));
       setSelectedDate(today);
     }
+    const prefillNote = live.myTimer?.studyNote?.trim() || '';
     setDrafts((current) => ({
       ...current,
       [targetDay]: {
         id: '',
-        content: current[targetDay]?.id ? '' : current[targetDay]?.content || '',
+        content: current[targetDay]?.id ? prefillNote : current[targetDay]?.content || prefillNote,
         minutes: String(result.flooredMinutes),
         subject: current[targetDay]?.id ? '' : current[targetDay]?.subject || '',
       },
@@ -1714,10 +1715,31 @@ export default function Home() {
     );
   }
 
+  const isStudyRoomTab = role !== '先生' && currentTab === 'ranking';
+
   return (
-    <div className={`${ui.shell} ${role === '生徒' && live.myTimer ? 'pb-24' : ''}`}>
+    <div
+      className={
+        isStudyRoomTab
+          ? 'h-[100dvh] w-full flex flex-col overflow-hidden bg-canvas text-ink [&_svg]:shrink-0 [&_button]:font-medium [&_button:disabled]:cursor-default [&_button:disabled]:opacity-45 [&_button]:[-webkit-tap-highlight-color:transparent] [&_button:focus-visible]:outline-primary [&_button:focus-visible]:outline-offset-2'
+          : `${ui.shell} ${role === '生徒' && live.myTimer ? 'pb-24' : ''}`
+      }
+    >
       {/* 上部固定: ヘッダー ＋ タブ切り替えバー（半透明ガラス調・枠線なし） */}
-      <div className="sticky top-0 z-30 -mx-[max(0.875rem,env(safe-area-inset-left))] sm:-mx-6 px-[max(0.875rem,env(safe-area-inset-left))] sm:px-6 pt-3 sm:pt-4 pb-3 mb-4 bg-canvas/85 backdrop-blur-xl space-y-2.5">
+      <div
+        className={
+          isStudyRoomTab
+            ? 'shrink-0 z-30 w-full bg-canvas/95 backdrop-blur-xl border-b border-line/60'
+            : 'sticky top-0 z-30 -mx-[max(0.875rem,env(safe-area-inset-left))] sm:-mx-6 px-[max(0.875rem,env(safe-area-inset-left))] sm:px-6 pt-3 sm:pt-4 pb-3 mb-4 bg-canvas/85 backdrop-blur-xl space-y-2.5'
+        }
+      >
+        <div
+          className={
+            isStudyRoomTab
+              ? 'mx-auto w-full max-w-[1200px] pl-[max(0.875rem,env(safe-area-inset-left))] pr-[max(0.875rem,env(safe-area-inset-right))] sm:px-6 pt-3 sm:pt-4 pb-2.5 space-y-2'
+              : 'space-y-2.5'
+          }
+        >
         <header className="flex min-h-11 flex-wrap items-center justify-between gap-x-2 gap-y-2">
           <AppTitle variant="header" />
 
@@ -1822,7 +1844,7 @@ export default function Home() {
                     icon: <Clock size={14} />,
                   },
                   { value: 'calendar', label: 'カレンダー', icon: <Calendar size={14} /> },
-                  { value: 'ranking', label: 'レース', icon: <Trophy size={14} /> },
+                  { value: 'ranking', label: '自習室', icon: <LampDesk size={14} /> },
                   { value: 'stats', label: '統計', icon: <BarChart3 size={14} /> },
                 ]}
                 trackColor="transparent"
@@ -1846,15 +1868,18 @@ export default function Home() {
             />
           )}
         </div>
+        </div>
       </div>
 
-      <QuotaBanner
-        quotaExceeded={quotaExceeded}
-        quotaMessage={quotaMessage}
-        pendingCount={pendingOps.length}
-        syncing={syncingQueue}
-        onRetrySync={() => void flushPendingOps({ probeIfEmpty: true, manual: true })}
-      />
+      {!isStudyRoomTab && (
+        <QuotaBanner
+          quotaExceeded={quotaExceeded}
+          quotaMessage={quotaMessage}
+          pendingCount={pendingOps.length}
+          syncing={syncingQueue}
+          onRetrySync={() => void flushPendingOps({ probeIfEmpty: true, manual: true })}
+        />
+      )}
 
       {/* 1. カレンダータブ */}
       {currentTab === 'calendar' && (
@@ -2249,30 +2274,33 @@ export default function Home() {
         />
       )}
 
-      {/* 3. レース（ランキング）タブ（生徒のみ） */}
-      {role !== '先生' && currentTab === 'ranking' && (
-        <RankingView
-          token={token}
-          role={role}
-          currentStudentId={selectedStudentId}
-          refreshKey={profileRefreshKey}
-          liveSignature={live.liveSignature}
-          myTimer={live.myTimer}
-          myElapsedSec={live.myElapsedSec}
-          liveBusy={live.busy}
-          theme={theme}
-          onToggleTheme={toggleTheme}
-          onStartLive={() => void handleStartLiveStudy()}
-          onPauseLive={() => {
-            playAppSound('unclasp');
-            void live.pause();
-          }}
-          onResumeLive={() => {
-            playAppSound('clasp');
-            void live.resume();
-          }}
-          onFinishLive={() => void handleFinishLiveStudy()}
-        />
+      {/* 3. 自習室（3Dメインビュー ＋ クラスレースシート）（生徒のみ） */}
+      {isStudyRoomTab && (
+        <div className="relative flex-1 min-h-0 w-full">
+          <RankingView
+            token={token}
+            role={role}
+            currentStudentId={selectedStudentId}
+            refreshKey={profileRefreshKey}
+            liveSignature={live.liveSignature}
+            myTimer={live.myTimer}
+            myElapsedSec={live.myElapsedSec}
+            liveBusy={live.busy}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onStartLive={(studyNote) => void handleStartLiveStudy(studyNote)}
+            onPauseLive={() => {
+              playAppSound('unclasp');
+              void live.pause();
+            }}
+            onResumeLive={() => {
+              playAppSound('clasp');
+              void live.resume();
+            }}
+            onFinishLive={() => void handleFinishLiveStudy()}
+            onUpdateLiveNote={(studyNote) => void live.updateNote(studyNote)}
+          />
+        </div>
       )}
 
       {/* 4. 統計タブ（生徒・先生共通） */}
@@ -2342,8 +2370,8 @@ export default function Home() {
         />
       )}
 
-      {/* 生徒用: リアルタイム勉強タイマーミニバー */}
-      {role === '生徒' && live.myTimer && (
+      {/* 生徒用: リアルタイム勉強タイマーミニバー（自習室タブでは下部ドックに統合済み） */}
+      {role === '生徒' && live.myTimer && !isStudyRoomTab && (
         <LiveStudyBar
           timer={live.myTimer}
           elapsedSec={live.myElapsedSec}

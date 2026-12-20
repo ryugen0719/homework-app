@@ -287,7 +287,9 @@ export async function PUT(request: Request) {
         return next;
       });
       if (clearLiveTimer) {
-        await removeGroupLiveEntry(db, auth.teacherId || 'default-teacher', targetStudentId);
+        await removeGroupLiveEntry(db, auth.teacherId || 'default-teacher', targetStudentId, {
+          recordLeaveEvent: true,
+        });
       }
       try {
         await syncBoardPostUpsert(db, auth.teacherId || 'default-teacher', targetStudentId, {

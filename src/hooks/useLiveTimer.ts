@@ -23,6 +23,7 @@ export interface LiveTimerState {
   isCapped: boolean;
   autoPausedReason?: 'stale' | 'capped' | null;
   offlineSince?: string | null;
+  studyNote?: string;
 }
 
 export interface LiveMember {
@@ -39,6 +40,7 @@ export interface LiveMember {
   resumedAt: string | null;
   isStale: boolean;
   isCapped: boolean;
+  studyNote?: string;
 }
 
 export interface LiveMemberComputed extends LiveMember {
@@ -275,13 +277,14 @@ export function useLiveTimer(token: string, enabled: boolean) {
   const estimatedServerNowMs = tickNow + serverOffsetMs;
 
   const applyLocalTransition = useCallback(
-    (action: 'start' | 'pause' | 'resume' | 'cancel'): LiveTimerState | null => {
+    (action: 'start' | 'pause' | 'resume' | 'cancel', studyNote?: string): LiveTimerState | null => {
       if (!token) return null;
       const nowIso = new Date().toISOString();
       const nowServerMs = estimatedServerNowMs || Date.now();
       let next: LiveTimerState | null = null;
 
       if (action === 'start') {
+        const cleanedNote = (studyNote || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
         next = {
           status: 'running',
           elapsedSec: 0,
@@ -291,6 +294,7 @@ export function useLiveTimer(token: string, enabled: boolean) {
           lastHeartbeatAt: nowIso,
           isStale: false,
           isCapped: false,
+          studyNote: Array.from(cleanedNote).slice(0, 24).join(''),
         };
       } else if (action === 'pause' && myTimer) {
         const currentSec = computeInterpolatedSec(myTimer, nowServerMs);
@@ -303,6 +307,7 @@ export function useLiveTimer(token: string, enabled: boolean) {
           lastHeartbeatAt: nowIso,
           isStale: false,
           isCapped: currentSec >= LIVE_MAX_SESSION_SEC,
+          studyNote: myTimer.studyNote || '',
         };
       } else if (action === 'resume' && myTimer) {
         const currentSec = computeInterpolatedSec(myTimer, nowServerMs);
@@ -315,6 +320,7 @@ export function useLiveTimer(token: string, enabled: boolean) {
           lastHeartbeatAt: nowIso,
           isStale: false,
           isCapped: currentSec >= LIVE_MAX_SESSION_SEC,
+          studyNote: myTimer.studyNote || '',
         };
       } else if (action === 'cancel') {
         next = null;
@@ -336,7 +342,10 @@ export function useLiveTimer(token: string, enabled: boolean) {
   }, [token]);
 
   const postAction = useCallback(
-    async (action: string): Promise<{ ok: boolean; fallbackEligible: boolean; data?: Record<string, unknown> }> => {
+    async (
+      action: string,
+      extra?: Record<string, unknown>
+    ): Promise<{ ok: boolean; fallbackEligible: boolean; data?: Record<string, unknown> }> => {
       if (!enabled || !token) return { ok: false, fallbackEligible: false };
       const reqSeq = ++seqRef.current;
       setBusy(true);
@@ -347,7 +356,7 @@ export function useLiveTimer(token: string, enabled: boolean) {
             'Content-Type': 'application/json',
             'x-app-token': token,
           },
-          body: JSON.stringify({ action }),
+          body: JSON.stringify({ action, ...extra }),
         });
         const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
         if (!res.ok) {
@@ -378,17 +387,38 @@ export function useLiveTimer(token: string, enabled: boolean) {
     [enabled, token, syncServerTime, refresh]
   );
 
-  const start = useCallback(async () => {
-    if (isQuotaExceededNow()) {
-      return Boolean(applyLocalTransition('start'));
-    }
-    const res = await postAction('start');
-    if (res.ok) return Boolean(res.data?.myTimer);
-    if (res.fallbackEligible) {
-      return Boolean(applyLocalTransition('start'));
-    }
-    return false;
-  }, [applyLocalTransition, postAction]);
+  const start = useCallback(
+    async (studyNote?: string) => {
+      const cleaned = (studyNote || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+      const clipped = Array.from(cleaned).slice(0, 24).join('');
+      if (isQuotaExceededNow()) {
+        return Boolean(applyLocalTransition('start', clipped));
+      }
+      const res = await postAction('start', clipped ? { studyNote: clipped } : undefined);
+      if (res.ok) return Boolean(res.data?.myTimer);
+      if (res.fallbackEligible) {
+        return Boolean(applyLocalTransition('start', clipped));
+      }
+      return false;
+    },
+    [applyLocalTransition, postAction]
+  );
+
+  const updateNote = useCallback(
+    async (studyNote: string) => {
+      if (!myTimer || !token) return false;
+      const cleaned = (studyNote || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+      const clipped = Array.from(cleaned).slice(0, 24).join('');
+      const optimistic: LiveTimerState = { ...myTimer, studyNote: clipped };
+      setMyTimer(optimistic);
+      saveLocalTimer(token, optimistic);
+      setTickNow(Date.now());
+      if (isQuotaExceededNow()) return true;
+      const res = await postAction('update-note', { studyNote: clipped });
+      return res.ok || res.fallbackEligible;
+    },
+    [myTimer, token, postAction]
+  );
 
   const pause = useCallback(async () => {
     if (isQuotaExceededNow()) {
@@ -486,13 +516,13 @@ export function useLiveTimer(token: string, enabled: boolean) {
     [liveMembers]
   );
 
-  // 誰かのライブ状態（開始・一時停止・再開・終了）が変化したことを検知するための署名
+  // 誰かのライブ状態（開始・一時停止・再開・終了・付箋メモ）が変化したことを検知するための署名
   const liveSignature = useMemo(() => {
     const myPart = myTimer
-      ? `me:${myTimer.status}:${myTimer.startedAt}:${myTimer.resumedAt || ''}:${myTimer.accumulatedSec}`
+      ? `me:${myTimer.status}:${myTimer.startedAt}:${myTimer.resumedAt || ''}:${myTimer.accumulatedSec}:${myTimer.studyNote || ''}`
       : 'me:none';
     const membersPart = rawMembers
-      .map((m) => `${m.studentId}:${m.status}:${m.startedAt}:${m.resumedAt || ''}:${m.accumulatedSec}`)
+      .map((m) => `${m.studentId}:${m.status}:${m.startedAt}:${m.resumedAt || ''}:${m.accumulatedSec}:${m.studyNote || ''}`)
       .sort()
       .join(',');
     return `${myPart}|${membersPart}`;
@@ -509,6 +539,7 @@ export function useLiveTimer(token: string, enabled: boolean) {
     pause,
     resume,
     cancel,
+    updateNote,
     prepareFinish,
     refresh,
     clearLocalTimer,

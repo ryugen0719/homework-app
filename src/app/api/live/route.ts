@@ -12,6 +12,8 @@ import {
   LiveTimerDoc,
   removeGroupLiveEntry,
   resolveTeacherGroupId,
+  sanitizeStudyNote,
+  sanitizeStudyRoomEvents,
   upsertGroupLiveEntry,
 } from '../../../lib/homework-server';
 import { invalidateRankingCache } from '../../../lib/server-cache';
@@ -41,6 +43,7 @@ export type LiveMemberPayload = {
   resumedAt: string | null;
   isStale: boolean;
   isCapped: boolean;
+  studyNote: string;
 };
 
 function buildPayloadFromEntries(
@@ -85,6 +88,7 @@ function buildPayloadFromEntries(
       resumedAt: state.resumedAt,
       isStale: state.isStale,
       isCapped: state.isCapped,
+      studyNote: state.studyNote,
     });
   }
 
@@ -122,10 +126,19 @@ export async function GET(request: NextRequest) {
         const data = (stateSnap.data() as Partial<GroupLiveStateDoc>) || {};
         const entries = data.entries && typeof data.entries === 'object' ? data.entries : {};
         const { myTimer, liveMembers } = buildPayloadFromEntries(entries, auth.studentId, nowMs);
+        const optedOutIds = new Set(
+          Object.entries(entries)
+            .filter(([, entry]) => entry?.rankingOptOut || entry?.suspended)
+            .map(([sid]) => sid)
+        );
+        const studyRoomEvents = sanitizeStudyRoomEvents(data.recentEvents).filter(
+          (ev) => ev.studentId === auth.studentId || !optedOutIds.has(ev.studentId)
+        );
         return json({
           serverNow,
           myTimer,
           liveMembers,
+          studyRoomEvents,
         });
       }
 
@@ -215,6 +228,7 @@ export async function GET(request: NextRequest) {
             resumedAt: myTimer.resumedAt,
             isStale: myTimer.isStale,
             isCapped: myTimer.isCapped,
+            studyNote: myTimer.studyNote,
           },
         ]
       : [];
@@ -256,6 +270,7 @@ export async function POST(request: NextRequest) {
 
   try {
     if (action === 'start') {
+      const studyNote = sanitizeStudyNote(body.studyNote);
       const outcome = await db.runTransaction(async (tx) => {
         const snap = await tx.get(timerRef);
         if (snap.exists && !body.force) {
@@ -263,6 +278,7 @@ export async function POST(request: NextRequest) {
           return {
             doc: existingDoc,
             state: computeLiveTimerState(existingDoc, nowMs),
+            created: false,
           };
         }
         const doc: LiveTimerDoc = {
@@ -274,11 +290,19 @@ export async function POST(request: NextRequest) {
           updatedAt: nowIso,
           autoPausedReason: null,
           offlineSince: null,
+          studyNote: studyNote || null,
         };
         tx.set(timerRef, doc);
-        return { doc, state: computeLiveTimerState(doc, nowMs) };
+        return { doc, state: computeLiveTimerState(doc, nowMs), created: true };
       });
-      await upsertGroupLiveEntry(db, teacherId, auth.studentId, outcome.doc).catch(() => undefined);
+      await upsertGroupLiveEntry(
+        db,
+        teacherId,
+        auth.studentId,
+        outcome.doc,
+        undefined,
+        outcome.created ? 'enter' : undefined
+      ).catch(() => undefined);
       invalidateRankingCache();
       return json({ serverNow: nowIso, myTimer: outcome.state });
     }
@@ -287,7 +311,8 @@ export async function POST(request: NextRequest) {
       const outcome = await db.runTransaction(async (tx) => {
         const snap = await tx.get(timerRef);
         if (!snap.exists) return null;
-        const current = computeLiveTimerState(snap.data() as LiveTimerDoc, nowMs);
+        const raw = snap.data() as LiveTimerDoc;
+        const current = computeLiveTimerState(raw, nowMs);
         const doc: LiveTimerDoc = {
           status: 'paused',
           startedAt: current.startedAt,
@@ -297,6 +322,7 @@ export async function POST(request: NextRequest) {
           updatedAt: nowIso,
           autoPausedReason: null,
           offlineSince: null,
+          studyNote: sanitizeStudyNote(raw.studyNote) || null,
         };
         tx.set(timerRef, doc);
         return { doc, state: computeLiveTimerState(doc, nowMs) };
@@ -306,7 +332,14 @@ export async function POST(request: NextRequest) {
         return json({ serverNow: nowIso, myTimer: null, flooredMinutes: 0 });
       }
 
-      await upsertGroupLiveEntry(db, teacherId, auth.studentId, outcome.doc).catch(() => undefined);
+      await upsertGroupLiveEntry(
+        db,
+        teacherId,
+        auth.studentId,
+        outcome.doc,
+        undefined,
+        action === 'pause' ? 'pause' : undefined
+      ).catch(() => undefined);
       invalidateRankingCache();
 
       return json({
@@ -323,7 +356,9 @@ export async function POST(request: NextRequest) {
       const outcome = await db.runTransaction(async (tx) => {
         const snap = await tx.get(timerRef);
         if (!snap.exists) return null;
-        const current = computeLiveTimerState(snap.data() as LiveTimerDoc, nowMs);
+        const raw = snap.data() as LiveTimerDoc;
+        const current = computeLiveTimerState(raw, nowMs);
+        const studyNote = sanitizeStudyNote(raw.studyNote) || null;
         if (current.isCapped) {
           const doc: LiveTimerDoc = {
             status: 'paused',
@@ -332,9 +367,10 @@ export async function POST(request: NextRequest) {
             accumulatedSec: current.elapsedSec,
             lastHeartbeatAt: nowIso,
             updatedAt: nowIso,
+            studyNote,
           };
           tx.set(timerRef, doc);
-          return { doc, state: computeLiveTimerState(doc, nowMs) };
+          return { doc, state: computeLiveTimerState(doc, nowMs), resumed: false };
         }
         const doc: LiveTimerDoc = {
           status: 'running',
@@ -345,9 +381,41 @@ export async function POST(request: NextRequest) {
           updatedAt: nowIso,
           autoPausedReason: null,
           offlineSince: null,
+          studyNote,
         };
         tx.set(timerRef, doc);
-        return { doc, state: computeLiveTimerState(doc, nowMs) };
+        return { doc, state: computeLiveTimerState(doc, nowMs), resumed: true };
+      });
+      if (outcome) {
+        await upsertGroupLiveEntry(
+          db,
+          teacherId,
+          auth.studentId,
+          outcome.doc,
+          undefined,
+          outcome.resumed ? 'resume' : undefined
+        ).catch(() => undefined);
+        invalidateRankingCache();
+      }
+      return json({ serverNow: nowIso, myTimer: outcome?.state ?? null });
+    }
+
+    if (action === 'update-note') {
+      const studyNote = sanitizeStudyNote(body.studyNote);
+      const outcome = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(timerRef);
+        if (!snap.exists) return null;
+        const raw = snap.data() as LiveTimerDoc;
+        const updatedDoc: LiveTimerDoc = {
+          ...raw,
+          studyNote: studyNote || null,
+          updatedAt: nowIso,
+        };
+        tx.update(timerRef, {
+          studyNote: studyNote || null,
+          updatedAt: nowIso,
+        });
+        return { doc: updatedDoc, state: computeLiveTimerState(updatedDoc, nowMs) };
       });
       if (outcome) {
         await upsertGroupLiveEntry(db, teacherId, auth.studentId, outcome.doc).catch(() => undefined);
@@ -384,6 +452,7 @@ export async function POST(request: NextRequest) {
             updatedAt: nowIso,
             autoPausedReason: current.isStale ? 'stale' : 'capped',
             offlineSince: current.isStale ? (current.offlineSince || raw.lastHeartbeatAt) : null,
+            studyNote: sanitizeStudyNote(raw.studyNote) || null,
           };
           tx.set(timerRef, doc);
           return { doc, state: computeLiveTimerState(doc, nowMs), autoPaused: true };
@@ -402,7 +471,7 @@ export async function POST(request: NextRequest) {
 
     if (action === 'cancel') {
       await timerRef.delete();
-      await removeGroupLiveEntry(db, teacherId, auth.studentId);
+      await removeGroupLiveEntry(db, teacherId, auth.studentId, { recordLeaveEvent: true });
       invalidateRankingCache();
       return json({ serverNow: nowIso, myTimer: null });
     }
