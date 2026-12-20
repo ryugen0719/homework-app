@@ -42,9 +42,12 @@ import {
   type StudyRoomTimeMode,
 } from './types';
 
+export type CameraPresetId = 'overview' | 'table' | 'lounge' | 'window' | 'booths';
+
 export interface ZoomCommand {
   seq: number;
-  action: 'in' | 'out' | 'reset';
+  action: 'in' | 'out' | 'reset' | 'preset';
+  preset?: CameraPresetId;
 }
 
 interface StudyRoom3DProps {
@@ -200,7 +203,7 @@ export default function StudyRoom3D({
     onWebGLUnsupportedRef.current = onWebGLUnsupported;
   }, [onWebGLUnsupported]);
 
-  const zoomQueueRef = useRef<{ seq: number; action: 'in' | 'out' | 'reset' } | null>(null);
+  const zoomQueueRef = useRef<ZoomCommand | null>(null);
   const lastZoomSeqRef = useRef<number>(zoomCommand.seq);
   useEffect(() => {
     if (zoomCommand.seq !== lastZoomSeqRef.current) {
@@ -2307,6 +2310,34 @@ export default function StudyRoom3D({
           targetElevation = ISO_ELEVATION;
           targetPanOffset.set(0, 0, 0);
           if (focusedIdRef.current) onSelectStudentRef.current(null);
+        } else if (cmd.action === 'preset' && cmd.preset) {
+          if (focusedIdRef.current) onSelectStudentRef.current(null);
+          if (cmd.preset === 'overview') {
+            targetZoom = 1.0;
+            targetAzimuth = ISO_AZIMUTH;
+            targetElevation = ISO_ELEVATION;
+            targetPanOffset.set(0, 0, 0);
+          } else if (cmd.preset === 'table') {
+            targetZoom = 3.2;
+            targetAzimuth = 0.58;
+            targetElevation = 0.14;
+            targetPanOffset.set(table.centerX * 0.65, 0, table.centerZ * 0.35);
+          } else if (cmd.preset === 'lounge') {
+            targetZoom = 2.05;
+            targetAzimuth = -0.36;
+            targetElevation = 0.42;
+            targetPanOffset.set(lounge.centerX * 0.85, 0, lounge.centerZ * 0.55);
+          } else if (cmd.preset === 'window') {
+            targetZoom = 2.45;
+            targetAzimuth = 0.12;
+            targetElevation = 0.14;
+            targetPanOffset.set(table.centerX - 0.15, 0, -platformD * 0.18);
+          } else if (cmd.preset === 'booths') {
+            targetZoom = 1.45;
+            targetAzimuth = Math.PI + 0.38;
+            targetElevation = 0.38;
+            targetPanOffset.set(0, 0, 0.45);
+          }
         }
       }
 

@@ -6,6 +6,7 @@ import {
   Aperture,
   BookOpen,
   Box,
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -35,7 +36,7 @@ import {
   type LiveTimerState,
 } from '../../hooks/useLiveTimer';
 import StudyRoom2D from './StudyRoom2D';
-import type { ZoomCommand } from './StudyRoom3D';
+import type { CameraPresetId, ZoomCommand } from './StudyRoom3D';
 import {
   computeBookStackCount,
   formatStudyRoomEventLine,
@@ -68,6 +69,14 @@ const StudyRoom3D = dynamic(() => import('./StudyRoom3D'), {
   ssr: false,
   loading: () => <StudyRoomStageSkeleton />,
 });
+
+const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; title: string }> = [
+  { id: 'overview', label: '俯瞰', title: '全体の俯瞰視点' },
+  { id: 'table', label: '大机', title: '共有テーブルの目線視点' },
+  { id: 'lounge', label: 'ラウンジ', title: '小上がり休憩ラウンジ' },
+  { id: 'window', label: '窓辺', title: '窓と外の風景を見る視点' },
+  { id: 'booths', label: 'ブース', title: 'ソロブース・入口・カフェ側' },
+];
 
 const STORAGE_KEY_AUTOROTATE = 'homework_study_room_autorotate';
 const STORAGE_KEY_DOF = 'homework_study_room_dof';
@@ -185,6 +194,7 @@ export default function StudyRoomSection({
   const [enterTrigger, setEnterTrigger] = useState(0);
   const [focusedStudentId, setFocusedStudentId] = useState<string | null>(null);
   const [zoomCommand, setZoomCommand] = useState<ZoomCommand>({ seq: 0, action: 'reset' });
+  const [activePreset, setActivePreset] = useState<CameraPresetId | null>('overview');
   const [entryNoteDraft, setEntryNoteDraft] = useState('');
   const [editingNote, setEditingNote] = useState(false);
   const [activeNoteDraft, setActiveNoteDraft] = useState('');
@@ -344,7 +354,17 @@ export default function StudyRoomSection({
   };
 
   const sendZoom = (action: 'in' | 'out' | 'reset') => {
+    if (action === 'reset') setActivePreset('overview');
     setZoomCommand((prev) => ({ seq: prev.seq + 1, action }));
+  };
+
+  const selectCameraPreset = (presetId: CameraPresetId) => {
+    setActivePreset(presetId);
+    setFocusedStudentId(null);
+    if (presetId !== 'overview') {
+      setAutoRotate(false);
+    }
+    setZoomCommand((prev) => ({ seq: prev.seq + 1, action: 'preset', preset: presetId }));
   };
 
   const runningCount = members.filter((m) => m.status === 'running').length;
@@ -778,12 +798,44 @@ export default function StudyRoomSection({
         </div>
       </div>
 
-      {/* 下部中央：統合フローティングドック */}
+      {/* 下部中央：固定カメラ視点プリセット＋統合フローティングドック */}
       <div
-        className={`pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-20 flex justify-center px-3 transition-opacity duration-500 ${
+        className={`pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-20 flex flex-col items-center gap-1.5 px-3 transition-opacity duration-500 ${
           hudQuiet ? 'opacity-45 hover:opacity-100' : 'opacity-100'
         }`}
       >
+        {effective3D && (
+          <div
+            role="group"
+            aria-label="カメラ視点プリセット"
+            className={`pointer-events-auto inline-flex items-center gap-0.5 rounded-full border px-1.5 py-0.5 backdrop-blur-md max-w-full overflow-x-auto ${surfaceClass}`}
+          >
+            <Camera size={11} className={`shrink-0 ml-1 mr-0.5 ${mutedTextClass}`} aria-hidden="true" />
+            {CAMERA_PRESETS.map((cp) => {
+              const selected = activePreset === cp.id && !focusedStudentId;
+              return (
+                <button
+                  key={cp.id}
+                  type="button"
+                  aria-pressed={selected}
+                  onClick={() => selectCameraPreset(cp.id)}
+                  title={cp.title}
+                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    selected
+                      ? isDark
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-slate-900 text-white'
+                      : isDark
+                        ? 'text-slate-300 hover:text-white hover:bg-white/10'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  }`}
+                >
+                  {cp.label}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div
           className={`pointer-events-auto w-full max-w-2xl rounded-2xl border px-3 py-2.5 backdrop-blur-md ${surfaceClass}`}
         >
