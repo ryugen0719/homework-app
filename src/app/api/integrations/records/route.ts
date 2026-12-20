@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { database, isStudentDate, sessionsFromDay, validDate } from '../../../../lib/homework-server';
+import { syncBoardPostUpsert } from '../../../../lib/board-server';
 
 const todayJst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
 function respond(message: string, status: number) {
@@ -16,7 +17,9 @@ export async function POST(request: Request) {
     const db = database();
     const students = await db.collection('students').where('integrationTokenHash', '==', hash).limit(1).get();
     if (students.empty || students.docs[0].get('status') === 'suspended') return respond('連携キーを確認してください', 401);
-    const studentId = students.docs[0].id;
+    const studentDoc = students.docs[0];
+    const studentId = studentDoc.id;
+    const teacherId = (studentDoc.get('teacherId') as string) || 'default-teacher';
     const body = await request.json() as Record<string, unknown>;
     const date = body.date;
     const content = typeof body.content === 'string' ? body.content.trim() : '';
@@ -34,6 +37,19 @@ export async function POST(request: Request) {
       sessions.push({ id, content, ...(minutes === undefined ? {} : { minutes: minutes as number }), source: 'manual', createdAt: now, updatedAt: now });
       tx.set(ref, { date, sessions, updatedAt: now }, { merge: true });
     });
+    try {
+      await syncBoardPostUpsert(db, teacherId, studentId, {
+        id,
+        date,
+        content,
+        ...(minutes === undefined ? {} : { minutes: minutes as number }),
+        source: 'integration',
+        createdAt: now,
+        updatedAt: now,
+      });
+    } catch {
+      // ignore board sync failure
+    }
     return NextResponse.json({ ok: true, id, date }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
   } catch {
     return respond('記録を保存できませんでした', 503);

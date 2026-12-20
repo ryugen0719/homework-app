@@ -14,6 +14,11 @@ import {
   weekStartFor,
 } from '../../../lib/homework-server';
 import { invalidateRankingCache } from '../../../lib/server-cache';
+import {
+  syncBoardPostDelete,
+  syncBoardPostPhoto,
+  syncBoardPostUpsert,
+} from '../../../lib/board-server';
 import { normalizeSubjectName } from '../../../lib/subject-classifier';
 
 type Payload = Record<string, unknown>;
@@ -249,7 +254,7 @@ export async function PUT(request: Request) {
       const clearLiveTimer = Boolean(value.clearLiveTimer);
       const now = new Date().toISOString();
 
-      await db.runTransaction(async (transaction) => {
+      const savedMeta = await db.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(dayRef);
         let previous = snapshot.data() || {};
         if (!snapshot.exists && targetStudentId === 'default-student') {
@@ -279,9 +284,25 @@ export async function PUT(request: Request) {
         if (clearLiveTimer) {
           transaction.delete(studentRef.collection('liveTimer').doc('current'));
         }
+        return next;
       });
       if (clearLiveTimer) {
         await removeGroupLiveEntry(db, auth.teacherId || 'default-teacher', targetStudentId);
+      }
+      try {
+        await syncBoardPostUpsert(db, auth.teacherId || 'default-teacher', targetStudentId, {
+          id: savedMeta.id,
+          date,
+          content: savedMeta.content,
+          subject: 'subject' in savedMeta && typeof savedMeta.subject === 'string' ? savedMeta.subject : undefined,
+          minutes: savedMeta.minutes,
+          evidencePath: savedMeta.evidencePath,
+          source: savedMeta.source === 'live' || savedMeta.source === 'manual' ? savedMeta.source : undefined,
+          createdAt: savedMeta.createdAt,
+          updatedAt: savedMeta.updatedAt,
+        });
+      } catch {
+        // 掲示板同期エラーは元の記録保存を失敗させない
       }
       invalidateRankingCache();
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
@@ -306,6 +327,11 @@ export async function PUT(request: Request) {
       });
 
       if (removedPath) await del(removedPath).catch(() => undefined);
+      try {
+        await syncBoardPostDelete(db, auth.teacherId || 'default-teacher', targetStudentId, value.sessionId);
+      } catch {
+        // ignore board sync failure
+      }
       invalidateRankingCache();
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
     }
@@ -340,6 +366,11 @@ export async function PUT(request: Request) {
 
       if (previousPath === null) return respond('記録が見つかりません', 404);
       if (previousPath) await del(previousPath).catch(() => undefined);
+      try {
+        await syncBoardPostPhoto(db, auth.teacherId || 'default-teacher', targetStudentId, value.sessionId, value.evidencePath);
+      } catch {
+        // ignore board sync failure
+      }
       invalidateRankingCache();
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
     }

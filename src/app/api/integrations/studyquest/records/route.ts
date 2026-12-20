@@ -5,6 +5,7 @@ import {
   sessionsFromDay,
   validDate,
 } from '../../../../../lib/homework-server';
+import { syncBoardPostUpsert } from '../../../../../lib/board-server';
 import {
   corsJson,
   getCorsCheck,
@@ -190,8 +191,25 @@ export async function POST(request: Request) {
         alreadySynced: false,
         id: sessionId,
         date,
+        createdAt: nowIso,
       };
     });
+
+    if (!result.alreadySynced && result.id) {
+      try {
+        await syncBoardPostUpsert(db, undefined, link.studentId, {
+          id: result.id,
+          date: result.date,
+          content,
+          ...(validMinutes === undefined ? {} : { minutes: validMinutes }),
+          source: 'integration',
+          createdAt: result.createdAt || new Date().toISOString(),
+          updatedAt: result.createdAt || new Date().toISOString(),
+        });
+      } catch {
+        // ignore board sync failure
+      }
+    }
 
     return corsJson(
       request,

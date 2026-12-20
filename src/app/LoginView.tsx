@@ -6,14 +6,11 @@ import {
   CloudOff,
   Eye,
   EyeOff,
-  GraduationCap,
   KeyRound,
   LoaderCircle,
-  Lock,
   User,
 } from 'lucide-react';
 import StudentAvatar from '../components/StudentAvatar';
-import RubberSegment from '../components/RubberSegment/RubberSegment';
 import CodeSlots, { type CodeSlotsStatus } from '../components/CodeSlots/CodeSlots';
 import AppTitle from '../components/AppTitle';
 import {
@@ -52,14 +49,12 @@ interface LoginViewProps {
 
 export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewProps) {
   const { quotaExceeded } = useQuotaState();
-  const [activeTab, setActiveTab] = useState<'student' | 'teacher'>('student');
   const [students, setStudents] = useState<PublicStudent[]>([]);
   const [loadingStudents, setLoadingStudents] = useState(true);
 
   // フォームステート
   const [selectedStudentName, setSelectedStudentName] = useState('');
   const [studentPassword, setStudentPassword] = useState('');
-  const [teacherPassword, setTeacherPassword] = useState('');
 
   const [showPassword, setShowPassword] = useState(false);
   const [useTextPassword, setUseTextPassword] = useState(false);
@@ -162,57 +157,13 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
     await submitStudentLogin(studentPassword);
   };
 
-  const handleTeacherLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!teacherPassword.trim()) {
-      setErrorMessage('先生パスワードを入力してください');
-      return;
-    }
-
-    setSubmitting(true);
-    setErrorMessage('');
-
-    try {
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          role: 'teacher',
-          password: teacherPassword.trim(),
-        }),
-      });
-
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (res.status === 401 && data.gateRequired) {
-          onGateRequired?.();
-          return;
-        }
-        inspectQuotaResponse(res, data);
-        setErrorMessage(data.error || 'ログインできませんでした');
-        return;
-      }
-      clearQuotaExceeded();
-
-      onLoginSuccess({
-        role: 'teacher',
-        token: data.token,
-        name: data.name,
-      });
-    } catch {
-      setErrorMessage('通信エラーが発生しました。もう一度お試しください。');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   return (
     <div className="min-h-[80vh] flex flex-col items-center justify-center px-4 py-8">
       <div className="w-full max-w-md space-y-6">
         {/* ロゴ＆ウェルカムメッセージ */}
         <AppTitle
           variant="hero"
-          subtitle="日々の学びを記録し、先生と一緒に育てる学習ノート"
+          subtitle="日々の学びを記録し、みんなで高め合う学習ノート"
         />
 
         {quotaExceeded && (
@@ -234,30 +185,6 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
 
         {/* ログインカード */}
         <div className="rounded-3xl border border-line bg-card p-6 sm:p-8 shadow-card space-y-6">
-          {/* タブ切り替え（生徒 / 先生） */}
-          <RubberSegment
-            aria-label="ログイン区分"
-            value={activeTab}
-            onChange={(val) => {
-              setActiveTab(val as 'student' | 'teacher');
-              setErrorMessage('');
-              setPinStatus('idle');
-            }}
-            items={[
-              { value: 'student', label: '生徒', icon: <User size={15} /> },
-              { value: 'teacher', label: '先生', icon: <GraduationCap size={16} /> },
-            ]}
-            trackColor="var(--card-subtle)"
-            thumbColor="var(--card)"
-            textColor="var(--text-sub)"
-            activeTextColor="var(--text)"
-            size="lg"
-            radius={14}
-            inset={4}
-            equalSlots={true}
-            className="w-full border border-line"
-          />
-
           {/* エラーメッセージ */}
           {errorMessage && (
             <div className="p-3.5 rounded-2xl bg-danger/10 border border-danger/25 text-danger text-xs font-semibold animate-in fade-in">
@@ -266,8 +193,7 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
           )}
 
           {/* 生徒ログインフォーム */}
-          {activeTab === 'student' ? (
-            <form onSubmit={handleStudentLogin} className="space-y-4">
+          <form onSubmit={handleStudentLogin} className="space-y-4">
               {/* 生徒が登録されている場合: クイック選択カード */}
               {loadingStudents ? (
                 <div className="flex items-center justify-center gap-2 py-3 text-xs text-muted">
@@ -434,57 +360,6 @@ export default function LoginView({ onLoginSuccess, onGateRequired }: LoginViewP
                 )}
               </button>
             </form>
-          ) : (
-            /* 先生ログインフォーム（パスワードのみ） */
-            <form onSubmit={handleTeacherLogin} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="teacher-pw">
-                  先生パスワード
-                </label>
-                <div className="relative">
-                  <Lock size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" />
-                  <input
-                    id="teacher-pw"
-                    type={showPassword ? 'text' : 'password'}
-                    placeholder="先生用パスワードを入力"
-                    value={teacherPassword}
-                    onChange={(e) => setTeacherPassword(e.target.value)}
-                    className="w-full pl-10 pr-11 py-2.5 text-sm font-semibold rounded-2xl border border-line bg-card text-ink focus:outline-none focus:border-primary shadow-subtle"
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 grid size-9 place-items-center rounded-xl text-muted hover:text-ink hover:bg-card-subtle active:scale-95 transition-all cursor-pointer"
-                    aria-label={showPassword ? 'パスワードを隠す' : 'パスワードを表示'}
-                  >
-                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                  </button>
-                </div>
-                <p className="text-[11px] text-muted mt-1.5">
-                  ※設定された先生パスワードを入力してください。
-                </p>
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting || !teacherPassword.trim()}
-                className="w-full py-3 px-4 rounded-2xl bg-primary-fill text-white font-bold text-sm shadow-subtle hover:bg-primary-hover active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 mt-2"
-              >
-                {submitting ? (
-                  <>
-                    <LoaderCircle size={16} className="animate-spin" />
-                    <span>認証中…</span>
-                  </>
-                ) : (
-                  <>
-                    <span>先生として管理画面に入る</span>
-                    <ArrowRight size={16} />
-                  </>
-                )}
-              </button>
-            </form>
-          )}
         </div>
       </div>
     </div>

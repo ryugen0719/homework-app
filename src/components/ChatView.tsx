@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
+  Bell,
   CloudOff,
   LoaderCircle,
   MessageSquare,
@@ -21,6 +22,7 @@ import {
   type ChatMessage,
   type ChatRoomSummary,
 } from '../lib/chat-types';
+import type { TimelineNotification } from '../lib/board-types';
 import { hashTokenForStorage } from '../lib/offline-queue';
 import {
   clearQuotaExceeded,
@@ -34,6 +36,7 @@ interface ChatViewProps {
   role: '生徒' | '先生';
   selectedStudentId?: string;
   onUnreadChange?: (hasUnread: boolean) => void;
+  onOpenPost?: (postId: string) => void;
 }
 
 const CHAT_POLL_INTERVAL_MS = 30_000;
@@ -102,13 +105,36 @@ function jstDayKey(iso: string): string {
   }
 }
 
+function formatNotifTime(iso: string): string {
+  try {
+    const ts = Date.parse(iso);
+    if (Number.isNaN(ts)) return '';
+    const diffMin = Math.floor((Date.now() - ts) / 60_000);
+    if (diffMin >= 0 && diffMin < 1) return 'たった今';
+    if (diffMin >= 1 && diffMin < 60) return `${diffMin}分前`;
+    const dayLabel = formatChatDayLabel(iso);
+    const hm = formatChatTime(iso);
+    return dayLabel === '今日' ? `今日 ${hm}` : `${dayLabel} ${hm}`;
+  } catch {
+    return '';
+  }
+}
+
 export default function ChatView({
   token,
   role,
   selectedStudentId,
   onUnreadChange,
+  onOpenPost,
 }: ChatViewProps) {
   const { quotaExceeded } = useQuotaState();
+  const [subTab, setSubTab] = useState<'chat' | 'notifications'>('chat');
+  const [notifications, setNotifications] = useState<TimelineNotification[]>([]);
+  const [notifLastReadAt, setNotifLastReadAt] = useState<string | null>(null);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
+  const [loadingNotifs, setLoadingNotifs] = useState(false);
+  const autoSwitchedRef = useRef(false);
+
   const [rooms, setRooms] = useState<ChatRoomSummary[]>([]);
   const [myUserId, setMyUserId] = useState('');
   const [activeRoomId, setActiveRoomId] = useState('');
@@ -143,6 +169,76 @@ export default function ChatView({
     }
   }, []);
 
+  const emitUnreadSummary = useCallback(
+    (nextRooms: ChatRoomSummary[], nextNotifUnread: number) => {
+      onUnreadChange?.(nextRooms.some((r) => r.unread) || nextNotifUnread > 0);
+    },
+    [onUnreadChange]
+  );
+
+  const markNotificationsRead = useCallback(async () => {
+    if (!token || isQuotaExceededNow()) return;
+    try {
+      const res = await fetch('/api/board', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        body: JSON.stringify({ action: 'read-notifications' }),
+      });
+      const data = (await res.json().catch(() => null)) as { lastReadAt?: string } | null;
+      if (res.ok && data?.lastReadAt) {
+        setUnreadNotifCount(0);
+        emitUnreadSummary(roomsRef.current, 0);
+      }
+    } catch {
+      // ignore read failure
+    }
+  }, [token, emitUnreadSummary]);
+
+  const fetchNotifications = useCallback(
+    async (options: { markRead?: boolean } = {}) => {
+      if (!token || isQuotaExceededNow()) return;
+      setLoadingNotifs(true);
+      try {
+        const res = await fetch('/api/board?mode=notifications', {
+          headers: { 'x-app-token': token },
+          cache: 'no-store',
+        });
+        const data = (await res.json().catch(() => null)) as {
+          items?: TimelineNotification[];
+          unreadCount?: number;
+          lastReadAt?: string | null;
+          error?: string;
+          code?: string;
+          quotaExceeded?: boolean;
+        } | null;
+
+        if (!res.ok) {
+          inspectQuotaResponse(res, data);
+          return;
+        }
+
+        const nextItems = Array.isArray(data?.items) ? data.items : [];
+        const nextUnread = typeof data?.unreadCount === 'number' ? data.unreadCount : 0;
+        const nextLastReadAt = typeof data?.lastReadAt === 'string' ? data.lastReadAt : null;
+
+        setNotifications(nextItems);
+        setNotifLastReadAt(nextLastReadAt);
+        setUnreadNotifCount(nextUnread);
+
+        if (options.markRead && nextUnread > 0) {
+          void markNotificationsRead();
+        } else {
+          emitUnreadSummary(roomsRef.current, nextUnread);
+        }
+      } catch {
+        // ignore fetch error
+      } finally {
+        setLoadingNotifs(false);
+      }
+    },
+    [token, markNotificationsRead, emitUnreadSummary]
+  );
+
   const markRoomRead = useCallback(
     async (roomId: string) => {
       if (!token || !roomId || isQuotaExceededNow()) return;
@@ -154,14 +250,14 @@ export default function ChatView({
         });
         setRooms((prev) => {
           const next = prev.map((r) => (r.roomId === roomId ? { ...r, unread: false } : r));
-          onUnreadChange?.(next.some((r) => r.unread));
+          emitUnreadSummary(next, unreadNotifCount);
           return next;
         });
       } catch {
         // ignore read receipt failure
       }
     },
-    [token, onUnreadChange]
+    [token, emitUnreadSummary, unreadNotifCount]
   );
 
   const fetchRooms = useCallback(async () => {
@@ -178,6 +274,8 @@ export default function ChatView({
       const data = (await res.json().catch(() => null)) as {
         rooms?: ChatRoomSummary[];
         myUserId?: string;
+        unreadNotificationCount?: number;
+        hasUnreadNotifications?: boolean;
         error?: string;
         code?: string;
         quotaExceeded?: boolean;
@@ -194,9 +292,22 @@ export default function ChatView({
       if (!data || seq !== roomSeqRef.current) return;
       clearQuotaExceeded();
       const nextRooms = Array.isArray(data.rooms) ? data.rooms : [];
+      const nextNotifUnread =
+        typeof data.unreadNotificationCount === 'number' ? data.unreadNotificationCount : 0;
+      const hasRoomUnread = nextRooms.some((r) => r.unread);
+
       setRooms(nextRooms);
+      setUnreadNotifCount(nextNotifUnread);
       if (data.myUserId) setMyUserId(data.myUserId);
-      onUnreadChange?.(nextRooms.some((r) => r.unread));
+      emitUnreadSummary(nextRooms, nextNotifUnread);
+
+      if (!autoSwitchedRef.current) {
+        autoSwitchedRef.current = true;
+        if (!hasRoomUnread && nextNotifUnread > 0) {
+          setSubTab('notifications');
+          void fetchNotifications({ markRead: true });
+        }
+      }
 
       setActiveRoomId((prev) => {
         if (prev && nextRooms.some((r) => r.roomId === prev)) return prev;
@@ -213,7 +324,7 @@ export default function ChatView({
     } finally {
       setLoadingRooms(false);
     }
-  }, [token, role, selectedStudentId, onUnreadChange]);
+  }, [token, role, selectedStudentId, emitUnreadSummary, fetchNotifications]);
 
   const fetchLatestMessages = useCallback(
     async (roomId: string, options: { scrollOnLoad?: boolean; silent?: boolean } = {}) => {
@@ -525,9 +636,141 @@ export default function ChatView({
     );
   }
 
+  const showSidebar = rooms.length > 1;
+  const hasChatUnread = rooms.some((r) => r.unread);
+
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-4 items-start">
-      {/* 左側：ルーム一覧（スマホ時は横並びピル） */}
+    <div className="max-w-3xl mx-auto w-full space-y-4">
+      {/* クラスチャット / 通知 切替（枠線なし） */}
+      <div className="flex items-center justify-between gap-3">
+        <div className="inline-flex items-center gap-1 rounded-full bg-card p-1 shadow-subtle">
+          <button
+            type="button"
+            onClick={() => setSubTab('chat')}
+            className={`inline-flex h-9 items-center gap-1.5 px-4 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+              subTab === 'chat'
+                ? 'bg-card-subtle text-ink'
+                : 'text-muted hover:text-ink'
+            }`}
+          >
+            <MessageSquare size={14} />
+            <span>クラスチャット</span>
+            {hasChatUnread && subTab !== 'chat' && (
+              <span className="size-2 rounded-full bg-danger shrink-0" aria-label="未読あり" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSubTab('notifications');
+              void fetchNotifications({ markRead: true });
+            }}
+            className={`inline-flex h-9 items-center gap-1.5 px-4 rounded-full text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+              subTab === 'notifications'
+                ? 'bg-card-subtle text-ink'
+                : 'text-muted hover:text-ink'
+            }`}
+          >
+            <Bell size={14} />
+            <span>通知</span>
+            {unreadNotifCount > 0 && (
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-danger px-1.5 text-[11px] font-bold font-numbers text-white">
+                {unreadNotifCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {subTab === 'notifications' && (
+          <button
+            type="button"
+            onClick={() => void fetchNotifications({ markRead: true })}
+            disabled={loadingNotifs || quotaExceeded}
+            className="grid size-9 place-items-center rounded-full text-muted hover:text-ink hover:bg-card transition-colors cursor-pointer disabled:opacity-40"
+            title="通知を更新"
+            aria-label="通知を更新"
+          >
+            <RefreshCw size={15} className={loadingNotifs ? 'animate-spin' : ''} />
+          </button>
+        )}
+      </div>
+
+      {subTab === 'notifications' ? (
+        <section className="rounded-2xl bg-card p-4 sm:p-5 shadow-card">
+          {loadingNotifs && notifications.length === 0 ? (
+            <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted">
+              <LoaderCircle size={18} className="animate-spin text-primary" />
+              <span>通知を読み込んでいます…</span>
+            </div>
+          ) : notifications.length === 0 ? (
+            <div className="py-14 text-center space-y-2">
+              <Bell size={28} className="mx-auto text-muted/40" />
+              <p className="m-0 text-sm font-bold text-ink">通知はまだありません</p>
+              <p className="m-0 text-xs text-muted">
+                タイムラインの投稿にコメントやメンションが届くとここに表示されます。
+              </p>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {notifications.map((item) => {
+                const isUnread = !notifLastReadAt || item.createdAt > notifLastReadAt;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onOpenPost?.(item.postId)}
+                    className="w-full text-left flex items-start gap-3 rounded-xl p-3 sm:p-3.5 transition-colors hover:bg-card-subtle cursor-pointer"
+                  >
+                    <StudentAvatar
+                      avatarUrl={item.actorAvatarUrl}
+                      icon={item.actorIcon}
+                      color={item.actorColor}
+                      name={item.actorName}
+                      size="sm"
+                      shape="circle"
+                      className="mt-0.5"
+                    />
+                    <div className="flex-1 min-w-0 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="m-0 text-xs sm:text-sm text-ink truncate">
+                          <span className="font-bold">{item.actorName}</span>
+                          <span className="text-muted">
+                            {item.type === 'mention'
+                              ? ' があなたにメンションしました'
+                              : ' があなたの投稿にコメントしました'}
+                          </span>
+                        </p>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-xs text-muted font-numbers">
+                            {formatNotifTime(item.createdAt)}
+                          </span>
+                          {isUnread && (
+                            <span
+                              className="size-2 rounded-full bg-primary shrink-0"
+                              aria-label="未読"
+                            />
+                          )}
+                        </div>
+                      </div>
+                      <p className="m-0 text-xs sm:text-sm text-ink leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        {item.commentText}
+                      </p>
+                      {item.postSnippet && (
+                        <p className="m-0 mt-1 rounded-xl bg-card-subtle px-3 py-1.5 text-xs text-muted truncate">
+                          {item.postSnippet}
+                        </p>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : (
+      <div className={showSidebar ? 'grid grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] gap-4 items-start' : 'w-full'}>
+      {/* 左側：ルーム一覧（複数ルームがある場合のみ表示） */}
+      {showSidebar && (
       <aside className="rounded-2xl bg-card p-3 shadow-card space-y-2">
         <div className="flex items-center justify-between px-1 pb-1">
           <h2 className="m-0 text-xs font-extrabold text-muted uppercase tracking-wider flex items-center gap-1.5">
@@ -605,6 +848,7 @@ export default function ChatView({
           })}
         </div>
       </aside>
+      )}
 
       {/* 右側：メッセージスレッド＋入力フォーム */}
       <section className="rounded-2xl bg-card shadow-card flex flex-col h-[68vh] min-h-[440px] max-h-[720px] overflow-hidden">
@@ -612,18 +856,35 @@ export default function ChatView({
         <div className="px-4 sm:px-5 py-3.5 border-b border-line/70 flex items-center justify-between gap-3 bg-card-subtle/30">
           <div className="min-w-0">
             <h3 className="m-0 text-sm sm:text-base font-extrabold text-ink truncate">
-              {activeRoom?.title || 'チャット'}
+              {activeRoom?.title || 'クラスチャット'}
             </h3>
             <p className="m-0 text-[11px] text-muted truncate">
               {activeRoom?.subtitle || ''}
             </p>
           </div>
-          {quotaExceeded && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[11px] font-bold shrink-0">
-              <CloudOff size={12} />
-              送信停止中
-            </span>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {quotaExceeded && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/15 text-amber-800 dark:text-amber-300 text-[11px] font-bold shrink-0">
+                <CloudOff size={12} />
+                送信停止中
+              </span>
+            )}
+            {!showSidebar && (
+              <button
+                type="button"
+                onClick={() => {
+                  void fetchRooms();
+                  if (activeRoomId) void fetchLatestMessages(activeRoomId);
+                }}
+                disabled={quotaExceeded}
+                className="p-1.5 rounded-lg text-muted hover:text-ink hover:bg-card-subtle transition-colors cursor-pointer disabled:opacity-40"
+                title="最新の状態に更新"
+                aria-label="チャットを更新"
+              >
+                <RefreshCw size={14} />
+              </button>
+            )}
+          </div>
         </div>
 
         {/* メッセージ表示エリア */}
@@ -659,9 +920,7 @@ export default function ChatView({
               <MessageSquare size={28} className="mx-auto text-muted/40" />
               <p className="m-0 text-sm font-bold text-ink">まだメッセージがありません</p>
               <p className="m-0 text-xs text-muted">
-                {activeRoom?.type === 'group'
-                  ? '今日の目標や勉強報告をクラスのみんなにシェアしてみよう！'
-                  : 'わからない問題や相談を先生に気軽に送ってみよう！'}
+                今日の目標や勉強報告をメンバーのみんなにシェアしてみよう！
               </p>
             </div>
           ) : (
@@ -866,6 +1125,8 @@ export default function ChatView({
           </button>
         </form>
       </section>
+    </div>
+      )}
     </div>
   );
 }

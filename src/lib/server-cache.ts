@@ -10,6 +10,7 @@ interface HomeworkServerCacheStore {
   teacherGroupCache: Map<string, CacheEntry<string>>;
   rankingSnapshotCache: Map<string, CacheEntry<unknown>>;
   chatRoomsCache: Map<string, CacheEntry<unknown>>;
+  boardCache: Map<string, CacheEntry<unknown>>;
 }
 
 const AUTH_CACHE_TTL_MS = 60_000;
@@ -19,6 +20,8 @@ const RANKING_CACHE_TTL_MS = 30_000;
 const RANKING_CACHE_MAX_SIZE = 50;
 const CHAT_ROOMS_CACHE_TTL_MS = 15_000;
 const CHAT_ROOMS_CACHE_MAX_SIZE = 100;
+const BOARD_CACHE_TTL_MS = 15_000;
+const BOARD_CACHE_MAX_SIZE = 50;
 
 const globalStore = globalThis as typeof globalThis & {
   __homeworkServerCache?: HomeworkServerCacheStore;
@@ -31,9 +34,15 @@ function getStore(): HomeworkServerCacheStore {
       teacherGroupCache: new Map(),
       rankingSnapshotCache: new Map(),
       chatRoomsCache: new Map(),
+      boardCache: new Map(),
     };
-  } else if (!globalStore.__homeworkServerCache.chatRoomsCache) {
-    globalStore.__homeworkServerCache.chatRoomsCache = new Map();
+  } else {
+    if (!globalStore.__homeworkServerCache.chatRoomsCache) {
+      globalStore.__homeworkServerCache.chatRoomsCache = new Map();
+    }
+    if (!globalStore.__homeworkServerCache.boardCache) {
+      globalStore.__homeworkServerCache.boardCache = new Map();
+    }
   }
   return globalStore.__homeworkServerCache;
 }
@@ -146,4 +155,22 @@ export function setCachedChatRooms(key: string, value: unknown): void {
 
 export function invalidateChatCache(): void {
   getStore().chatRoomsCache.clear();
+}
+
+export function getCachedBoard<T>(key: string): T | null {
+  return getFresh(getStore().boardCache as Map<string, CacheEntry<T>>, key);
+}
+
+export function setCachedBoard(key: string, value: unknown): void {
+  setBounded(
+    getStore().boardCache,
+    key,
+    value,
+    BOARD_CACHE_TTL_MS,
+    BOARD_CACHE_MAX_SIZE
+  );
+}
+
+export function invalidateBoardCache(): void {
+  getStore().boardCache.clear();
 }

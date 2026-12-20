@@ -14,7 +14,7 @@ import {
   Sun,
   Zap,
 } from 'lucide-react';
-import type { DayEntry } from '../app/TimelineView';
+import type { OfflineDayEntryLike as DayEntry } from '../lib/offline-queue';
 import FlipCard from './FlipCard/FlipCard';
 import { playAppSound } from './sounds';
 import { resolveSessionSubject, type CustomSubject, type SchoolLevel } from '../lib/subject-classifier';

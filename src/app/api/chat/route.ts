@@ -27,6 +27,7 @@ import {
   invalidateChatCache,
   setCachedChatRooms,
 } from '../../../lib/server-cache';
+import { getTimelineNotifications, resolveBoardId } from '../../../lib/board-server';
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -151,7 +152,12 @@ export async function GET(request: NextRequest) {
     // 1. ルーム一覧取得（15秒キャッシュ付き）
     if (mode === 'rooms' || !roomId) {
       const cacheKey = `${actor.userId}:${actor.teacherId}`;
-      const cached = getCachedChatRooms<{ rooms: ChatRoomSummary[]; myUserId: string }>(cacheKey);
+      const cached = getCachedChatRooms<{
+        rooms: ChatRoomSummary[];
+        myUserId: string;
+        unreadNotificationCount: number;
+        hasUnreadNotifications: boolean;
+      }>(cacheKey);
       if (cached) {
         return json(cached);
       }
@@ -174,25 +180,13 @@ export async function GET(request: NextRequest) {
           roomId: groupRoomId,
           type: 'group',
           title: 'クラスチャット',
-          subtitle: '先生とグループ全員の共有トーク',
+          subtitle: 'メンバー全員の共有トーク',
           color: '#0057FF',
           icon: 'users',
         },
       ];
 
-      if (auth.role === 'student') {
-        const teacher = getTeacherCredentials();
-        roomDefs.push({
-          roomId: `dm_${auth.studentId}`,
-          type: 'dm',
-          title: `${teacher.name}とのチャット`,
-          subtitle: '1対1の質問・相談',
-          studentId: auth.studentId,
-          color: DEFAULT_STUDENT_COLORS[0],
-          icon: 'crown',
-          peerUserId: `teacher:${actor.teacherId}`,
-        });
-      } else {
+      if (auth.role === 'teacher') {
         const students = await getStudentsForTeacher(auth.teacherId);
         for (const s of students) {
           if (s.status === 'suspended') continue;
@@ -250,7 +244,23 @@ export async function GET(request: NextRequest) {
         };
       });
 
-      const payload = { rooms, myUserId: actor.userId };
+      let unreadNotificationCount = 0;
+      if (auth.role === 'student') {
+        try {
+          const boardId = await resolveBoardId(db, actor.teacherId);
+          const notif = await getTimelineNotifications(db, boardId, auth.studentId);
+          unreadNotificationCount = notif.unreadCount;
+        } catch {
+          // ignore notification read error
+        }
+      }
+
+      const payload = {
+        rooms,
+        myUserId: actor.userId,
+        unreadNotificationCount,
+        hasUnreadNotifications: unreadNotificationCount > 0,
+      };
       setCachedChatRooms(cacheKey, payload);
       return json(payload);
     }

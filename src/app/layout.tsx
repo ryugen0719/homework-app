@@ -4,7 +4,7 @@ import AppSoundProvider from '../components/sounds/AppSoundProvider';
 import './globals.css';
 export const metadata: Metadata = {
   title: '宿題ノート',
-  description: '勉強したことを記録し、先生と振り返るノートです。',
+  description: '日々の勉強を記録し、みんなで共有して高め合う学習ノートです。',
   robots: { index: false, follow: false },
   manifest: '/manifest.webmanifest',
   icons: { icon: '/icon.svg' },

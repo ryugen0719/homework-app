@@ -20,7 +20,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { DayEntry } from './TimelineView';
+import type { OfflineDayEntryLike as DayEntry } from '../lib/offline-queue';
 import CountUp from '../components/CountUp/CountUp';
 import AchievementDeck from '../components/AchievementDeck';
 import GlideSelect from '../components/GlideSelect/GlideSelect';

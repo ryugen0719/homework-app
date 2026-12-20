@@ -12,10 +12,25 @@ export async function GET(request: NextRequest) {
 
   const db = database();
 
-  // 生徒本人のアクセス検証
+  // 生徒本人のアクセス検証（同じグループ内のアクティブな生徒同士は掲示板の写真閲覧を許可）
   if (auth.role === 'student') {
     if (auth.studentId !== evidence.studentId) {
-      return new NextResponse('Not found', { status: 404 });
+      const myTeacherId = auth.teacherId || 'default-teacher';
+      if (evidence.studentId === 'default-student') {
+        if (myTeacherId !== 'default-teacher') {
+          return new NextResponse('Not found', { status: 404 });
+        }
+      } else {
+        const targetDoc = await db.collection('students').doc(evidence.studentId).get();
+        if (!targetDoc.exists) return new NextResponse('Not found', { status: 404 });
+        const targetData = targetDoc.data() || {};
+        if (
+          targetData.status === 'suspended' ||
+          (targetData.teacherId || 'default-teacher') !== myTeacherId
+        ) {
+          return new NextResponse('Not found', { status: 404 });
+        }
+      }
     }
   } else if (auth.role === 'teacher') {
     // 担当生徒かどうかの検証

@@ -17,6 +17,7 @@ import {
   type Student,
 } from '../../../lib/homework-server';
 import { invalidateAuthCache, invalidateRankingCache } from '../../../lib/server-cache';
+import { syncBoardStudentMeta } from '../../../lib/board-server';
 import { isValidSchoolLevel } from '../../../lib/subject-classifier';
 
 function respond(message: string, status: number) {
@@ -257,6 +258,26 @@ export async function PUT(request: Request) {
       ...(updates.rankingOptOut !== undefined ? { rankingOptOut: updates.rankingOptOut } : {}),
       ...(updates.status !== undefined ? { suspended: updates.status === 'suspended' } : {}),
     });
+
+    if (
+      updates.displayName !== undefined ||
+      updates.color !== undefined ||
+      updates.icon !== undefined ||
+      updates.avatarUrl !== undefined ||
+      updates.schoolLevel !== undefined
+    ) {
+      try {
+        await syncBoardStudentMeta(db, teacherIdForSync, targetStudentId, {
+          ...(updates.displayName !== undefined ? { displayName: updates.displayName } : {}),
+          ...(updates.color !== undefined ? { color: updates.color } : {}),
+          ...(updates.icon !== undefined ? { icon: updates.icon } : {}),
+          ...(updates.avatarUrl !== undefined ? { avatarUrl: updates.avatarUrl } : {}),
+          ...(updates.schoolLevel !== undefined ? { schoolLevel: updates.schoolLevel } : {}),
+        });
+      } catch {
+        // ignore board sync error
+      }
+    }
 
     // 所属するレースグループのメンバー情報も同期更新
     try {
