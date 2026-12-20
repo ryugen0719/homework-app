@@ -871,32 +871,26 @@ export function buildArchitecturalTree(
   const group = new THREE.Group();
 
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.065 * scale, 0.09 * scale, 0.92 * scale, 8),
+    new THREE.CylinderGeometry(0.06 * scale, 0.088 * scale, 1.05 * scale, 10),
     trunkMat
   );
-  trunk.position.y = 0.46 * scale;
+  trunk.position.y = 0.52 * scale;
   group.add(trunk);
 
-  const lowerCanopy = new THREE.Mesh(
-    new THREE.ConeGeometry(0.62 * scale, 1.15 * scale, 9),
-    foliageMatA
-  );
-  lowerCanopy.position.y = 1.28 * scale;
-  group.add(lowerCanopy);
-
-  const midCanopy = new THREE.Mesh(
-    new THREE.ConeGeometry(0.46 * scale, 0.92 * scale, 9),
-    foliageMatB
-  );
-  midCanopy.position.y = 1.82 * scale;
-  group.add(midCanopy);
-
-  const crown = new THREE.Mesh(
-    new THREE.SphereGeometry(0.24 * scale, 10, 8),
-    foliageMatA
-  );
-  crown.position.y = 2.24 * scale;
-  group.add(crown);
+  // 建築模型風の柔らかな多層クラウン（尖った円錐より自然で豊かな佇まい）
+  const puffs: Array<[number, number, number, number, number, number, THREE.Material]> = [
+    [0, 1.48, 0, 0.62, 0.52, 0.54, foliageMatA],
+    [-0.36, 1.32, 0.08, 0.44, 0.38, 0.40, foliageMatB],
+    [0.34, 1.36, -0.06, 0.42, 0.36, 0.38, foliageMatA],
+    [-0.12, 1.82, -0.04, 0.40, 0.35, 0.36, foliageMatB],
+    [0.16, 1.78, 0.06, 0.34, 0.30, 0.32, foliageMatA],
+  ];
+  puffs.forEach(([px, py, pz, sx, sy, sz, mat]) => {
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 9), mat);
+    puff.scale.set(sx * scale, sy * scale, sz * scale);
+    puff.position.set(px * scale, py * scale, pz * scale);
+    group.add(puff);
+  });
 
   return group;
 }
@@ -1218,4 +1212,152 @@ export function buildSelfCafeCounter(
   group.add(rail);
 
   return group;
+}
+
+export interface DistantTownscapeParts {
+  group: THREE.Group;
+  trainGroup: THREE.Group;
+  beaconMesh: THREE.Mesh;
+}
+
+/**
+ * 窓の外に広がる3D街並み・高架鉄道（走るミニ電車）・遠方ランドマークタワー
+ */
+export function buildDistantTownscape(
+  bodyMat: THREE.Material,
+  roofMat: THREE.Material,
+  windowGlowMat: THREE.Material,
+  bridgeMat: THREE.Material,
+  towerMat: THREE.Material,
+  beaconMat: THREE.Material,
+  trainBodyMat: THREE.Material,
+  trainWindowMat: THREE.Material
+): DistantTownscapeParts {
+  const group = new THREE.Group();
+
+  // 決定的な疑似乱数で自然な街並みを配置
+  const rand = (n: number) => {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+
+  // 1) 谷間に並ぶ多様な建築シルエット（切妻屋根の住宅・中層マンション・オフィス棟）
+  let cursorX = -12.6;
+  let idx = 0;
+  while (cursorX < 12.6) {
+    const r1 = rand(idx * 3 + 1);
+    const r2 = rand(idx * 3 + 2);
+    const r3 = rand(idx * 3 + 3);
+
+    const bw = 0.34 + r1 * 0.44;
+    const bd = 0.28 + r2 * 0.24;
+    const isTower = r3 > 0.78;
+    const isHouse = r3 < 0.36;
+    const bh = isTower
+      ? 0.92 + r1 * 0.62
+      : isHouse
+        ? 0.32 + r2 * 0.22
+        : 0.52 + r2 * 0.44;
+    const bz = (r2 - 0.5) * 0.55;
+    const baseY = -1.18;
+
+    const bldg = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), bodyMat);
+    bldg.position.set(cursorX + bw / 2, baseY + bh / 2, bz);
+    group.add(bldg);
+
+    if (isHouse) {
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(bw * 0.72, 0.22, 4), roofMat);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.set(cursorX + bw / 2, baseY + bh + 0.11, bz);
+      group.add(roof);
+    } else if (isTower) {
+      const pent = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.55, 0.12, bd * 0.55), roofMat);
+      pent.position.set(cursorX + bw / 2, baseY + bh + 0.06, bz);
+      group.add(pent);
+      if (r1 > 0.55) {
+        const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.26, 6), towerMat);
+        ant.position.set(cursorX + bw / 2 + bw * 0.12, baseY + bh + 0.24, bz);
+        group.add(ant);
+      }
+    } else {
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.02, 0.03, bd + 0.02), roofMat);
+      cap.position.set(cursorX + bw / 2, baseY + bh + 0.015, bz);
+      group.add(cap);
+    }
+
+    // 建物正面（+Z）の小さな灯る窓グリッド
+    const cols = Math.max(2, Math.floor(bw / 0.14));
+    const rows = Math.max(2, Math.floor((bh - 0.12) / 0.15));
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const litRoll = rand(idx * 37 + r * 11 + c * 5);
+        if (litRoll < 0.56) continue;
+        const wx = cursorX + ((c + 0.5) / cols) * (bw - 0.08) + 0.04;
+        const wy = baseY + 0.14 + r * 0.145;
+        if (wy > baseY + bh - 0.08) continue;
+        const win = new THREE.Mesh(new THREE.PlaneGeometry(0.052, 0.068), windowGlowMat);
+        win.position.set(wx, wy, bz + bd / 2 + 0.006);
+        group.add(win);
+      }
+    }
+
+    cursorX += bw + 0.07 + r2 * 0.18;
+    idx += 1;
+  }
+
+  // 2) 谷間を横切る高架鉄道＆橋脚
+  const bridgeY = -0.58;
+  const bridgeZ = 0.42;
+  const deck = new THREE.Mesh(new THREE.BoxGeometry(28, 0.055, 0.14), bridgeMat);
+  deck.position.set(0, bridgeY, bridgeZ);
+  group.add(deck);
+  const parapet = new THREE.Mesh(new THREE.BoxGeometry(28, 0.036, 0.02), bridgeMat);
+  parapet.position.set(0, bridgeY + 0.042, bridgeZ + 0.065);
+  group.add(parapet);
+
+  for (let px = -12.0; px <= 12.0; px += 1.65) {
+    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.12), bridgeMat);
+    pier.position.set(px, bridgeY - 0.38, bridgeZ);
+    group.add(pier);
+  }
+
+  // 3) 高架の上を静かに走る3両編成のシルエット電車（温かい車内灯付き）
+  const trainGroup = new THREE.Group();
+  trainGroup.position.set(-10, bridgeY + 0.082, bridgeZ + 0.01);
+  for (let car = 0; car < 3; car += 1) {
+    const cx = (car - 1) * 0.56;
+    const carBody = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.11, 0.09), trainBodyMat);
+    carBody.position.set(cx, 0, 0);
+    trainGroup.add(carBody);
+
+    for (let w = 0; w < 4; w += 1) {
+      const wx = cx - 0.165 + w * 0.11;
+      const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.044), trainWindowMat);
+      wMesh.position.set(wx, 0.008, 0.048);
+      trainGroup.add(wMesh);
+    }
+  }
+  group.add(trainGroup);
+
+  // 4) 遠方のスリムなランドマークタワー（窓中央の抜けに見える位置・展望デッキ＋点滅航空灯）
+  const towerGroup = new THREE.Group();
+  towerGroup.position.set(-1.65, -0.95, -0.58);
+  const tBase = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.18, 0.78, 8), towerMat);
+  tBase.position.y = 0.39;
+  towerGroup.add(tBase);
+  const tObs = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.095, 0.12, 12), towerMat);
+  tObs.position.y = 0.80;
+  towerGroup.add(tObs);
+  const tObsGlow = new THREE.Mesh(new THREE.CylinderGeometry(0.114, 0.114, 0.04, 12), windowGlowMat);
+  tObsGlow.position.y = 0.80;
+  towerGroup.add(tObsGlow);
+  const tSpire = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.048, 0.72, 8), towerMat);
+  tSpire.position.y = 1.22;
+  towerGroup.add(tSpire);
+  const beaconMesh = new THREE.Mesh(new THREE.SphereGeometry(0.032, 10, 8), beaconMat);
+  beaconMesh.position.y = 1.60;
+  towerGroup.add(beaconMesh);
+  group.add(towerGroup);
+
+  return { group, trainGroup, beaconMesh };
 }

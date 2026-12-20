@@ -10,6 +10,7 @@ import {
   buildCantileverBalcony,
   buildCrescentMoon3D,
   buildDeskLamp,
+  buildDistantTownscape,
   buildEntranceDoorCorner,
   buildFloorLamp,
   buildLowBookshelfDivider,
@@ -40,6 +41,7 @@ import {
   type CommunalSeatPosition,
   type StudyRoomMember,
   type StudyRoomTimeMode,
+  type StudyRoomWeatherData,
 } from './types';
 
 export type CameraPresetId = 'overview' | 'table' | 'lounge' | 'window' | 'booths';
@@ -53,13 +55,14 @@ export interface ZoomCommand {
 interface StudyRoom3DProps {
   members: StudyRoomMember[];
   timeMode: StudyRoomTimeMode;
-  autoRotate: boolean;
+  autoRotate?: boolean;
   enterTrigger: number;
   focusedStudentId: string | null;
   onSelectStudent: (studentId: string | null) => void;
   zoomCommand: ZoomCommand;
   enableDof?: boolean;
   dofLite?: boolean;
+  weather?: StudyRoomWeatherData | null;
   onClickMyBubble?: () => void;
   onWebGLUnsupported?: () => void;
 }
@@ -155,6 +158,7 @@ export default function StudyRoom3D({
   zoomCommand,
   enableDof = false,
   dofLite = false,
+  weather = null,
   onClickMyBubble,
   onWebGLUnsupported,
 }: StudyRoom3DProps) {
@@ -167,9 +171,14 @@ export default function StudyRoom3D({
   const autoRotateRef = useRef<boolean>(autoRotate);
   const enableDofRef = useRef<boolean>(enableDof);
   const dofLiteRef = useRef<boolean>(dofLite);
+  const weatherRef = useRef<StudyRoomWeatherData | null>(weather);
   const focusedIdRef = useRef<string | null>(focusedStudentId);
   const onSelectStudentRef = useRef(onSelectStudent);
   const onWebGLUnsupportedRef = useRef(onWebGLUnsupported);
+
+  useEffect(() => {
+    weatherRef.current = weather;
+  }, [weather]);
 
   useEffect(() => {
     enableDofRef.current = enableDof;
@@ -841,7 +850,14 @@ export default function StudyRoom3D({
     const exteriorGroup = new THREE.Group();
     roomGroup.add(exteriorGroup);
 
-    // 1) 空グラデーション背景板（最奥 z = backWallZ - 5.8）
+    // 1) 空気感たっぷりの空シェーダー（3段グラデ＋地平線グロウ＋夜の淡い天の川）
+    const getHorizonGlowHex = (p: typeof initPreset) => {
+      if (p.mode === 'sunset') return '#FFAD70';
+      if (p.mode === 'dawn') return '#FFCBB3';
+      if (p.mode === 'evening') return '#6C739C';
+      if (p.mode === 'night') return '#3C5482';
+      return '#E8F4FF';
+    };
     const extSkyMat = makeStencilMat(
       new THREE.ShaderMaterial({
         depthTest: true,
@@ -850,6 +866,9 @@ export default function StudyRoom3D({
           uTop: { value: new THREE.Color(initPreset.skyTop) },
           uMid: { value: new THREE.Color(initPreset.skyMid) },
           uBottom: { value: new THREE.Color(initPreset.skyBottom) },
+          uHorizonGlow: { value: new THREE.Color(getHorizonGlowHex(initPreset)) },
+          uGlowPos: { value: new THREE.Vector2(0.48, 0.49) },
+          uNightFactor: { value: initPreset.isDarkSurface ? 1.0 : 0.0 },
           uOpacity: { value: 1.0 },
         },
         vertexShader: /* glsl */ `
@@ -863,29 +882,51 @@ export default function StudyRoom3D({
           uniform vec3 uTop;
           uniform vec3 uMid;
           uniform vec3 uBottom;
+          uniform vec3 uHorizonGlow;
+          uniform vec2 uGlowPos;
+          uniform float uNightFactor;
           uniform float uOpacity;
           varying vec2 vUv;
+
+          float hash21(vec2 p) {
+            vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+            p3 += dot(p3, p3.yzx + 33.33);
+            return fract((p3.x + p3.y) * p3.z);
+          }
+
           void main() {
-            vec3 col = vUv.y > 0.48
-              ? mix(uMid, uTop, smoothstep(0.48, 0.92, vUv.y))
-              : mix(uBottom, uMid, smoothstep(0.08, 0.48, vUv.y));
+            // 窓開口の見える帯域（vUv.y = 0.44..0.58）にグラデーション・グロウ・天の川を最適化
+            vec3 col = vUv.y > 0.50
+              ? mix(uMid, uTop, smoothstep(0.50, 0.60, vUv.y))
+              : mix(uBottom, uMid, smoothstep(0.42, 0.50, vUv.y));
+
+            // 地平線付近の柔らかな大気グロウ
+            vec2 gDist = (vUv - uGlowPos) * vec2(1.4, 8.5);
+            float hGlow = exp(-dot(gDist, gDist) * 4.5);
+            col = mix(col, uHorizonGlow, hGlow * mix(0.42, 0.30, uNightFactor));
+
+            // 夜・深夜限定の淡く滑らかな斜めの天の川帯（ブロック状ノイズを完全除去）
+            float band = exp(-pow((vUv.y - (vUv.x * 0.12 + 0.47)) * 28.0, 2.0));
+            float wisp = 0.65 + 0.35 * sin(vUv.x * 34.0 + vUv.y * 42.0);
+            col += vec3(0.44, 0.58, 0.88) * band * wisp * uNightFactor * 0.24;
+
             gl_FragColor = vec4(col, uOpacity);
           }
         `,
       })
     );
-    const extSky = new THREE.Mesh(new THREE.PlaneGeometry(54, 30), extSkyMat);
-    extSky.position.set(0, -1.2, backWallZ - 5.8);
+    const extSky = new THREE.Mesh(new THREE.PlaneGeometry(56, 32), extSkyMat);
+    extSky.position.set(0, 1.45, backWallZ - 4.4);
     extSky.renderOrder = 11;
     exteriorGroup.add(extSky);
 
-    // 2) 3D 星空（Points / z = backWallZ - 4.0）
+    // 2) 2層の瞬く星空 ＋ たまに流れる静かな流れ星（窓の視線高さ y = 1.1..3.0）
     const starCount = 130;
     const starPositions = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i += 1) {
-      starPositions[i * 3] = (Math.random() - 0.5) * 28;
-      starPositions[i * 3 + 1] = -0.9 + Math.random() * 4.4;
-      starPositions[i * 3 + 2] = backWallZ - 3.9 - Math.random() * 0.8;
+      starPositions[i * 3] = (Math.random() - 0.5) * 20;
+      starPositions[i * 3 + 1] = 1.15 + Math.random() * 1.9;
+      starPositions[i * 3 + 2] = backWallZ - 3.0 - Math.random() * 0.4;
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
@@ -893,7 +934,7 @@ export default function StudyRoom3D({
       new THREE.PointsMaterial({
         color: '#FFF6D8',
         map: softParticleTex,
-        size: 0.16,
+        size: 0.14,
         opacity: initExt.starOp,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
@@ -903,10 +944,50 @@ export default function StudyRoom3D({
     extStars.renderOrder = 12;
     exteriorGroup.add(extStars);
 
-    // 3) 本物の3D三日月＋柔らかなハロー（z = backWallZ - 3.5）
+    const microStarCount = 150;
+    const microStarPos = new Float32Array(microStarCount * 3);
+    for (let i = 0; i < microStarCount; i += 1) {
+      microStarPos[i * 3] = (Math.random() - 0.5) * 22;
+      microStarPos[i * 3 + 1] = 1.2 + Math.random() * 2.0;
+      microStarPos[i * 3 + 2] = backWallZ - 3.35 - Math.random() * 0.3;
+    }
+    const microStarGeo = new THREE.BufferGeometry();
+    microStarGeo.setAttribute('position', new THREE.BufferAttribute(microStarPos, 3));
+    const microStarMat = makeStencilMat(
+      new THREE.PointsMaterial({
+        color: '#DCE9FF',
+        map: softParticleTex,
+        size: 0.08,
+        opacity: initExt.starOp * 0.62,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    const extMicroStars = new THREE.Points(microStarGeo, microStarMat);
+    extMicroStars.renderOrder = 12;
+    exteriorGroup.add(extMicroStars);
+
+    // 静かな流れ星（約14秒に一度、晴れた夜空を斜めに横切る）
+    const meteorPos = new Float32Array([0, 0, backWallZ - 3.8, -0.7, 0.35, backWallZ - 3.8]);
+    const meteorGeo = new THREE.BufferGeometry();
+    meteorGeo.setAttribute('position', new THREE.BufferAttribute(meteorPos, 3));
+    const meteorMat = makeStencilMat(
+      new THREE.LineBasicMaterial({
+        color: '#FFF9E8',
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    const extMeteor = new THREE.Line(meteorGeo, meteorMat);
+    extMeteor.renderOrder = 12;
+    extMeteor.visible = false;
+    exteriorGroup.add(extMeteor);
+
+    // 3) 本物の3D三日月＋2重ハロー（z = backWallZ - 3.5）
     const moonMat = makeStencilMat(
       new THREE.MeshBasicMaterial({
-        color: '#FFF3C4',
+        color: '#FFF4C8',
         opacity: initExt.moonOp,
         depthTest: true,
         depthWrite: true,
@@ -916,21 +997,35 @@ export default function StudyRoom3D({
       new THREE.MeshBasicMaterial({
         color: '#FFE9A8',
         map: glowPoolTex,
-        opacity: initExt.moonOp * 0.42,
+        opacity: initExt.moonOp * 0.48,
+        depthTest: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    const moonOuterHaloMat = makeStencilMat(
+      new THREE.MeshBasicMaterial({
+        color: '#B8D4FF',
+        map: glowPoolTex,
+        opacity: initExt.moonOp * 0.24,
         depthTest: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
     );
     const moonGroup = new THREE.Group();
-    moonGroup.position.set(winX - 2.1, 0.08, backWallZ - 3.5);
+    moonGroup.position.set(winX + 0.65, 1.84, backWallZ - 2.65);
     const moonMesh = buildCrescentMoon3D(0.32, moonMat);
     moonMesh.renderOrder = 12;
     moonGroup.add(moonMesh);
-    const moonHalo = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.7), moonHaloMat);
-    moonHalo.position.z = -0.08;
+    const moonHalo = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 1.25), moonHaloMat);
+    moonHalo.position.z = -0.06;
     moonHalo.renderOrder = 12;
     moonGroup.add(moonHalo);
+    const moonOuterHalo = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 3.1), moonOuterHaloMat);
+    moonOuterHalo.position.z = -0.10;
+    moonOuterHalo.renderOrder = 12;
+    moonGroup.add(moonOuterHalo);
     exteriorGroup.add(moonGroup);
 
     // 4) 太陽ディスク＋ハロー（朝・夕方）
@@ -953,84 +1048,277 @@ export default function StudyRoom3D({
       })
     );
     const sunGroup = new THREE.Group();
-    sunGroup.position.set(winX - 2.9, -0.08, backWallZ - 3.55);
+    sunGroup.position.set(winX - 0.55, 1.60, backWallZ - 2.7);
     const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(0.28, 24), sunMat);
     sunDisc.renderOrder = 12;
     sunGroup.add(sunDisc);
-    const sunHalo = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 2.3), sunHaloMat);
+    const sunHalo = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), sunHaloMat);
     sunHalo.position.z = -0.05;
     sunHalo.renderOrder = 12;
     sunGroup.add(sunHalo);
     exteriorGroup.add(sunGroup);
 
-    // 5) 流れる立体雲（z = backWallZ - 3.1）
+    // 5) 上下に陰影を持つ立体ボリューム雲（2層6クラスター）
+    const getCloudColors = (p: typeof initPreset) => {
+      if (p.mode === 'night') return { top: '#5D7399', bottom: '#23324D' };
+      if (p.mode === 'evening') return { top: '#9E8DA8', bottom: '#3A4366' };
+      if (p.mode === 'sunset') return { top: '#FFF0D8', bottom: '#C98A82' };
+      if (p.mode === 'dawn') return { top: '#FFF5F0', bottom: '#C5B0CC' };
+      return { top: '#FFFFFF', bottom: '#B8CDE6' };
+    };
+    const initCloudCols = getCloudColors(initPreset);
     const cloudMat = makeStencilMat(
-      new THREE.MeshBasicMaterial({
-        color: initExt.cloud,
-        opacity: initExt.cloudOp,
+      new THREE.ShaderMaterial({
         depthTest: true,
         depthWrite: false,
+        uniforms: {
+          uTopColor: { value: new THREE.Color(initCloudCols.top) },
+          uBottomColor: { value: new THREE.Color(initCloudCols.bottom) },
+          uOpacity: { value: initExt.cloudOp },
+        },
+        vertexShader: /* glsl */ `
+          varying vec3 vNormalY;
+          void main() {
+            vNormalY = normalize(normalMatrix * normal);
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uTopColor;
+          uniform vec3 uBottomColor;
+          uniform float uOpacity;
+          varying vec3 vNormalY;
+          void main() {
+            float t = smoothstep(-0.65, 0.75, vNormalY.y);
+            vec3 col = mix(uBottomColor, uTopColor, t);
+            gl_FragColor = vec4(col, uOpacity);
+          }
+        `,
       })
     );
     const cloudClusters: Array<{ group: THREE.Group; baseX: number; speed: number }> = [];
     const cloudSpecs = [
-      { x: -6.5, y: 0.28, s: 1.0, spd: 0.22 },
-      { x: -2.2, y: 0.04, s: 0.85, spd: 0.16 },
-      { x: 2.5, y: 0.34, s: 1.15, spd: 0.25 },
-      { x: 6.8, y: -0.06, s: 0.9, spd: 0.18 },
+      { x: -6.8, y: 1.88, z: -2.35, s: 0.90, spd: 0.22 },
+      { x: -3.4, y: 1.72, z: -2.75, s: 0.78, spd: 0.14 },
+      { x: -0.4, y: 1.96, z: -2.30, s: 0.98, spd: 0.26 },
+      { x: 3.2, y: 1.76, z: -2.70, s: 0.82, spd: 0.16 },
+      { x: 6.4, y: 1.84, z: -2.35, s: 0.76, spd: 0.20 },
+      { x: -5.2, y: 1.68, z: -2.75, s: 0.70, spd: 0.12 },
     ];
     cloudSpecs.forEach((cs) => {
       const cg = new THREE.Group();
       for (const [ox, oy, rx, ry] of [
-        [0, 0, 0.72, 0.24],
-        [-0.42, -0.06, 0.44, 0.18],
-        [0.44, -0.04, 0.48, 0.19],
-        [0.10, 0.14, 0.38, 0.16],
+        [0, 0, 0.78, 0.25],
+        [-0.44, -0.06, 0.46, 0.19],
+        [0.46, -0.05, 0.50, 0.20],
+        [0.12, 0.15, 0.40, 0.17],
+        [-0.18, 0.12, 0.34, 0.15],
       ]) {
-        const puff = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), cloudMat);
-        puff.scale.set(rx * cs.s, ry * cs.s, 0.25 * cs.s);
+        const puff = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 9), cloudMat);
+        puff.scale.set(rx * cs.s, ry * cs.s, 0.24 * cs.s);
         puff.position.set(ox * cs.s, oy * cs.s, 0);
         puff.renderOrder = 13;
         cg.add(puff);
       }
-      cg.position.set(cs.x, cs.y, backWallZ - 3.1);
+      cg.position.set(cs.x, cs.y, backWallZ + cs.z);
       exteriorGroup.add(cg);
       cloudClusters.push({ group: cg, baseX: cs.x, speed: cs.spd });
     });
 
-    // 6) 遠景の立体山並み（z = backWallZ - 2.8）
-    const farMtnMat = makeStencilMat(
-      new THREE.MeshBasicMaterial({
-        color: initExt.farMtn,
-        opacity: 1,
-        depthTest: true,
-        depthWrite: true,
-      })
-    );
-    const farMountain = buildMountainRidge(52, 0.02, 0.56, 1.4, farMtnMat);
-    farMountain.position.set(0, -0.1, backWallZ - 2.8);
+    // 6) 大気遠近シェーダー付き3層立体山並み（谷霧＋斜面トーン＋稜線リム）
+    const createMountainShaderMat = (
+      baseHex: string,
+      rimHex: string,
+      mistHex: string,
+      minY: number,
+      maxY: number,
+      opacity = 1.0
+    ) =>
+      makeStencilMat(
+        new THREE.ShaderMaterial({
+          depthTest: true,
+          depthWrite: true,
+          uniforms: {
+            uBaseColor: { value: new THREE.Color(baseHex) },
+            uRimColor: { value: new THREE.Color(rimHex) },
+            uMistColor: { value: new THREE.Color(mistHex) },
+            uMinY: { value: minY },
+            uMaxY: { value: maxY },
+            uOpacity: { value: opacity },
+          },
+          vertexShader: /* glsl */ `
+            varying vec3 vLocalPos;
+            void main() {
+              vLocalPos = position;
+              gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+            }
+          `,
+          fragmentShader: /* glsl */ `
+            uniform vec3 uBaseColor;
+            uniform vec3 uRimColor;
+            uniform vec3 uMistColor;
+            uniform float uMinY;
+            uniform float uMaxY;
+            uniform float uOpacity;
+            varying vec3 vLocalPos;
+            void main() {
+              float hT = clamp((vLocalPos.y - uMinY) / max(0.01, uMaxY - uMinY), 0.0, 1.0);
+              float facet = 0.055 * sin(vLocalPos.x * 1.9 + vLocalPos.y * 2.4);
+              vec3 col = mix(uMistColor, uBaseColor, smoothstep(0.0, 0.72, hT));
+              col += facet;
+              float rim = smoothstep(0.76, 1.0, hT);
+              col = mix(col, uRimColor, rim * 0.62);
+              gl_FragColor = vec4(col, uOpacity);
+            }
+          `,
+        })
+      );
+
+    const getMountainPalette = (p: typeof initPreset) => {
+      if (p.mode === 'night') {
+        return {
+          ultraBase: '#203352', ultraRim: '#4A6896', ultraMist: '#2E466E',
+          farBase: '#182A45', farRim: '#3B5882', farMist: '#243A5E',
+          midBase: '#111E33', midRim: '#2B4266', midMist: '#192942',
+          water: '#162742', glint: '#A8C6F2',
+          townBody: '#162338', townRoof: '#101B2C', townWin: '#FFE09E',
+          townBridge: '#1E2D45', townTower: '#233552', trainBody: '#0D1726', trainWin: '#FFF2C6',
+        };
+      }
+      if (p.mode === 'evening') {
+        return {
+          ultraBase: '#3E5278', ultraRim: '#8C7E9E', ultraMist: '#5D658C',
+          farBase: '#2C3E61', farRim: '#6B6E94', farMist: '#414F75',
+          midBase: '#1D2B47', midRim: '#4B5B7D', midMist: '#2C3C5E',
+          water: '#243554', glint: '#FFD39E',
+          townBody: '#24334F', townRoof: '#1B273E', townWin: '#FFD994',
+          townBridge: '#2D3E5E', townTower: '#34476B', trainBody: '#152036', trainWin: '#FFF0C2',
+        };
+      }
+      if (p.mode === 'sunset') {
+        return {
+          ultraBase: '#AE7D94', ultraRim: '#FFCCA0', ultraMist: '#E6A89E',
+          farBase: '#876282', farRim: '#F2AE8F', farMist: '#C28A91',
+          midBase: '#5B4666', midRim: '#C48B8E', midMist: '#8A6980',
+          water: '#7A5F7D', glint: '#FFE0B0',
+          townBody: '#52425C', townRoof: '#3E3247', townWin: '#FFE4A8',
+          townBridge: '#4C3E57', townTower: '#614F6E', trainBody: '#2E2538', trainWin: '#FFF2C8',
+        };
+      }
+      if (p.mode === 'dawn') {
+        return {
+          ultraBase: '#9DB0CE', ultraRim: '#FFE0D4', ultraMist: '#DCE0EB',
+          farBase: '#7D95B8', farRim: '#EBD0CC', farMist: '#B7C5DB',
+          midBase: '#5D7599', midRim: '#B9BFD4', midMist: '#8C9EBA',
+          water: '#9EB4D1', glint: '#FFF0E6',
+          townBody: '#7B8CA8', townRoof: '#61718C', townWin: '#FFE8B8',
+          townBridge: '#6C7D99', townTower: '#7B8DA8', trainBody: '#485670', trainWin: '#FFF5D6',
+        };
+      }
+      return {
+        ultraBase: '#A8C4E0', ultraRim: '#ECF5FF', ultraMist: '#DCEBFF',
+        farBase: '#84A8CE', farRim: '#D8EBFF', farMist: '#BED7F0',
+        midBase: '#638AB3', midRim: '#B0CFE8', midMist: '#94B6D6',
+        water: '#7FAFD9', glint: '#FFFFFF',
+        townBody: '#CBD7E6', townRoof: '#8FA3BC', townWin: '#9BB7D4',
+        townBridge: '#B6C4D6', townTower: '#9FB2C9', trainBody: '#4A6382', trainWin: '#E8F2FC',
+      };
+    };
+
+    const initMtn = getMountainPalette(initPreset);
+    const ultraFarMtnMat = createMountainShaderMat(initMtn.ultraBase, initMtn.ultraRim, initMtn.ultraMist, -0.45, 1.05, 0.86);
+    const ultraFarMountain = buildMountainRidge(64, 0.26, 0.64, 2.9, ultraFarMtnMat);
+    ultraFarMountain.position.set(0, 1.38, backWallZ - 2.55);
+    ultraFarMountain.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.renderOrder = 13;
+    });
+    exteriorGroup.add(ultraFarMountain);
+
+    const farMtnMat = createMountainShaderMat(initMtn.farBase, initMtn.farRim, initMtn.farMist, -0.55, 0.62, 1.0);
+    const farMountain = buildMountainRidge(52, 0.02, 0.48, 1.4, farMtnMat);
+    farMountain.position.set(0, 1.32, backWallZ - 2.15);
     farMountain.traverse((o) => {
       if (o instanceof THREE.Mesh) o.renderOrder = 14;
     });
     exteriorGroup.add(farMountain);
 
-    // 7) 中景の立体丘陵（z = backWallZ - 1.9 — 奥の山や月を物理的に遮蔽）
-    const midMtnMat = makeStencilMat(
-      new THREE.MeshBasicMaterial({
-        color: initExt.midMtn,
-        opacity: 1,
-        depthTest: true,
-        depthWrite: true,
-      })
-    );
-    const midMountain = buildMountainRidge(44, -0.28, 0.42, 4.1, midMtnMat);
-    midMountain.position.set(0, -0.1, backWallZ - 1.9);
+    const midMtnMat = createMountainShaderMat(initMtn.midBase, initMtn.midRim, initMtn.midMist, -0.75, 0.22, 1.0);
+    const midMountain = buildMountainRidge(44, -0.22, 0.36, 4.1, midMtnMat);
+    midMountain.position.set(0, 1.24, backWallZ - 1.70);
     midMountain.traverse((o) => {
       if (o instanceof THREE.Mesh) o.renderOrder = 15;
     });
     exteriorGroup.add(midMountain);
 
-    // 8) 近景の建築模型ツリー群（ベランダのすぐ外 z = backWallZ - 1.15..-1.45）
+    // 7) 谷間をきらめく遠景の川・湖面
+    const waterMat = makeStencilMat(
+      new THREE.ShaderMaterial({
+        depthTest: true,
+        depthWrite: false,
+        uniforms: {
+          uWaterColor: { value: new THREE.Color(initMtn.water) },
+          uGlintColor: { value: new THREE.Color(initMtn.glint) },
+          uTime: { value: 0 },
+          uOpacity: { value: 0.92 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform vec3 uWaterColor;
+          uniform vec3 uGlintColor;
+          uniform float uTime;
+          uniform float uOpacity;
+          varying vec2 vUv;
+          void main() {
+            float ripple = sin(vUv.x * 58.0 + uTime * 1.4) * sin(vUv.y * 32.0 - uTime * 0.9);
+            float glint = smoothstep(0.62, 0.95, ripple) * smoothstep(0.05, 0.5, vUv.y) * smoothstep(0.95, 0.5, vUv.y);
+            vec3 col = mix(uWaterColor, uGlintColor, glint * 0.65);
+            gl_FragColor = vec4(col, uOpacity);
+          }
+        `,
+      })
+    );
+    const extWater = new THREE.Mesh(new THREE.PlaneGeometry(34, 0.42), waterMat);
+    extWater.position.set(0, 0.94, backWallZ - 1.55);
+    extWater.renderOrder = 15;
+    exteriorGroup.add(extWater);
+
+    // 8) 3D 街並み・高架鉄道（走る3両ミニ電車）・遠方ランドマークタワー
+    const townBodyMat = makeStencilMat(new THREE.MeshBasicMaterial({ color: initMtn.townBody, opacity: 1, depthTest: true, depthWrite: true }));
+    const townRoofMat = makeStencilMat(new THREE.MeshBasicMaterial({ color: initMtn.townRoof, opacity: 1, depthTest: true, depthWrite: true }));
+    const townWinMat = makeStencilMat(new THREE.MeshBasicMaterial({ color: initMtn.townWin, opacity: initPreset.isDarkSurface ? 0.92 : initPreset.mode === 'sunset' ? 0.62 : 0.38, depthTest: true, depthWrite: false }));
+    const townBridgeMat = makeStencilMat(new THREE.MeshBasicMaterial({ color: initMtn.townBridge, opacity: 1, depthTest: true, depthWrite: true }));
+    const townTowerMat = makeStencilMat(new THREE.MeshBasicMaterial({ color: initMtn.townTower, opacity: 1, depthTest: true, depthWrite: true }));
+    const townBeaconMat = makeStencilMat(new THREE.MeshBasicMaterial({ color: '#FF6B6B', opacity: initPreset.isDarkSurface ? 0.95 : 0.25, depthTest: true, depthWrite: false }));
+    const trainBodyMat = makeStencilMat(new THREE.MeshBasicMaterial({ color: initMtn.trainBody, opacity: 1, depthTest: true, depthWrite: true }));
+    const trainWinMat = makeStencilMat(new THREE.MeshBasicMaterial({ color: initMtn.trainWin, opacity: initPreset.isDarkSurface ? 0.96 : initPreset.mode === 'sunset' ? 0.78 : 0.55, depthTest: true, depthWrite: false }));
+
+    const townscape = buildDistantTownscape(
+      townBodyMat,
+      townRoofMat,
+      townWinMat,
+      townBridgeMat,
+      townTowerMat,
+      townBeaconMat,
+      trainBodyMat,
+      trainWinMat
+    );
+    townscape.group.position.set(0, 1.54, backWallZ - 1.35);
+    townscape.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.renderOrder = 15;
+    });
+    townscape.trainGroup.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.renderOrder = 16;
+    });
+    townscape.beaconMesh.renderOrder = 16;
+    exteriorGroup.add(townscape.group);
+
+    // 9) 近景の建築模型ツリー群（風で静かに揺れる・街とタワーを避けて両脇をフレーミング）
     const extTrunkMat = makeStencilMat(
       new THREE.MeshBasicMaterial({ color: initExt.trunk, opacity: 1, depthTest: true, depthWrite: true })
     );
@@ -1040,23 +1328,83 @@ export default function StudyRoom3D({
     const extLeafMatB = makeStencilMat(
       new THREE.MeshBasicMaterial({ color: initExt.treeB, opacity: 1, depthTest: true, depthWrite: true })
     );
+    const extTrees: THREE.Group[] = [];
     const treePlacements = [
-      { x: -7.4, z: -1.35, s: 0.95 },
-      { x: -5.4, z: -1.20, s: 1.12 },
-      { x: -3.5, z: -1.38, s: 0.86 },
-      { x: -1.4, z: -1.16, s: 1.05 },
-      { x: 0.8, z: -1.40, s: 0.92 },
-      { x: 2.9, z: -1.22, s: 1.10 },
-      { x: 5.0, z: -1.35, s: 0.88 },
+      { x: -6.8, z: -0.95, s: 0.88 },
+      { x: -4.9, z: -0.90, s: 0.94 },
+      { x: -0.2, z: -0.95, s: 0.72 },
+      { x: 1.4, z: -1.05, s: 0.88 },
+      { x: 3.1, z: -0.92, s: 0.98 },
+      { x: 5.2, z: -1.02, s: 0.86 },
     ];
     treePlacements.forEach((tp) => {
       const tree = buildArchitecturalTree(tp.s, extTrunkMat, extLeafMatA, extLeafMatB);
-      tree.position.set(tp.x, -1.25, backWallZ + tp.z);
+      tree.position.set(tp.x, -0.22, backWallZ + tp.z);
       tree.traverse((o) => {
         if (o instanceof THREE.Mesh) o.renderOrder = 16;
       });
       exteriorGroup.add(tree);
+      extTrees.push(tree);
     });
+
+    // 9) 天気連動：雨粒（LineSegments）＆雪（Points）— 窓の視線高さ y = 0.5..3.4
+    const rainCount = 220;
+    const rainPositions = new Float32Array(rainCount * 6);
+    const rainSeeds = new Float32Array(rainCount);
+    const rainLen = 0.34;
+    const rainSlant = 0.08;
+    for (let i = 0; i < rainCount; i += 1) {
+      const rx = (Math.random() - 0.5) * 16;
+      const ry = 0.4 + Math.random() * 3.0;
+      const rz = backWallZ - 0.65 - Math.random() * 1.9;
+      rainSeeds[i] = 0.8 + Math.random() * 0.55;
+      rainPositions[i * 6 + 0] = rx;
+      rainPositions[i * 6 + 1] = ry;
+      rainPositions[i * 6 + 2] = rz;
+      rainPositions[i * 6 + 3] = rx - rainSlant;
+      rainPositions[i * 6 + 4] = ry - rainLen;
+      rainPositions[i * 6 + 5] = rz;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    const rainMat = makeStencilMat(
+      new THREE.LineBasicMaterial({
+        color: '#DCEBFF',
+        opacity: 0,
+        depthTest: true,
+        depthWrite: false,
+      })
+    );
+    const extRain = new THREE.LineSegments(rainGeo, rainMat);
+    extRain.visible = false;
+    extRain.renderOrder = 16;
+    exteriorGroup.add(extRain);
+
+    const snowCount = 110;
+    const snowPositions = new Float32Array(snowCount * 3);
+    const snowSeeds = new Float32Array(snowCount);
+    for (let i = 0; i < snowCount; i += 1) {
+      snowPositions[i * 3 + 0] = (Math.random() - 0.5) * 16;
+      snowPositions[i * 3 + 1] = 0.4 + Math.random() * 3.0;
+      snowPositions[i * 3 + 2] = backWallZ - 0.65 - Math.random() * 2.0;
+      snowSeeds[i] = Math.random() * Math.PI * 2;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPositions, 3));
+    const snowMat = makeStencilMat(
+      new THREE.PointsMaterial({
+        color: '#F1F6FC',
+        map: softParticleTex,
+        size: 0.14,
+        opacity: 0,
+        depthTest: true,
+        depthWrite: false,
+      })
+    );
+    const extSnow = new THREE.Points(snowGeo, snowMat);
+    extSnow.visible = false;
+    extSnow.renderOrder = 16;
+    exteriorGroup.add(extSnow);
 
     // 極薄ガラス反射パネル（ステンシル描画のあと renderOrder = 17）
     const winGlassSheenMat = registerFadeMat(
@@ -2328,10 +2676,10 @@ export default function StudyRoom3D({
             targetElevation = 0.42;
             targetPanOffset.set(lounge.centerX * 0.85, 0, lounge.centerZ * 0.55);
           } else if (cmd.preset === 'window') {
-            targetZoom = 2.45;
-            targetAzimuth = 0.12;
-            targetElevation = 0.14;
-            targetPanOffset.set(table.centerX - 0.15, 0, -platformD * 0.18);
+            targetZoom = 2.95;
+            targetAzimuth = 0.06;
+            targetElevation = 0.09;
+            targetPanOffset.set(table.centerX - 0.15, 0, -platformD * 0.24);
           } else if (cmd.preset === 'booths') {
             targetZoom = 1.45;
             targetAzimuth = Math.PI + 0.38;
@@ -2426,16 +2774,8 @@ export default function StudyRoom3D({
         }
       }
 
-      if (
-        autoRotateRef.current &&
-        activePointers.size === 0 &&
-        pressedKeys.size === 0 &&
-        !ea.active &&
-        !currentFocused &&
-        !prefersReducedMotion
-      ) {
-        targetAzimuth += dt * 0.08;
-      }
+      // 自動回転は廃止（ユーザー操作・固定視点切替のみ）
+      void autoRotateRef.current;
 
       const damping = 1 - Math.exp(-8 * dt);
       azimuth += (targetAzimuth - azimuth) * damping;
@@ -2509,15 +2849,66 @@ export default function StudyRoom3D({
 
       windowPortalMask.visible = backWallOpacity > 0.58;
       exteriorGroup.visible = extFade > 0.02;
+      // カメラ仰角に合わせて窓外の地平線高さを緩やかに補正し、俯瞰・接写のどちらでも街と月が映るようにする
+      exteriorGroup.position.y = clamp((elevation - 0.14) * -1.45, -0.78, 0.0);
       extSkyMat.uniforms.uTop.value.lerp(tmpColor.set(preset.skyTop), colorAlpha);
       extSkyMat.uniforms.uMid.value.lerp(tmpColor.set(preset.skyMid), colorAlpha);
       extSkyMat.uniforms.uBottom.value.lerp(tmpColor.set(preset.skyBottom), colorAlpha);
+      extSkyMat.uniforms.uHorizonGlow.value.lerp(tmpColor.set(getHorizonGlowHex(preset)), colorAlpha);
+      extSkyMat.uniforms.uNightFactor.value +=
+        ((preset.isDarkSurface ? 1.0 : 0.0) - extSkyMat.uniforms.uNightFactor.value) * colorAlpha;
       extSkyMat.uniforms.uOpacity.value = extFade;
 
-      farMtnMat.color.lerp(tmpColor.set(extColors.farMtn), colorAlpha);
-      farMtnMat.opacity = extFade;
-      midMtnMat.color.lerp(tmpColor.set(extColors.midMtn), colorAlpha);
-      midMtnMat.opacity = extFade;
+      const mtnPal = getMountainPalette(preset);
+      ultraFarMtnMat.uniforms.uBaseColor.value.lerp(tmpColor.set(mtnPal.ultraBase), colorAlpha);
+      ultraFarMtnMat.uniforms.uRimColor.value.lerp(tmpColor.set(mtnPal.ultraRim), colorAlpha);
+      ultraFarMtnMat.uniforms.uMistColor.value.lerp(tmpColor.set(mtnPal.ultraMist), colorAlpha);
+      ultraFarMtnMat.uniforms.uOpacity.value = extFade * 0.86;
+
+      farMtnMat.uniforms.uBaseColor.value.lerp(tmpColor.set(mtnPal.farBase), colorAlpha);
+      farMtnMat.uniforms.uRimColor.value.lerp(tmpColor.set(mtnPal.farRim), colorAlpha);
+      farMtnMat.uniforms.uMistColor.value.lerp(tmpColor.set(mtnPal.farMist), colorAlpha);
+      farMtnMat.uniforms.uOpacity.value = extFade;
+
+      midMtnMat.uniforms.uBaseColor.value.lerp(tmpColor.set(mtnPal.midBase), colorAlpha);
+      midMtnMat.uniforms.uRimColor.value.lerp(tmpColor.set(mtnPal.midRim), colorAlpha);
+      midMtnMat.uniforms.uMistColor.value.lerp(tmpColor.set(mtnPal.midMist), colorAlpha);
+      midMtnMat.uniforms.uOpacity.value = extFade;
+
+      waterMat.uniforms.uWaterColor.value.lerp(tmpColor.set(mtnPal.water), colorAlpha);
+      waterMat.uniforms.uGlintColor.value.lerp(tmpColor.set(mtnPal.glint), colorAlpha);
+      waterMat.uniforms.uTime.value = prefersReducedMotion ? 0 : tSec;
+      waterMat.uniforms.uOpacity.value = 0.92 * extFade;
+
+      // 3D街並み・電車・タワーのカラー＆アニメーション更新
+      townBodyMat.color.lerp(tmpColor.set(mtnPal.townBody), colorAlpha);
+      townBodyMat.opacity = extFade;
+      townRoofMat.color.lerp(tmpColor.set(mtnPal.townRoof), colorAlpha);
+      townRoofMat.opacity = extFade;
+      townWinMat.color.lerp(tmpColor.set(mtnPal.townWin), colorAlpha);
+      townWinMat.opacity +=
+        ((preset.isDarkSurface ? 0.92 : preset.mode === 'sunset' ? 0.65 : 0.36) * extFade -
+          townWinMat.opacity) *
+        colorAlpha;
+      townBridgeMat.color.lerp(tmpColor.set(mtnPal.townBridge), colorAlpha);
+      townBridgeMat.opacity = extFade;
+      townTowerMat.color.lerp(tmpColor.set(mtnPal.townTower), colorAlpha);
+      townTowerMat.opacity = extFade;
+      trainBodyMat.color.lerp(tmpColor.set(mtnPal.trainBody), colorAlpha);
+      trainBodyMat.opacity = extFade;
+      trainWinMat.color.lerp(tmpColor.set(mtnPal.trainWin), colorAlpha);
+      trainWinMat.opacity +=
+        ((preset.isDarkSurface ? 0.96 : preset.mode === 'sunset' ? 0.78 : 0.52) * extFade -
+          trainWinMat.opacity) *
+        colorAlpha;
+      const beaconPulse = prefersReducedMotion ? 0.8 : 0.45 + 0.55 * Math.max(0, Math.sin(tSec * 2.4));
+      townBeaconMat.opacity = (preset.isDarkSurface ? 0.95 : 0.25) * beaconPulse * extFade;
+
+      if (!prefersReducedMotion) {
+        const trainCycle = (tSec % 14) / 14; // 14秒周期で途切れず静かに横断
+        townscape.trainGroup.position.x = -9.5 + trainCycle * 16.0;
+      }
+
       extTrunkMat.color.lerp(tmpColor.set(extColors.trunk), colorAlpha);
       extTrunkMat.opacity = extFade;
       extLeafMatA.color.lerp(tmpColor.set(extColors.treeA), colorAlpha);
@@ -2525,34 +2916,145 @@ export default function StudyRoom3D({
       extLeafMatB.color.lerp(tmpColor.set(extColors.treeB), colorAlpha);
       extLeafMatB.opacity = extFade;
 
-      cloudMat.color.lerp(tmpColor.set(extColors.cloud), colorAlpha);
-      cloudMat.opacity += (extColors.cloudOp - cloudMat.opacity) * colorAlpha;
-      const cloudVis = cloudMat.opacity > 0.02;
+      // 天気（OpenWeather）による空・雲・降水・光量の滑らかな連動
+      const wData = weatherRef.current;
+      const cond = wData?.condition ?? 'clear';
+      const isRainy = cond === 'rain' || cond === 'drizzle' || cond === 'thunder';
+      const isSnowy = cond === 'snow';
+      const isOvercast =
+        isRainy || isSnowy || cond === 'mist' || (cond === 'clouds' && (wData?.cloudsPct ?? 0) >= 65);
+      const cloudFactor = wData?.available
+        ? Math.max(0.15, wData.cloudsPct / 100)
+        : 1.0;
+
+      // 近景樹木の穏やかな風揺れ
+      if (!prefersReducedMotion) {
+        const swayAmp = isRainy ? 0.032 : 0.011;
+        for (let ti = 0; ti < extTrees.length; ti += 1) {
+          extTrees[ti].rotation.z = Math.sin(tSec * 0.85 + ti * 1.3) * swayAmp;
+        }
+      }
+
+      // 雷（thunder）時の控えめな遠方稲光パルス
+      let lightningFlash = 0;
+      if (cond === 'thunder' && !prefersReducedMotion) {
+        const phase = tSec % 10.5;
+        if (phase > 9.4 && phase < 9.52) lightningFlash = 0.28;
+        else if (phase > 9.6 && phase < 9.68) lightningFlash = 0.18;
+      }
+
+      const targetCloudOp = (wData?.available
+        ? isRainy || isSnowy || cond === 'mist'
+          ? Math.max(extColors.cloudOp, preset.isDarkSurface ? 0.42 : 0.88)
+          : Math.max(extColors.cloudOp * cloudFactor, (preset.isDarkSurface ? 0.12 : 0.24) * cloudFactor)
+        : extColors.cloudOp) * extFade;
+
+      const cCols = getCloudColors(preset);
+      cloudMat.uniforms.uTopColor.value.lerp(
+        tmpColor.set(isRainy || isSnowy ? (preset.isDarkSurface ? '#3B4E6B' : '#DFE6EE') : cCols.top),
+        colorAlpha
+      );
+      cloudMat.uniforms.uBottomColor.value.lerp(
+        tmpColor.set(isRainy || isSnowy ? (preset.isDarkSurface ? '#1C293D' : '#94A3B8') : cCols.bottom),
+        colorAlpha
+      );
+      cloudMat.uniforms.uOpacity.value += (targetCloudOp - cloudMat.uniforms.uOpacity.value) * colorAlpha;
+      const cloudVis = cloudMat.uniforms.uOpacity.value > 0.02;
       cloudClusters.forEach((cc) => {
         cc.group.visible = cloudVis;
         if (!prefersReducedMotion && cloudVis) {
           const span = 18;
-          const wrapped = ((((cc.baseX + tSec * cc.speed) + span / 2) % span) + span) % span - span / 2;
+          const speedBoost = isRainy ? 1.8 : 1.0;
+          const wrapped =
+            ((((cc.baseX + tSec * cc.speed * speedBoost) + span / 2) % span) + span) % span - span / 2;
           cc.group.position.x = wrapped;
         }
       });
 
+      const skyClearFactor = isOvercast ? 0.18 : 1.0;
       const twinkle = prefersReducedMotion ? 1.0 : 0.78 + 0.22 * Math.sin(tSec * 2.1);
-      starMat.opacity += (extColors.starOp * twinkle * extFade - starMat.opacity) * colorAlpha;
+      starMat.opacity +=
+        (extColors.starOp * twinkle * skyClearFactor * extFade - starMat.opacity) * colorAlpha;
       extStars.visible = starMat.opacity > 0.02;
+      microStarMat.opacity = starMat.opacity * 0.56;
+      extMicroStars.visible = extStars.visible;
 
-      moonMat.opacity += (extColors.moonOp * extFade - moonMat.opacity) * colorAlpha;
-      moonHaloMat.opacity = moonMat.opacity * 0.42;
+      // 流れ星アニメーション（晴れた夜空のみ）
+      if (preset.hasStars && !isOvercast && !prefersReducedMotion && extFade > 0.5) {
+        const mPhase = tSec % 14.0;
+        if (mPhase < 0.75) {
+          const mp = mPhase / 0.75;
+          const mx = 1.8 - mp * 5.2;
+          const my = 2.25 - mp * 1.05;
+          const mAttr = meteorGeo.getAttribute('position') as THREE.BufferAttribute;
+          mAttr.setXYZ(0, mx, my, backWallZ - 3.8);
+          mAttr.setXYZ(1, mx + 0.85, my + 0.24, backWallZ - 3.8);
+          mAttr.needsUpdate = true;
+          meteorMat.opacity = Math.sin(mp * Math.PI) * 0.85 * extFade;
+          extMeteor.visible = true;
+        } else {
+          extMeteor.visible = false;
+        }
+      } else {
+        extMeteor.visible = false;
+      }
+
+      moonMat.opacity +=
+        (extColors.moonOp * (isRainy || isSnowy ? 0.18 : 1.0) * extFade - moonMat.opacity) * colorAlpha;
+      moonHaloMat.opacity = moonMat.opacity * 0.48;
+      moonOuterHaloMat.opacity = moonMat.opacity * 0.24;
       moonGroup.visible = moonMat.opacity > 0.02;
 
-      sunMat.opacity += (extColors.sunOp * extFade - sunMat.opacity) * colorAlpha;
+      sunMat.opacity +=
+        (extColors.sunOp * (isOvercast ? 0.0 : 1.0) * extFade - sunMat.opacity) * colorAlpha;
       sunHaloMat.opacity = sunMat.opacity * 0.58;
       sunGroup.visible = sunMat.opacity > 0.02;
 
-      winGlassSheenMat.opacity = 0.06 * backWallOpacity;
+      // 窓外の雨粒アニメーション
+      const targetRainOp = (isRainy ? (cond === 'drizzle' ? 0.48 : 0.74) : 0) * extFade;
+      rainMat.opacity += (targetRainOp - rainMat.opacity) * colorAlpha;
+      extRain.visible = rainMat.opacity > 0.02;
+      if (extRain.visible && !prefersReducedMotion) {
+        const rAttr = rainGeo.getAttribute('position') as THREE.BufferAttribute;
+        const speedMult = cond === 'drizzle' ? 4.2 : 7.6;
+        for (let i = 0; i < rainCount; i += 1) {
+          let x = rAttr.getX(i * 2) - rainSlant * speedMult * dt * rainSeeds[i];
+          let y = rAttr.getY(i * 2) - speedMult * dt * rainSeeds[i];
+          if (y < 0.35) {
+            y = 3.25 + Math.random() * 0.4;
+            x = (Math.random() - 0.5) * 16;
+          }
+          const z = rAttr.getZ(i * 2);
+          rAttr.setXYZ(i * 2, x, y, z);
+          rAttr.setXYZ(i * 2 + 1, x - rainSlant, y - rainLen, z);
+        }
+        rAttr.needsUpdate = true;
+      }
+
+      // 窓外の雪アニメーション
+      const targetSnowOp = (isSnowy ? 0.78 : 0) * extFade;
+      snowMat.opacity += (targetSnowOp - snowMat.opacity) * colorAlpha;
+      extSnow.visible = snowMat.opacity > 0.02;
+      if (extSnow.visible && !prefersReducedMotion) {
+        const sAttr = snowGeo.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < snowCount; i += 1) {
+          let x = sAttr.getX(i) + Math.sin(tSec * 0.9 + snowSeeds[i]) * 0.25 * dt;
+          let y = sAttr.getY(i) - (0.55 + (i % 3) * 0.14) * dt;
+          if (y < 0.35) {
+            y = 3.3 + Math.random() * 0.4;
+            x = (Math.random() - 0.5) * 16;
+          }
+          sAttr.setX(i, x);
+          sAttr.setY(i, y);
+        }
+        sAttr.needsUpdate = true;
+      }
+
+      winGlassSheenMat.opacity = (isRainy ? 0.09 : 0.06) * backWallOpacity;
 
       sunbeamMat.color.lerp(tmpColor.set(preset.sunbeamColor), colorAlpha);
-      sunbeamMat.opacity = preset.sunbeamOpacity * backWallOpacity;
+      sunbeamMat.opacity =
+        (preset.sunbeamOpacity * (isOvercast ? 0.18 : 1.0) + lightningFlash) * backWallOpacity;
       sunbeamGroup.visible = sunbeamMat.opacity > 0.005;
 
       // 小上がり段差間接LED・白木ウィンドウシル・ベランダの色調同期
@@ -2907,10 +3409,10 @@ export default function StudyRoom3D({
       <div className="pointer-events-none absolute inset-0 isolate z-0 overflow-hidden">
         <div
           ref={loungeLabelRef}
-          className={`absolute left-0 top-0 z-0 will-change-transform rounded-full border px-2.5 py-0.5 text-[10px] font-bold tracking-wide shadow-sm ${
+          className={`absolute left-0 top-0 z-0 will-change-transform rounded-full px-2.5 py-0.5 text-[10px] font-bold tracking-wide shadow-[0_2px_10px_rgba(15,23,42,0.14)] backdrop-blur-sm ${
             isDark
-              ? 'bg-[#1E293B]/92 border-white/20 text-slate-100'
-              : 'bg-white/94 border-slate-300/95 text-slate-700'
+              ? 'bg-[#1E293B]/82 text-slate-100'
+              : 'bg-white/85 text-slate-700'
           }`}
         >
           休憩スペース
@@ -2933,15 +3435,15 @@ export default function StudyRoom3D({
             >
               {isOccupied && member.studyNote && (() => {
                 const canEditMine = member.isMe && Boolean(onClickMyBubble);
-                const bubbleCls = `relative max-w-[168px] rounded-2xl border px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_3px_12px_rgba(15,23,42,0.14)] break-words text-center ${
+                const bubbleCls = `relative max-w-[168px] rounded-2xl px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_4px_14px_rgba(15,23,42,0.16)] break-words text-center backdrop-blur-sm ${
                   isDark
-                    ? 'bg-[#243248]/96 border-amber-300/55 text-amber-50'
-                    : 'bg-white/98 border-amber-300/90 text-slate-900'
+                    ? 'bg-[#243248]/90 text-amber-50'
+                    : 'bg-white/92 text-slate-900'
                 }`;
-                const tailCls = `pointer-events-none absolute left-1/2 -bottom-[5px] size-2 -translate-x-1/2 rotate-45 border-r border-b ${
+                const tailCls = `pointer-events-none absolute left-1/2 -bottom-[4px] size-2 -translate-x-1/2 rotate-45 ${
                   isDark
-                    ? 'bg-[#243248] border-amber-300/55'
-                    : 'bg-white border-amber-300/90'
+                    ? 'bg-[#243248]'
+                    : 'bg-white'
                 }`;
                 if (canEditMine) {
                   return (
@@ -2973,23 +3475,23 @@ export default function StudyRoom3D({
                   e.stopPropagation();
                   onSelectStudent(isFocused ? null : member.studentId);
                 }}
-                className={`pointer-events-auto cursor-pointer transition-transform hover:scale-105 active:scale-95 shadow-sm ${
+                className={`pointer-events-auto cursor-pointer transition-transform hover:scale-105 active:scale-95 shadow-[0_2px_10px_rgba(15,23,42,0.14)] backdrop-blur-sm ${
                   isOccupied
-                    ? `inline-flex items-center gap-1.5 rounded-full border pl-0.5 pr-2.5 py-0.5 ${
+                    ? `inline-flex items-center gap-1.5 rounded-full pl-0.5 pr-2.5 py-0.5 ${
                         isFocused ? 'ring-2 ring-blue-500/70' : ''
                       } ${
                         isDark
-                          ? 'bg-[#1E293B]/94 border-white/22 text-slate-50'
-                          : 'bg-white/96 border-slate-300/95 text-slate-900'
+                          ? 'bg-[#1E293B]/86 text-slate-50'
+                          : 'bg-white/90 text-slate-900'
                       }`
-                    : `inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${
+                    : `inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
                         isFocused
                           ? 'opacity-100 ring-2 ring-blue-500/70'
                           : 'opacity-90 hover:opacity-100'
                       } ${
                         isDark
-                          ? 'bg-[#1E293B]/90 border-white/18 text-slate-200'
-                          : 'bg-white/94 border-slate-300/90 text-slate-700'
+                          ? 'bg-[#1E293B]/80 text-slate-200'
+                          : 'bg-white/86 text-slate-700'
                       }`
                 }`}
                 title={`${member.displayName}の席にフォーカス`}

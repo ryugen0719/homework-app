@@ -1,10 +1,32 @@
 export type StudyRoomTimeMode =
-  | 'dawn'     // 早朝 (05:00 - 06:59)
+  | 'dawn'     // 早朝 (05:00 - 06:59 / 日の出前後)
   | 'morning'  // 朝   (07:00 - 10:59)
   | 'day'      // 昼   (11:00 - 15:59)
-  | 'sunset'   // 夕方 (16:00 - 17:59)
+  | 'sunset'   // 夕方 (16:00 - 17:59 / 日の入り前後)
   | 'evening'  // 夜   (18:00 - 20:59)
   | 'night';   // 深夜 (21:00 - 04:59)
+
+export type StudyRoomWeatherCondition =
+  | 'clear'
+  | 'clouds'
+  | 'rain'
+  | 'drizzle'
+  | 'snow'
+  | 'thunder'
+  | 'mist';
+
+export interface StudyRoomWeatherData {
+  available: true;
+  cityName: string;
+  condition: StudyRoomWeatherCondition;
+  description: string;
+  tempC: number;
+  cloudsPct: number;
+  windSpeedMs: number;
+  sunrise: number; // Unix seconds
+  sunset: number;  // Unix seconds
+  fetchedAt: number;
+}
 
 export interface StudyRoomTimePreset {
   mode: StudyRoomTimeMode;
@@ -560,9 +582,20 @@ export function computeRoomLayout(memberCount: number): RoomLayout {
 }
 
 /**
- * 日本時間（JST）の現在時刻から時間帯プリセット（6段階）を返す。
+ * 実測の日の出・日の入り時刻（OpenWeather）または日本時間（JST）の現在時刻から
+ * 時間帯プリセット（6段階）を返す。
  */
-export function getCurrentTimeModeJst(): StudyRoomTimeMode {
+export function getCurrentTimeModeJst(weather?: StudyRoomWeatherData | null): StudyRoomTimeMode {
+  if (weather?.available && weather.sunrise > 0 && weather.sunset > weather.sunrise) {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const { sunrise, sunset } = weather;
+    if (nowSec >= sunrise - 40 * 60 && nowSec < sunrise + 30 * 60) return 'dawn';
+    if (nowSec >= sunrise + 30 * 60 && nowSec < sunrise + 3 * 3600) return 'morning';
+    if (nowSec >= sunrise + 3 * 3600 && nowSec < sunset - 45 * 60) return 'day';
+    if (nowSec >= sunset - 45 * 60 && nowSec < sunset + 35 * 60) return 'sunset';
+    if (nowSec >= sunset + 35 * 60 && nowSec < sunset + 3 * 3600) return 'evening';
+    return 'night';
+  }
   try {
     const hourStr = new Intl.DateTimeFormat('en-US', {
       timeZone: 'Asia/Tokyo',
