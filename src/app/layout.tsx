@@ -7,7 +7,20 @@ export const metadata: Metadata = {
   description: '日々の勉強を記録し、みんなで共有して高め合う学習ノートです。',
   robots: { index: false, follow: false },
   manifest: '/manifest.webmanifest',
-  icons: { icon: '/icon.svg' },
+  appleWebApp: {
+    capable: true,
+    title: '宿題ノート',
+    statusBarStyle: 'default',
+  },
+  icons: {
+    icon: [
+      { url: '/favicon-32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
+    shortcut: '/favicon-32.png',
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
 };
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 export default function RootLayout({ children }: LayoutProps<'/'>) {

@@ -1,4 +1,5 @@
 'use client';
+/* eslint-disable @next/next/no-img-element */
 
 import { motion } from 'motion/react';
 
@@ -8,58 +9,16 @@ interface AppTitleProps {
   subtitle?: string;
 }
 
-/**
- * 宿題ノート専用のシンプルなノートマークSVG（装飾やグラデーションを排したフラット造形）
- */
-function NotebookMark({ size }: { size: number }) {
+function BrandMark({ size }: { size: number }) {
   return (
-    <svg
+    <img
+      src="/logo.png"
+      alt=""
       width={size}
       height={size}
-      viewBox="0 0 24 24"
-      fill="none"
       aria-hidden="true"
-      className="shrink-0"
-    >
-      {/* ノート本体 */}
-      <rect
-        x="4"
-        y="3"
-        width="16"
-        height="18"
-        rx="3"
-        className="fill-primary/12 stroke-primary"
-        strokeWidth="1.8"
-      />
-      {/* 背表紙ライン */}
-      <line
-        x1="8.5"
-        y1="3.5"
-        x2="8.5"
-        y2="20.5"
-        className="stroke-primary"
-        strokeWidth="1.6"
-      />
-      {/* 書き込まれた2本の罫線 */}
-      <line
-        x1="11.5"
-        y1="9"
-        x2="16.5"
-        y2="9"
-        className="stroke-primary"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-      <line
-        x1="11.5"
-        y1="13"
-        x2="15"
-        y2="13"
-        className="stroke-primary/65"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-    </svg>
+      className="shrink-0 object-contain"
+    />
   );
 }
 
@@ -77,9 +36,9 @@ export default function AppTitle({
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-          className="mb-3 grid size-13 place-items-center rounded-2xl bg-card border border-line shadow-subtle"
+          className="mb-3 grid size-14 place-items-center rounded-2xl bg-card border border-line shadow-subtle"
         >
-          <NotebookMark size={28} />
+          <BrandMark size={38} />
         </motion.div>
 
         <h1 className="m-0 flex items-center justify-center text-2xl sm:text-[28px] font-extrabold tracking-[-0.02em] text-ink leading-tight">
@@ -119,9 +78,9 @@ export default function AppTitle({
       <motion.span
         whileHover={{ rotate: -4 }}
         transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-        className="grid size-8 sm:size-9 shrink-0 place-items-center rounded-xl bg-card border border-line/80 shadow-subtle"
+        className="grid size-8 sm:size-9 shrink-0 place-items-center rounded-xl bg-card shadow-subtle"
       >
-        <NotebookMark size={20} />
+        <BrandMark size={24} />
       </motion.span>
 
       <div className="flex items-baseline gap-2 min-w-0">
