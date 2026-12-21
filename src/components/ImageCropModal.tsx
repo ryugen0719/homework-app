@@ -136,6 +136,57 @@ async function buildCroppedFile(
   return new File([blob], `${baseName}.${ext}`, { type: mime });
 }
 
+async function compressOriginalEvidence(imageSrc: string, originalFile: File): Promise<File> {
+  const img = await createImage(imageSrc);
+  const maxDim = 1600;
+  const longEdge = Math.max(img.naturalWidth, img.naturalHeight);
+  // 既に小さく軽量な WebP/JPEG ならそのまま返す
+  if (
+    longEdge <= maxDim &&
+    originalFile.size <= 450_000 &&
+    (originalFile.type === 'image/webp' || originalFile.type === 'image/jpeg')
+  ) {
+    return originalFile;
+  }
+  const scale = longEdge > maxDim ? maxDim / longEdge : 1;
+  const outW = Math.max(1, Math.round(img.naturalWidth * scale));
+  const outH = Math.max(1, Math.round(img.naturalHeight * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = outW;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return originalFile;
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, outW, outH);
+  ctx.drawImage(img, 0, 0, outW, outH);
+
+  const quality = 0.84;
+  const blob: Blob = await new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (b) => {
+        if (b) {
+          resolve(b);
+          return;
+        }
+        canvas.toBlob(
+          (jb) => (jb ? resolve(jb) : reject(new Error('Failed to compress image'))),
+          'image/jpeg',
+          quality
+        );
+      },
+      'image/webp',
+      quality
+    );
+  });
+  if (blob.size >= originalFile.size && longEdge <= maxDim) {
+    return originalFile;
+  }
+  const mime = blob.type === 'image/webp' ? 'image/webp' : 'image/jpeg';
+  const ext = mime === 'image/webp' ? 'webp' : 'jpg';
+  const baseName = originalFile.name.replace(/\.[^.]+$/, '') || 'image';
+  return new File([blob], `${baseName}.${ext}`, { type: mime });
+}
+
 export default function ImageCropModal({
   file,
   mode,
@@ -298,9 +349,23 @@ export default function ImageCropModal({
             {mode === 'evidence' && (
               <button
                 type="button"
-                onClick={() => onConfirm(file)}
+                onClick={async () => {
+                  if (!imageUrl) {
+                    onConfirm(file);
+                    return;
+                  }
+                  setProcessing(true);
+                  try {
+                    const compressed = await compressOriginalEvidence(imageUrl, file);
+                    onConfirm(compressed);
+                  } catch {
+                    onConfirm(file);
+                  } finally {
+                    setProcessing(false);
+                  }
+                }}
                 disabled={processing}
-                className="mr-auto text-xs font-semibold text-muted hover:text-ink px-2 py-1.5 cursor-pointer"
+                className="mr-auto text-xs font-semibold text-muted hover:text-ink px-2 py-1.5 cursor-pointer disabled:opacity-50"
               >
                 そのまま使う
               </button>

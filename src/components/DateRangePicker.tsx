@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { AnimatePresence, m } from 'motion/react';
 import {
   ArrowRight,
   Calendar,
@@ -304,7 +304,7 @@ export default function DateRangePicker({
       {/* フローティングカレンダーポップオーバー */}
       <AnimatePresence>
         {open && (
-          <motion.div
+          <m.div
             role="dialog"
             aria-label="比較期間カレンダー"
             initial={{ opacity: 0, y: 6, scale: 0.98 }}
@@ -482,7 +482,7 @@ export default function DateRangePicker({
                 完了
               </button>
             </div>
-          </motion.div>
+          </m.div>
         )}
       </AnimatePresence>
     </div>

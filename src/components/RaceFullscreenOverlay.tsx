@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import {
   Check,
   ChevronLeft,
@@ -144,15 +144,23 @@ export default function RaceFullscreenOverlay({
     onCloseRef.current = onClose;
   }, [onClose]);
 
-  // 現在時刻（15秒ごとに静かに更新）
+  // 現在時刻（15秒ごとに静かに更新・非表示時は停止）
   useEffect(() => {
     if (!open) return;
-    const update = () => setClockText(formatClockJst(new Date()));
+    const update = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      setClockText(formatClockJst(new Date()));
+    };
     const initId = window.setTimeout(update, 0);
     const id = window.setInterval(update, 15000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') update();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.clearTimeout(initId);
       window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [open]);
 
@@ -319,13 +327,7 @@ export default function RaceFullscreenOverlay({
       {/* 厳密時間同期の建築方眼グリッド＋四角オブジェクト＋勉強時間ルーラー */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 overflow-hidden"
-        style={{
-          maskImage:
-            'radial-gradient(ellipse 96% 94% at 50% 54%, rgba(0,0,0,0.98) 42%, rgba(0,0,0,0.32) 100%)',
-          WebkitMaskImage:
-            'radial-gradient(ellipse 96% 94% at 50% 54%, rgba(0,0,0,0.98) 42%, rgba(0,0,0,0.32) 100%)',
-        }}
+        className="pointer-events-none absolute inset-0 overflow-hidden sm:[mask-image:radial-gradient(ellipse_96%_94%_at_50%_54%,rgba(0,0,0,0.98)_42%,rgba(0,0,0,0.32)_100%)] sm:[-webkit-mask-image:radial-gradient(ellipse_96%_94%_at_50%_54%,rgba(0,0,0,0.98)_42%,rgba(0,0,0,0.32)_100%)]"
       >
         <RaceGridCanvas
           isRunning={Boolean(isMyRunning)}
@@ -913,7 +915,7 @@ export default function RaceFullscreenOverlay({
                       {/* 進行バー＆60秒前進ビームのクリップ領域 */}
                       <div className="pointer-events-none absolute inset-0 rounded-full overflow-hidden">
                         {/* 進行バー本体（サブミニット連続前進＋シームレス45度ストライプ） */}
-                        <motion.div
+                        <m.div
                           initial={false}
                           animate={{ width: `${barPct}%` }}
                           transition={barTransition}
@@ -965,7 +967,7 @@ export default function RaceFullscreenOverlay({
                       )}
 
                       {/* 大型ランナーアバター */}
-                      <motion.div
+                      <m.div
                         initial={false}
                         animate={{ left: `${barPct}%` }}
                         transition={barTransition}
@@ -1023,7 +1025,7 @@ export default function RaceFullscreenOverlay({
                               } shadow-lg`}
                           />
                         </div>
-                      </motion.div>
+                      </m.div>
                     </div>
                   </div>
 

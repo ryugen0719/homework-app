@@ -21,7 +21,10 @@ import {
   buildSelfCafeCounter,
   buildSoloStudyBooths,
   buildVoxelPlant,
+  createSharedAvatarAssets,
   rebuildBookStack,
+  STANDING_HIP_Y,
+  type VoxelAvatarRig,
 } from './geometryBuilders';
 import {
   createBirchWoodTexture,
@@ -62,23 +65,33 @@ interface StudyRoom3DProps {
   zoomCommand: ZoomCommand;
   enableDof?: boolean;
   dofLite?: boolean;
+  paused?: boolean;
   weather?: StudyRoomWeatherData | null;
   onClickMyBubble?: () => void;
   onWebGLUnsupported?: () => void;
 }
 
+type AvatarActivity = 'seated-desk' | 'seated-lounge' | 'standing-up' | 'walking' | 'sitting-down';
+
+interface WalkWaypoint {
+  x: number;
+  y: number;
+  z: number;
+  onStairs?: boolean;
+}
+
 interface DeskRuntime {
   studentId: string;
   isMe: boolean;
+  seedIndex: number;
   seat: CommunalSeatPosition;
   bookStackGroup: THREE.Group;
   chairGroup: THREE.Group;
   avatarGroup: THREE.Group;
-  rightArmPivot: THREE.Group;
-  leftArmPivot: THREE.Group;
+  rig: VoxelAvatarRig;
   lampBulbMat: THREE.MeshStandardMaterial;
   lampPoolMat: THREE.MeshBasicMaterial;
-  lampLight: THREE.PointLight;
+  lampWorldPos: THREE.Vector3;
   accentStripMat: THREE.MeshStandardMaterial;
   deskMatMeshMat: THREE.MeshStandardMaterial;
   lampIntensity: number;
@@ -90,7 +103,89 @@ interface DeskRuntime {
   currentAvatarY: number;
   currentAvatarZ: number;
   currentAvatarRotY: number;
+  currentGroundY: number;
   avatarInitialized: boolean;
+  activity: AvatarActivity;
+  targetZone: 'desk' | 'lounge';
+  waypoints: WalkWaypoint[];
+  waypointIdx: number;
+  finalGoalX: number;
+  finalGoalZ: number;
+  finalGoalRotY: number;
+  finalSeatY: number;
+  targetSlotIdx: number;
+  sitBlend: number;
+  walkPhase: number;
+  lastTransform: string;
+  lastZIndex: string;
+  lastOpacity: string;
+}
+
+function buildWalkPath(
+  fromZone: 'desk' | 'lounge',
+  toZone: 'desk' | 'lounge',
+  seat: CommunalSeatPosition,
+  slot: { x: number; z: number; rotationY: number; seatY: number },
+  table: { centerX: number; width: number },
+  lounge: { centerX: number; centerZ: number; elevation: number },
+  loungeDeckLeft: number,
+  stepCenterZ: number
+): WalkWaypoint[] {
+  const aisleX = (table.centerX + table.width / 2 + loungeDeckLeft) * 0.5;
+  const deckH = lounge.elevation;
+  const standDesk: WalkWaypoint = {
+    x: seat.x + Math.sin(seat.rotationY) * 0.54,
+    y: 0,
+    z: seat.z + Math.cos(seat.rotationY) * 0.54,
+  };
+  const aisleTurn: WalkWaypoint = {
+    x: aisleX,
+    y: 0,
+    z: seat.side === 'front' ? seat.z + 0.56 : seat.z - 0.56,
+  };
+  const stairBottom: WalkWaypoint = { x: loungeDeckLeft - 0.72, y: 0, z: stepCenterZ };
+  const stairMid1: WalkWaypoint = { x: loungeDeckLeft - 0.42, y: 0.12, z: stepCenterZ, onStairs: true };
+  const stairMid2: WalkWaypoint = { x: loungeDeckLeft - 0.14, y: 0.24, z: stepCenterZ, onStairs: true };
+  const stairTop: WalkWaypoint = { x: loungeDeckLeft + 0.24, y: deckH, z: stepCenterZ, onStairs: true };
+  const standLounge: WalkWaypoint = {
+    x: slot.x - Math.sin(slot.rotationY) * 0.36,
+    y: deckH,
+    z: slot.z - Math.cos(slot.rotationY) * 0.36,
+  };
+
+  // 丸ローテーブルを回避してL字ソファ奥側へ回り込む中継点
+  const needsCoffeeDetour = standLounge.z < lounge.centerZ - 0.42;
+  const detourFront: WalkWaypoint = { x: lounge.centerX + 0.30, y: deckH, z: lounge.centerZ + 0.54 };
+  const detourBack: WalkWaypoint = { x: lounge.centerX + 0.30, y: deckH, z: lounge.centerZ - 0.56 };
+
+  if (fromZone === 'desk' && toZone === 'lounge') {
+    const path: WalkWaypoint[] = [aisleTurn, stairBottom, stairMid1, stairMid2, stairTop];
+    if (needsCoffeeDetour) {
+      path.push(detourFront, detourBack);
+    }
+    path.push(standLounge);
+    return path;
+  }
+
+  if (fromZone === 'lounge' && toZone === 'desk') {
+    const path: WalkWaypoint[] = [];
+    if (needsCoffeeDetour) {
+      path.push(detourBack, detourFront);
+    }
+    path.push(stairTop, stairMid2, stairMid1, stairBottom, aisleTurn, standDesk);
+    return path;
+  }
+
+  return [toZone === 'lounge' ? standLounge : standDesk];
+}
+
+function getDeskSeatWorldPos(seat: CommunalSeatPosition): { x: number; z: number } {
+  // 椅子 (local z = -0.10) の座面中央にぴたりと一致させる
+  const offset = -0.10;
+  return {
+    x: seat.x + Math.sin(seat.rotationY) * offset,
+    z: seat.z + Math.cos(seat.rotationY) * offset,
+  };
 }
 
 function easeOutCubic(t: number): number {
@@ -131,6 +226,9 @@ function disposeObjectTree(root: THREE.Object3D): void {
       } else if (obj.material) {
         materials.add(obj.material);
       }
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose();
+      }
     }
   });
 
@@ -158,6 +256,7 @@ export default function StudyRoom3D({
   zoomCommand,
   enableDof = false,
   dofLite = false,
+  paused = false,
   weather = null,
   onClickMyBubble,
   onWebGLUnsupported,
@@ -171,10 +270,17 @@ export default function StudyRoom3D({
   const autoRotateRef = useRef<boolean>(autoRotate);
   const enableDofRef = useRef<boolean>(enableDof);
   const dofLiteRef = useRef<boolean>(dofLite);
+  const pausedRef = useRef<boolean>(paused);
+  const syncLoopRef = useRef<(() => void) | null>(null);
   const weatherRef = useRef<StudyRoomWeatherData | null>(weather);
   const focusedIdRef = useRef<string | null>(focusedStudentId);
   const onSelectStudentRef = useRef(onSelectStudent);
   const onWebGLUnsupportedRef = useRef(onWebGLUnsupported);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+    syncLoopRef.current?.();
+  }, [paused]);
 
   useEffect(() => {
     weatherRef.current = weather;
@@ -252,14 +358,19 @@ export default function StudyRoom3D({
     const currentMembers = membersRef.current;
     const layout = computeRoomLayout(currentMembers.length);
     const initPreset = TIME_PRESETS[timeModeRef.current];
+    const isLite =
+      typeof window !== 'undefined' &&
+      !window.matchMedia('(pointer: fine) and (min-width: 768px)').matches;
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: true,
+        antialias: !isLite || dpr < 2,
         alpha: true,
         stencil: true,
-        powerPreference: 'default',
+        powerPreference: isLite ? 'low-power' : 'default',
+        precision: isLite ? 'mediump' : 'highp',
       });
     } catch {
       onWebGLUnsupportedRef.current?.();
@@ -269,9 +380,10 @@ export default function StudyRoom3D({
     const scene = new THREE.Scene();
     scene.fog = new THREE.Fog(initPreset.sceneBg, 26, 56);
     renderer.setClearColor(0x000000, 0);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(dpr, isLite ? 1.4 : 2));
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = isLite ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
 
@@ -321,7 +433,8 @@ export default function StudyRoom3D({
     const dirLight = new THREE.DirectionalLight(initPreset.dirColor, initPreset.dirIntensity);
     dirLight.position.set(8.5, 13.5, 7.8);
     dirLight.castShadow = true;
-    dirLight.shadow.mapSize.set(1024, 1024);
+    const shadowSize = isLite ? 512 : 1024;
+    dirLight.shadow.mapSize.set(shadowSize, shadowSize);
     dirLight.shadow.camera.near = 1;
     dirLight.shadow.camera.far = 40;
     const shadowBound = Math.max(platformW, platformD) * 0.68 + 2.2;
@@ -346,9 +459,29 @@ export default function StudyRoom3D({
     const frontWallFadeMats: THREE.Material[] = [];
     const rightWallFadeMats: THREE.Material[] = [];
     const registerFadeMat = <T extends THREE.Material>(list: THREE.Material[], mat: T): T => {
-      mat.transparent = true;
       list.push(mat);
       return mat;
+    };
+    const applyWallFade = (
+      mats: THREE.Material[],
+      opacity: number,
+      wasTransparent: boolean
+    ): boolean => {
+      const shouldBeTransparent = opacity < 0.995;
+      if (shouldBeTransparent !== wasTransparent) {
+        for (let i = 0; i < mats.length; i += 1) {
+          mats[i].transparent = shouldBeTransparent;
+          mats[i].depthWrite = !shouldBeTransparent;
+          mats[i].needsUpdate = true;
+        }
+      }
+      if (shouldBeTransparent || wasTransparent) {
+        const nextOp = shouldBeTransparent ? opacity : 1;
+        for (let i = 0; i < mats.length; i += 1) {
+          mats[i].opacity = nextOp;
+        }
+      }
+      return shouldBeTransparent;
     };
     const makeStencilMat = <T extends THREE.Material>(mat: T): T => {
       mat.transparent = true;
@@ -1097,6 +1230,7 @@ export default function StudyRoom3D({
       })
     );
     const cloudClusters: Array<{ group: THREE.Group; baseX: number; speed: number }> = [];
+    const sharedCloudGeo = new THREE.SphereGeometry(1, isLite ? 8 : 10, isLite ? 6 : 8);
     const cloudSpecs = [
       { x: -6.8, y: 1.88, z: -2.35, s: 0.90, spd: 0.22 },
       { x: -3.4, y: 1.72, z: -2.75, s: 0.78, spd: 0.14 },
@@ -1114,7 +1248,7 @@ export default function StudyRoom3D({
         [0.12, 0.15, 0.40, 0.17],
         [-0.18, 0.12, 0.34, 0.15],
       ]) {
-        const puff = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 9), cloudMat);
+        const puff = new THREE.Mesh(sharedCloudGeo, cloudMat);
         puff.scale.set(rx * cs.s, ry * cs.s, 0.24 * cs.s);
         puff.position.set(ox * cs.s, oy * cs.s, 0);
         puff.renderOrder = 13;
@@ -1329,6 +1463,8 @@ export default function StudyRoom3D({
       new THREE.MeshBasicMaterial({ color: initExt.treeB, opacity: 1, depthTest: true, depthWrite: true })
     );
     const extTrees: THREE.Group[] = [];
+    const sharedTreeCanopyGeo = new THREE.SphereGeometry(1, isLite ? 8 : 10, isLite ? 6 : 8);
+    const sharedTreeTrunkGeo = new THREE.CylinderGeometry(0.06, 0.088, 1.05, 8);
     const treePlacements = [
       { x: -6.8, z: -0.95, s: 0.88 },
       { x: -4.9, z: -0.90, s: 0.94 },
@@ -1338,7 +1474,14 @@ export default function StudyRoom3D({
       { x: 5.2, z: -1.02, s: 0.86 },
     ];
     treePlacements.forEach((tp) => {
-      const tree = buildArchitecturalTree(tp.s, extTrunkMat, extLeafMatA, extLeafMatB);
+      const tree = buildArchitecturalTree(
+        tp.s,
+        extTrunkMat,
+        extLeafMatA,
+        extLeafMatB,
+        sharedTreeCanopyGeo,
+        sharedTreeTrunkGeo
+      );
       tree.position.set(tp.x, -0.22, backWallZ + tp.z);
       tree.traverse((o) => {
         if (o instanceof THREE.Mesh) o.renderOrder = 16;
@@ -1461,9 +1604,7 @@ export default function StudyRoom3D({
       shelfGroup.add(side);
     }
     const shelfBookColors = ['#3B82F6', '#059669', '#64748B', '#D97706', '#94A3B8', '#4F46E5', '#CBD5E1'];
-    const shelfBookMats = shelfBookColors.map((c) =>
-      registerFadeMat(backWallFadeMats, new THREE.MeshStandardMaterial({ color: c, roughness: 0.78 }))
-    );
+    const shelfBookRecords: Array<{ x: number; y: number; bw: number; bh: number; color: string }> = [];
     for (let row = 0; row < 4; row += 1) {
       const py = 0.08 + row * 0.43;
       const plank = new THREE.Mesh(new THREE.BoxGeometry(shelfW, 0.05, 0.30), backTrimMat);
@@ -1478,23 +1619,52 @@ export default function StudyRoom3D({
           if (bIdx % 5 === 4) bx += 0.15;
           const bw = 0.072 + ((bIdx * 3) % 3) * 0.014;
           const bh = 0.24 + ((bIdx * 5) % 4) * 0.028;
-          const book = new THREE.Mesh(
-            new THREE.BoxGeometry(bw, bh, 0.20),
-            shelfBookMats[bIdx % shelfBookMats.length]
-          );
-          book.position.set(bx, py + 0.025 + bh / 2, 0.01);
-          book.castShadow = true;
-          shelfGroup.add(book);
+          shelfBookRecords.push({
+            x: bx,
+            y: py + 0.025 + bh / 2,
+            bw,
+            bh,
+            color: shelfBookColors[bIdx % shelfBookColors.length],
+          });
           bx += bw + 0.018;
           bIdx += 1;
         }
       }
     }
-    // 本棚の温かい間接ウォッシュライト（夕方・夜・深夜に本を柔らかく照らす）
-    const shelfWashLight = new THREE.PointLight('#FFD9A6', initPreset.shelfWashBoost, 4.4, 2);
-    shelfWashLight.position.set(shelfCenterX, deckH + 1.62, -platformD / 2 + wallThick + 0.75);
-    shelfWashLight.castShadow = false;
-    roomGroup.add(shelfWashLight);
+    if (shelfBookRecords.length > 0) {
+      const shelfBooksMat = registerFadeMat(
+        backWallFadeMats,
+        new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.78 })
+      );
+      const shelfBooksInst = new THREE.InstancedMesh(
+        new THREE.BoxGeometry(1, 1, 1),
+        shelfBooksMat,
+        shelfBookRecords.length
+      );
+      const sDummy = new THREE.Object3D();
+      const sColor = new THREE.Color();
+      shelfBookRecords.forEach((rec, i) => {
+        sDummy.position.set(rec.x, rec.y, 0.01);
+        sDummy.rotation.set(0, 0, 0);
+        sDummy.scale.set(rec.bw, rec.bh, 0.2);
+        sDummy.updateMatrix();
+        shelfBooksInst.setMatrixAt(i, sDummy.matrix);
+        shelfBooksInst.setColorAt(i, sColor.set(rec.color));
+      });
+      shelfBooksInst.instanceMatrix.needsUpdate = true;
+      if (shelfBooksInst.instanceColor) shelfBooksInst.instanceColor.needsUpdate = true;
+      shelfBooksInst.castShadow = false;
+      shelfBooksInst.receiveShadow = false;
+      shelfGroup.add(shelfBooksInst);
+    }
+    // 本棚の温かい間接ウォッシュライト（モバイルはシェーダー負荷軽減のため省略）
+    let shelfWashLight: THREE.PointLight | null = null;
+    if (!isLite) {
+      shelfWashLight = new THREE.PointLight('#FFD9A6', initPreset.shelfWashBoost, 4.4, 2);
+      shelfWashLight.position.set(shelfCenterX, deckH + 1.62, -platformD / 2 + wallThick + 0.75);
+      shelfWashLight.castShadow = false;
+      roomGroup.add(shelfWashLight);
+    }
 
     // 背面壁の実時刻ミニ壁掛け時計（窓と本棚のちょうど中央に動的配置）
     const winRightEdge = winX + winW / 2;
@@ -1950,11 +2120,20 @@ export default function StudyRoom3D({
       const pendantMesh = buildPendantLamp(rodH, lampMetalMat, lampBrassMat, pShadeMat, pBulbMat);
       pGroup.add(pendantMesh);
 
-      const pLight = new THREE.PointLight('#FFD7A0', initPreset.pendantGlow * 1.35, 5.4, 2);
-      pLight.position.set(0, -0.22, 0);
-      pLight.castShadow = false;
-      pendantLights.push(pLight);
-      pGroup.add(pLight);
+      if (!isLite) {
+        const pLight = new THREE.PointLight('#FFD7A0', initPreset.pendantGlow * 1.35, 5.4, 2);
+        pLight.position.set(0, -0.22, 0);
+        pLight.castShadow = false;
+        pendantLights.push(pLight);
+        pGroup.add(pLight);
+      }
+    }
+    if (isLite) {
+      const centerTableLight = new THREE.PointLight('#FFD7A0', initPreset.pendantGlow * 1.8, 8.2, 2);
+      centerTableLight.position.set(table.centerX, 2.12, table.centerZ);
+      centerTableLight.castShadow = false;
+      pendantLights.push(centerTableLight);
+      roomGroup.add(centerTableLight);
     }
 
     // 5. 小上がり休憩スペース（+0.36m上：両面オープン本棚・L字カウチ・丸ローテーブル・湯気・植物・フロアランプ）
@@ -2133,6 +2312,28 @@ export default function StudyRoom3D({
     const desks: DeskRuntime[] = [];
     const hitboxes: THREE.Mesh[] = [];
     const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
+    const sharedDeskMatGeo = new THREE.BoxGeometry(0.94, 0.01, 0.56);
+    const sharedStripGeo = new THREE.BoxGeometry(1.42, 0.016, 0.048);
+    const sharedNbCoverGeo = new THREE.BoxGeometry(0.46, 0.02, 0.32);
+    const sharedPageGeo = new THREE.BoxGeometry(0.20, 0.012, 0.28);
+    const sharedPoolGeo = new THREE.PlaneGeometry(1.24, 1.24);
+    const sharedChairSeatGeo = new THREE.BoxGeometry(0.50, 0.055, 0.46);
+    const sharedChairBackGeo = new THREE.BoxGeometry(0.50, 0.32, 0.052);
+    const sharedChairLegGeo = new THREE.BoxGeometry(0.045, 0.43, 0.045);
+    const sharedHitboxGeo = new THREE.BoxGeometry(1.62, 1.55, 1.55);
+    const sharedAvatarAssets = createSharedAvatarAssets();
+
+    // デスクランプ用 PointLight プール（デスクトップは最大4灯、モバイルは0灯でフラグメントシェーダー負荷を一定化）
+    const deskLampLightPool: THREE.PointLight[] = [];
+    if (!isLite) {
+      const poolSize = Math.min(4, Math.max(1, currentMembers.length));
+      for (let lp = 0; lp < poolSize; lp += 1) {
+        const pl = new THREE.PointLight('#FFD399', 0, 4.0, 2);
+        pl.castShadow = false;
+        roomGroup.add(pl);
+        deskLampLightPool.push(pl);
+      }
+    }
 
     currentMembers.forEach((member, idx) => {
       const seat = layout.seats[idx];
@@ -2143,18 +2344,15 @@ export default function StudyRoom3D({
       seatGroup.rotation.y = seat.rotationY;
       roomGroup.add(seatGroup);
 
-      // デスクマット（テーブル中央寄り・はみ出しゼロ）
+      // デスクマット（座った腕とペンが自然に届く距離へ微調整）
       const deskMatMeshMat = new THREE.MeshStandardMaterial({
         color: member.isMe ? '#DBEAFE' : '#D1FAE5',
         roughness: 0.92,
         transparent: true,
         opacity: member.status === 'running' ? 0.85 : 0.44,
       });
-      const deskMat = new THREE.Mesh(
-        new THREE.BoxGeometry(0.94, 0.01, 0.56),
-        deskMatMeshMat
-      );
-      deskMat.position.set(-0.10, tabletopSurfaceY + 0.005, -0.82);
+      const deskMat = new THREE.Mesh(sharedDeskMatGeo, deskMatMeshMat);
+      deskMat.position.set(-0.10, tabletopSurfaceY + 0.005, -0.74);
       deskMat.receiveShadow = true;
       seatGroup.add(deskMat);
 
@@ -2165,26 +2363,23 @@ export default function StudyRoom3D({
         transparent: true,
         opacity: member.status === 'running' ? 0.92 : 0.34,
       });
-      const strip = new THREE.Mesh(
-        new THREE.BoxGeometry(1.42, 0.016, 0.048),
-        accentStripMat
-      );
+      const strip = new THREE.Mesh(sharedStripGeo, accentStripMat);
       strip.position.set(0, tabletopSurfaceY + 0.008, -0.50);
       seatGroup.add(strip);
 
-      // 開いたノート（罫線テクスチャ付き）
+      // 開いたノート（座った姿勢のペン先にぴったり合う位置）
       const notebookCoverMat = new THREE.MeshStandardMaterial({
         color: member.isMe ? '#2563EB' : '#008253',
         roughness: 0.82,
       });
-      const nbCover = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.02, 0.32), notebookCoverMat);
-      nbCover.position.set(-0.08, tabletopSurfaceY + 0.016, -0.82);
+      const nbCover = new THREE.Mesh(sharedNbCoverGeo, notebookCoverMat);
+      nbCover.position.set(-0.04, tabletopSurfaceY + 0.016, -0.70);
       seatGroup.add(nbCover);
-      const pgL = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.012, 0.28), paperMat);
-      pgL.position.set(-0.185, tabletopSurfaceY + 0.028, -0.82);
+      const pgL = new THREE.Mesh(sharedPageGeo, paperMat);
+      pgL.position.set(-0.145, tabletopSurfaceY + 0.028, -0.70);
       seatGroup.add(pgL);
-      const pgR = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.012, 0.28), paperMat);
-      pgR.position.set(0.025, tabletopSurfaceY + 0.028, -0.82);
+      const pgR = new THREE.Mesh(sharedPageGeo, paperMat);
+      pgR.position.set(0.065, tabletopSurfaceY + 0.028, -0.70);
       seatGroup.add(pgR);
 
       // 席ごとの個性小物（マグ色・ペン立て・電卓・付箋・サボテン）
@@ -2212,16 +2407,17 @@ export default function StudyRoom3D({
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      const pool = new THREE.Mesh(new THREE.PlaneGeometry(1.24, 1.24), lampPoolMat);
+      const pool = new THREE.Mesh(sharedPoolGeo, lampPoolMat);
       pool.rotation.x = -Math.PI / 2;
       pool.position.set(lampX + 0.38, tabletopSurfaceY + 0.011, lampZ + 0.32);
       pool.renderOrder = 20;
       seatGroup.add(pool);
 
-      const lampLight = new THREE.PointLight('#FFD399', 0, 4.0, 2);
-      lampLight.position.set(lampX + 0.22, tabletopSurfaceY + 0.36, lampZ + 0.16);
-      lampLight.castShadow = false;
-      seatGroup.add(lampLight);
+      const localLampPos = new THREE.Vector3(lampX + 0.22, tabletopSurfaceY + 0.36, lampZ + 0.16);
+      const lampWorldPos = localLampPos
+        .clone()
+        .applyAxisAngle(new THREE.Vector3(0, 1, 0), seat.rotationY)
+        .add(new THREE.Vector3(seat.x, 0, seat.z));
 
       // 本・プリントの山（テーブル奥行き内へ厳密配置）
       const bookStackGroup = new THREE.Group();
@@ -2238,56 +2434,56 @@ export default function StudyRoom3D({
 
       // 椅子
       const chairGroup = new THREE.Group();
-      chairGroup.position.set(0, 0, member.status === 'running' ? 0.08 : -0.14);
+      chairGroup.position.set(0, 0, member.status === 'running' ? -0.10 : -0.18);
       seatGroup.add(chairGroup);
 
-      const cSeat = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.055, 0.46), tableFrameMat);
+      const cSeat = new THREE.Mesh(sharedChairSeatGeo, tableFrameMat);
       cSeat.position.set(0, 0.44, 0);
       cSeat.castShadow = true;
       cSeat.receiveShadow = true;
       chairGroup.add(cSeat);
 
-      const cBack = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.32, 0.052), tableFrameMat);
+      const cBack = new THREE.Mesh(sharedChairBackGeo, tableFrameMat);
       cBack.position.set(0, 0.62, 0.20);
       cBack.castShadow = true;
       chairGroup.add(cBack);
 
-      const cLegGeo = new THREE.BoxGeometry(0.045, 0.43, 0.045);
       for (const [cx, cz] of [
         [-0.19, -0.17],
         [0.19, -0.17],
         [-0.19, 0.17],
         [0.19, 0.17],
       ]) {
-        const cLeg = new THREE.Mesh(cLegGeo, lampMetalMat);
+        const cLeg = new THREE.Mesh(sharedChairLegGeo, lampMetalMat);
         cLeg.position.set(cx, 0.215, cz);
         chairGroup.add(cLeg);
       }
 
       // クリック判定用ヒットボックス
-      const hitbox = new THREE.Mesh(new THREE.BoxGeometry(1.62, 1.55, 1.55), hitboxMat);
+      const hitbox = new THREE.Mesh(sharedHitboxGeo, hitboxMat);
       hitbox.position.set(0, 0.78, -0.52);
       hitbox.userData.studentId = member.studentId;
       seatGroup.add(hitbox);
       hitboxes.push(hitbox);
 
-      // 接地感のあるミニチュア建築フィギュア
-      const built = buildMiniatureAvatar(member.isMe, idx, skinCubeMat);
-      built.group.visible = member.status !== 'idle';
-      roomGroup.add(built.group);
+      // 関節可動式の建築ボクセルフィギュア（共有ジオメトリ＆ディテールマテリアル）
+      const rig = buildMiniatureAvatar(member.isMe, idx, skinCubeMat, sharedAvatarAssets);
+      rig.group.visible = member.status !== 'idle';
+      roomGroup.add(rig.group);
 
+      const initSeatPos = getDeskSeatWorldPos(seat);
       desks.push({
         studentId: member.studentId,
         isMe: member.isMe,
+        seedIndex: idx,
         seat,
         bookStackGroup,
         chairGroup,
-        avatarGroup: built.group,
-        rightArmPivot: built.rightArmPivot,
-        leftArmPivot: built.leftArmPivot,
+        avatarGroup: rig.group,
+        rig,
         lampBulbMat,
         lampPoolMat,
-        lampLight,
+        lampWorldPos,
         accentStripMat,
         deskMatMeshMat,
         lampIntensity: member.status === 'running' ? 1 : 0,
@@ -2295,11 +2491,26 @@ export default function StudyRoom3D({
         lastBookCount: initBookCount,
         lastGoalReached: member.goalReached,
         lastIsDark: initPreset.isDarkSurface,
-        currentAvatarX: seat.x,
-        currentAvatarY: 0.468,
-        currentAvatarZ: seat.z,
+        currentAvatarX: initSeatPos.x,
+        currentAvatarY: 0,
+        currentAvatarZ: initSeatPos.z,
         currentAvatarRotY: seat.rotationY,
+        currentGroundY: 0,
         avatarInitialized: false,
+        activity: member.status === 'paused' ? 'seated-lounge' : 'seated-desk',
+        targetZone: member.status === 'paused' ? 'lounge' : 'desk',
+        waypoints: [],
+        waypointIdx: 0,
+        finalGoalX: initSeatPos.x,
+        finalGoalZ: initSeatPos.z,
+        finalGoalRotY: seat.rotationY,
+        finalSeatY: 0.468,
+        targetSlotIdx: 0,
+        sitBlend: 1,
+        walkPhase: idx * 1.4,
+        lastTransform: '',
+        lastZIndex: '',
+        lastOpacity: '',
       });
     });
 
@@ -2455,7 +2666,7 @@ export default function StudyRoom3D({
 
       camera.aspect = aspect;
       camera.updateProjectionMatrix();
-      if (dofTarget) ensureDofTarget();
+      if (enableDofRef.current && dofTarget) ensureDofTarget();
     };
     updateCameraFrustum();
 
@@ -2635,12 +2846,27 @@ export default function StudyRoom3D({
     let leftWallOpacity = 1;
     let frontWallOpacity = 0;
     let rightWallOpacity = 0;
+    let backWallWasTrans = false;
+    let leftWallWasTrans = false;
+    let frontWallWasTrans = false;
+    let rightWallWasTrans = false;
+    let shadowDirty = true;
+    let lastShadowUpdateMs = 0;
+    let lastRenderMs = 0;
     let lastFocusedId: string | null = null;
     let rafId = 0;
     let isVisible = true;
     let isIntersecting = true;
+    let contextLost = false;
+    let contextLostTimer: number | null = null;
     let lastMs = performance.now();
     let lastClockUpdateMs = 0;
+    let lastLoungeTransform = '';
+    let lastLoungeOpacity = '';
+    const memberById = new Map<string, StudyRoomMember>();
+    const pausedOrder = new Map<string, number>();
+    let lastMembersRef: StudyRoomMember[] | null = null;
+    let pausedCountCache = 0;
 
     const renderFrame = (nowMs: number) => {
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));
@@ -2699,16 +2925,23 @@ export default function StudyRoom3D({
         hourHandPivot.rotation.z = -(((jst.hour % 12) + jst.minute / 60) / 12) * Math.PI * 2;
       }
 
-      const memberById = new Map<string, StudyRoomMember>();
-      const pausedOrder = new Map<string, number>();
-      let pIdx = 0;
-      for (const m of membersRef.current) {
-        memberById.set(m.studentId, m);
-        if (m.status === 'paused') {
-          pausedOrder.set(m.studentId, pIdx);
-          pIdx += 1;
+      const nextMembers = membersRef.current;
+      if (nextMembers !== lastMembersRef) {
+        lastMembersRef = nextMembers;
+        memberById.clear();
+        pausedOrder.clear();
+        let pIdxLocal = 0;
+        for (let i = 0; i < nextMembers.length; i += 1) {
+          const m = nextMembers[i];
+          memberById.set(m.studentId, m);
+          if (m.status === 'paused') {
+            pausedOrder.set(m.studentId, pIdxLocal);
+            pIdxLocal += 1;
+          }
         }
+        pausedCountCache = pIdxLocal;
       }
+      const pIdx = pausedCountCache;
 
       const currentFocused = focusedIdRef.current;
       if (currentFocused !== lastFocusedId) {
@@ -2787,7 +3020,11 @@ export default function StudyRoom3D({
         targetPanOffset.set(0, 0, 0);
         const fMember = memberById.get(focusedDesk.studentId);
         if (fMember?.status === 'paused') {
-          desiredTarget.set(focusedDesk.currentAvatarX, deckH + 0.78, focusedDesk.currentAvatarZ);
+          desiredTarget.set(
+            focusedDesk.currentAvatarX,
+            focusedDesk.currentAvatarY + focusedDesk.rig.pelvisPivot.position.y + 0.35,
+            focusedDesk.currentAvatarZ
+          );
         } else {
           desiredTarget.set(focusedDesk.seat.tableFocusX, 0.90, focusedDesk.seat.tableFocusZ);
         }
@@ -2825,18 +3062,10 @@ export default function StudyRoom3D({
       frontWallOpacity += (frontTargetOp - frontWallOpacity) * wallFadeAlpha;
       rightWallOpacity += (rightTargetOp - rightWallOpacity) * wallFadeAlpha;
 
-      for (let i = 0; i < backWallFadeMats.length; i += 1) {
-        backWallFadeMats[i].opacity = backWallOpacity;
-      }
-      for (let i = 0; i < leftWallFadeMats.length; i += 1) {
-        leftWallFadeMats[i].opacity = leftWallOpacity;
-      }
-      for (let i = 0; i < frontWallFadeMats.length; i += 1) {
-        frontWallFadeMats[i].opacity = frontWallOpacity;
-      }
-      for (let i = 0; i < rightWallFadeMats.length; i += 1) {
-        rightWallFadeMats[i].opacity = rightWallOpacity;
-      }
+      backWallWasTrans = applyWallFade(backWallFadeMats, backWallOpacity, backWallWasTrans);
+      leftWallWasTrans = applyWallFade(leftWallFadeMats, leftWallOpacity, leftWallWasTrans);
+      frontWallWasTrans = applyWallFade(frontWallFadeMats, frontWallOpacity, frontWallWasTrans);
+      rightWallWasTrans = applyWallFade(rightWallFadeMats, rightWallOpacity, rightWallWasTrans);
       backWallGroup.visible = backWallOpacity > 0.04;
       leftWallGroup.visible = leftWallOpacity > 0.04;
       frontWallGroup.visible = frontWallOpacity > 0.04;
@@ -3116,8 +3345,10 @@ export default function StudyRoom3D({
         pendantBulbMats[p].emissiveIntensity +=
           (Math.max(0.22, preset.pendantGlow * 1.15) - pendantBulbMats[p].emissiveIntensity) *
           colorAlpha;
-        pendantLights[p].intensity +=
-          (preset.pendantGlow * 1.35 - pendantLights[p].intensity) * colorAlpha;
+      }
+      for (let p = 0; p < pendantLights.length; p += 1) {
+        const targetInt = isLite ? preset.pendantGlow * 1.8 : preset.pendantGlow * 1.35;
+        pendantLights[p].intensity += (targetInt - pendantLights[p].intensity) * colorAlpha;
       }
       const anyPaused = pIdx > 0;
       loungeLampLight.intensity +=
@@ -3130,8 +3361,10 @@ export default function StudyRoom3D({
         ((anyPaused ? 1.15 : 0.8) * Math.max(0.24, preset.pendantGlow * 1.25) -
           flBulbMat.emissiveIntensity) *
         colorAlpha;
-      shelfWashLight.intensity +=
-        (preset.shelfWashBoost - shelfWashLight.intensity) * colorAlpha;
+      if (shelfWashLight) {
+        shelfWashLight.intensity +=
+          (preset.shelfWashBoost - shelfWashLight.intensity) * colorAlpha;
+      }
 
       // 光の粒子
       pMat.color.lerp(tmpColor.set(preset.particleColor), colorAlpha);
@@ -3161,11 +3394,16 @@ export default function StudyRoom3D({
       }
 
       // 各デスク＆接地フィギュア更新
+      let assignedDeskLights = 0;
+      let anySeatMoving = false;
       for (let i = 0; i < desks.length; i += 1) {
         const d = desks[i];
         const m = memberById.get(d.studentId);
         const status = m?.status ?? 'idle';
 
+        if (d.prevStatus !== status) {
+          shadowDirty = true;
+        }
         if (d.isMe && d.prevStatus === 'idle' && status === 'running' && !enterAnimRef.current.active) {
           enterAnimRef.current = { active: true, startMs: nowMs, studentId: d.studentId };
         }
@@ -3193,78 +3431,377 @@ export default function StudyRoom3D({
             preset.isDarkSurface,
             tabletopSurfaceY
           );
+          shadowDirty = true;
         }
 
         d.accentStripMat.opacity = isRunning ? 0.94 : isPaused ? 0.38 : 0.28;
         d.deskMatMeshMat.opacity = isRunning ? 0.88 : 0.44;
 
-        let slideOffsetLocalZ = 0;
         let lampAnimFactor = 1.0;
         if (ea.active && ea.studentId === d.studentId) {
-          const slideP = easeOutCubic(enterProgress / 0.44);
-          slideOffsetLocalZ = d.seat.enterOffsetZ * (1 - slideP);
           lampAnimFactor = enterProgress < 0.32 ? 0 : easeOutCubic((enterProgress - 0.32) / 0.28);
+          anySeatMoving = true;
         }
 
-        const targetChairLocalZ = isRunning ? 0.08 + slideOffsetLocalZ * 0.65 : -0.14;
-        d.chairGroup.position.z += (targetChairLocalZ - d.chairGroup.position.z) * (1 - Math.exp(-8 * dt));
+        const isChairTransitioning =
+          isRunning &&
+          (d.activity === 'standing-up' || d.activity === 'sitting-down' || (d.activity === 'walking' && d.targetZone === 'desk'));
+        const targetChairLocalZ =
+          d.activity === 'standing-up' || (d.activity === 'walking' && d.targetZone === 'lounge') || isChairTransitioning
+            ? 0.16
+            : isRunning
+              ? -0.10
+              : -0.18;
+        if (Math.abs(targetChairLocalZ - d.chairGroup.position.z) > 0.003) {
+          anySeatMoving = true;
+        }
+        d.chairGroup.position.z += (targetChairLocalZ - d.chairGroup.position.z) * (1 - Math.exp(-7.5 * dt));
 
         d.avatarGroup.visible = isOccupied;
         if (isOccupied) {
-          let goalX = d.seat.x + Math.sin(d.seat.rotationY) * slideOffsetLocalZ;
-          let goalY = 0.468; // 椅子座面 0.44 + 0.028 上面にぴったり接地
-          let goalZ = d.seat.z + Math.cos(d.seat.rotationY) * slideOffsetLocalZ;
-          let goalRotY = d.seat.rotationY;
+          const desiredZone: 'desk' | 'lounge' = isPaused ? 'lounge' : 'desk';
+          const slotIdx = (pausedOrder.get(d.studentId) ?? 0) % lounge.slots.length;
+          const slot = lounge.slots[slotIdx];
+          const deskSeatPos = getDeskSeatWorldPos(d.seat);
+          const standDeskX = d.seat.x + Math.sin(d.seat.rotationY) * 0.54;
+          const standDeskZ = d.seat.z + Math.cos(d.seat.rotationY) * 0.54;
+          const standLoungeX = slot.x - Math.sin(slot.rotationY) * 0.36;
+          const standLoungeZ = slot.z - Math.cos(slot.rotationY) * 0.36;
 
-          if (isPaused) {
-            const slotIdx = (pausedOrder.get(d.studentId) ?? 0) % lounge.slots.length;
-            const slot = lounge.slots[slotIdx];
-            goalX = slot.x;
-            goalY = slot.seatY;
-            goalZ = slot.z;
-            goalRotY = slot.rotationY;
-          }
+          const goalX = desiredZone === 'lounge' ? slot.x : deskSeatPos.x;
+          const goalZ = desiredZone === 'lounge' ? slot.z : deskSeatPos.z;
+          const goalRotY = desiredZone === 'lounge' ? slot.rotationY : d.seat.rotationY;
+          const goalSeatY = desiredZone === 'lounge' ? slot.seatY : 0.468;
+          const goalGroundY = desiredZone === 'lounge' ? deckH : 0;
 
           if (!d.avatarInitialized) {
-            d.currentAvatarX = goalX;
-            d.currentAvatarY = goalY;
-            d.currentAvatarZ = goalZ;
-            d.currentAvatarRotY = goalRotY;
             d.avatarInitialized = true;
-          } else {
-            const moveAlpha = 1 - Math.exp(-4.8 * dt);
-            d.currentAvatarX += (goalX - d.currentAvatarX) * moveAlpha;
-            d.currentAvatarY += (goalY - d.currentAvatarY) * moveAlpha;
-            d.currentAvatarZ += (goalZ - d.currentAvatarZ) * moveAlpha;
-            d.currentAvatarRotY = lerpAngle(d.currentAvatarRotY, goalRotY, moveAlpha);
+            d.targetZone = desiredZone;
+            d.targetSlotIdx = slotIdx;
+            d.finalGoalX = goalX;
+            d.finalGoalZ = goalZ;
+            d.finalGoalRotY = goalRotY;
+            d.finalSeatY = goalSeatY;
+            d.waypoints = [];
+            d.waypointIdx = 0;
+            shadowDirty = true;
+
+            if (desiredZone === 'desk' && ea.active && ea.studentId === d.studentId && !prefersReducedMotion) {
+              // 入室演出：席の後ろに立って歩き寄り、自然に椅子へ腰掛ける
+              d.currentAvatarX = d.seat.x + Math.sin(d.seat.rotationY) * 0.92;
+              d.currentAvatarZ = d.seat.z + Math.cos(d.seat.rotationY) * 0.92;
+              d.currentGroundY = 0;
+              d.currentAvatarY = 0;
+              d.currentAvatarRotY = d.seat.rotationY;
+              d.sitBlend = 0;
+              d.activity = 'walking';
+              d.waypoints = [{ x: standDeskX, y: 0, z: standDeskZ }];
+            } else {
+              d.currentAvatarX = goalX;
+              d.currentAvatarZ = goalZ;
+              d.currentGroundY = goalGroundY;
+              d.currentAvatarY = goalGroundY;
+              d.currentAvatarRotY = goalRotY;
+              d.sitBlend = 1;
+              d.activity = desiredZone === 'lounge' ? 'seated-lounge' : 'seated-desk';
+            }
+          } else if (desiredZone !== d.targetZone || (desiredZone === 'lounge' && slotIdx !== d.targetSlotIdx)) {
+            const prevZone = d.targetZone;
+            d.targetZone = desiredZone;
+            d.targetSlotIdx = slotIdx;
+            d.finalGoalX = goalX;
+            d.finalGoalZ = goalZ;
+            d.finalGoalRotY = goalRotY;
+            d.finalSeatY = goalSeatY;
+            shadowDirty = true;
+
+            if (prefersReducedMotion) {
+              d.currentAvatarX = goalX;
+              d.currentAvatarZ = goalZ;
+              d.currentGroundY = goalGroundY;
+              d.currentAvatarY = goalGroundY;
+              d.currentAvatarRotY = goalRotY;
+              d.sitBlend = 1;
+              d.waypoints = [];
+              d.waypointIdx = 0;
+              d.activity = desiredZone === 'lounge' ? 'seated-lounge' : 'seated-desk';
+            } else {
+              d.waypoints = buildWalkPath(
+                prevZone,
+                desiredZone,
+                d.seat,
+                slot,
+                table,
+                lounge,
+                loungeDeckLeft,
+                stepCenterZ
+              );
+              d.waypointIdx = 0;
+              d.activity = d.sitBlend > 0.15 ? 'standing-up' : 'walking';
+            }
           }
 
-          d.avatarGroup.position.x = d.currentAvatarX;
-          d.avatarGroup.position.z = d.currentAvatarZ;
+          // ステートマシン更新（立ち上がり → 経路歩行＋階段昇降 → 着席）
+          let walkingOnStairs = false;
+          if (d.activity === 'standing-up') {
+            anySeatMoving = true;
+            d.sitBlend = Math.max(0, d.sitBlend - dt * 2.8);
+            const standX = d.targetZone === 'lounge' ? standDeskX : standLoungeX;
+            const standZ = d.targetZone === 'lounge' ? standDeskZ : standLoungeZ;
+            const stepAlpha = 1 - Math.exp(-6.0 * dt);
+            d.currentAvatarX += (standX - d.currentAvatarX) * stepAlpha;
+            d.currentAvatarZ += (standZ - d.currentAvatarZ) * stepAlpha;
+            if (d.sitBlend <= 0.01) {
+              d.sitBlend = 0;
+              d.activity = 'walking';
+            }
+          } else if (d.activity === 'walking') {
+            anySeatMoving = true;
+            const wp = d.waypoints[d.waypointIdx];
+            if (!wp) {
+              d.activity = 'sitting-down';
+            } else {
+              walkingOnStairs = Boolean(wp.onStairs);
+              const speed = walkingOnStairs ? 1.15 : 1.48;
+              const dx = wp.x - d.currentAvatarX;
+              const dz = wp.z - d.currentAvatarZ;
+              const dist = Math.hypot(dx, dz);
+              if (dist > 0.04) {
+                const move = Math.min(dist, speed * dt);
+                d.currentAvatarX += (dx / dist) * move;
+                d.currentAvatarZ += (dz / dist) * move;
+                const targetYaw = Math.atan2(-dx, -dz);
+                d.currentAvatarRotY = lerpAngle(d.currentAvatarRotY, targetYaw, 1 - Math.exp(-10 * dt));
+                d.walkPhase += dt * (walkingOnStairs ? 7.6 : 8.6);
+              }
+              d.currentGroundY += (wp.y - d.currentGroundY) * (1 - Math.exp(-9.5 * dt));
+              if (dist <= 0.08) {
+                d.waypointIdx += 1;
+                if (d.waypointIdx >= d.waypoints.length) {
+                  d.activity = 'sitting-down';
+                }
+              }
+            }
+          } else if (d.activity === 'sitting-down') {
+            anySeatMoving = true;
+            const seatAlpha = 1 - Math.exp(-7.5 * dt);
+            d.currentAvatarX += (d.finalGoalX - d.currentAvatarX) * seatAlpha;
+            d.currentAvatarZ += (d.finalGoalZ - d.currentAvatarZ) * seatAlpha;
+            d.currentGroundY += (goalGroundY - d.currentGroundY) * seatAlpha;
+            d.currentAvatarRotY = lerpAngle(d.currentAvatarRotY, d.finalGoalRotY, seatAlpha);
+            d.sitBlend = Math.min(1, d.sitBlend + dt * 2.8);
+            if (d.sitBlend >= 0.99 && Math.hypot(d.finalGoalX - d.currentAvatarX, d.finalGoalZ - d.currentAvatarZ) < 0.03) {
+              d.sitBlend = 1;
+              d.currentAvatarX = d.finalGoalX;
+              d.currentAvatarZ = d.finalGoalZ;
+              d.currentGroundY = goalGroundY;
+              d.currentAvatarRotY = d.finalGoalRotY;
+              d.activity = d.targetZone === 'lounge' ? 'seated-lounge' : 'seated-desk';
+            }
+          }
+
+          d.currentAvatarY = d.currentGroundY;
+          d.avatarGroup.position.set(d.currentAvatarX, d.currentAvatarY, d.currentAvatarZ);
           d.avatarGroup.rotation.y = d.currentAvatarRotY;
 
-          if (isRunning && !prefersReducedMotion) {
-            const phase = tSec * 1.45 + i * 1.3;
-            d.avatarGroup.position.y = d.currentAvatarY + Math.sin(phase) * 0.012;
-            d.rightArmPivot.rotation.y = Math.sin(phase * 1.9) * 0.085;
-            d.rightArmPivot.rotation.x = Math.cos(phase * 1.5) * 0.03;
-            d.leftArmPivot.rotation.x = 0;
+          // 関節ポーズ計算（滑らかなダンピングで硬さを解消）
+          const r = d.rig;
+          const seed = d.seedIndex * 1.73;
+          const poseAlpha = prefersReducedMotion ? 1 : 1 - Math.exp(-10 * dt);
+          const localSeatedPelvisY = d.finalSeatY - d.currentGroundY + 0.062;
+          const isLowBench = d.targetZone === 'lounge' && d.finalSeatY < 0.36 + deckH;
+
+          let targetPelvisY = STANDING_HIP_Y;
+          let targetTorsoX = 0;
+          let targetTorsoY = 0;
+          let targetTorsoZ = 0;
+          let targetHeadX = 0;
+          let targetHeadY = 0;
+          let targetHeadZ = 0;
+          let targetLSx = 0;
+          let targetLSz = -0.06;
+          let targetLEx = 0.08;
+          let targetRSx = 0;
+          let targetRSz = 0.06;
+          let targetREx = 0.08;
+          let targetREy = 0;
+          let targetLHx = 0;
+          let targetLHz = 0;
+          let targetLKx = 0;
+          let targetRHx = 0;
+          let targetRHz = 0;
+          let targetRKx = 0;
+          let targetTailX = 0.10;
+          let targetTailZ = 0;
+
+          if (d.activity === 'walking') {
+            const wp = d.walkPhase;
+            targetPelvisY = STANDING_HIP_Y + Math.abs(Math.sin(wp)) * 0.030;
+            targetTorsoX = walkingOnStairs ? -0.10 : -0.06;
+            targetTorsoY = Math.sin(wp) * 0.065;
+            targetTorsoZ = Math.cos(wp) * 0.022;
+            targetHeadX = -0.02;
+            targetHeadY = -Math.sin(wp) * 0.035;
+            targetHeadZ = -Math.cos(wp) * 0.014;
+            targetLHx = Math.sin(wp) * (walkingOnStairs ? 0.66 : 0.56);
+            targetRHx = -Math.sin(wp) * (walkingOnStairs ? 0.66 : 0.56);
+            targetLKx = -Math.max(0, Math.cos(wp)) * (walkingOnStairs ? 0.92 : 0.66) - 0.06;
+            targetRKx = -Math.max(0, -Math.cos(wp)) * (walkingOnStairs ? 0.92 : 0.66) - 0.06;
+            targetLSx = -Math.sin(wp) * 0.44;
+            targetRSx = Math.sin(wp) * 0.44;
+            targetLEx = 0.22 + Math.max(0, -Math.sin(wp)) * 0.30;
+            targetREx = 0.22 + Math.max(0, Math.sin(wp)) * 0.30;
+            targetTailX = 0.18 + Math.abs(Math.sin(wp)) * 0.14;
+            targetTailZ = Math.cos(wp) * 0.12;
+            r.heldPen.visible = false;
+            r.heldMug.visible = false;
           } else {
-            d.avatarGroup.position.y = d.currentAvatarY;
-            d.rightArmPivot.rotation.y = 0;
-            d.rightArmPivot.rotation.x = isPaused ? -0.20 : 0;
-            d.leftArmPivot.rotation.x = isPaused ? -0.18 : 0;
+            const isLoungePose = d.targetZone === 'lounge' && d.activity !== 'standing-up'
+              ? true
+              : d.activity === 'seated-lounge';
+            const b = d.sitBlend;
+            const breathe = prefersReducedMotion ? 0 : Math.sin(tSec * (isLoungePose ? 0.95 : 1.15) + seed);
+
+            let seatTorsoX = -0.16 + breathe * 0.015;
+            let seatHeadX = -0.24;
+            let seatHeadY = 0;
+            let seatLSx = 0.62;
+            let seatLSz = -0.10;
+            let seatLEx = 1.18;
+            let seatRSx = 0.64;
+            let seatRSz = 0.08;
+            let seatREx = 1.18;
+            let seatREy = 0;
+            let seatLHx = 1.38 + (d.seedIndex % 2 === 0 ? 0.04 : -0.04);
+            let seatRHx = 1.38 + (d.seedIndex % 2 === 0 ? -0.04 : 0.04);
+            let seatLKx = -1.36;
+            let seatRKx = -1.36;
+            let seatLHz = -0.04;
+            let seatRHz = 0.04;
+
+            if (isLoungePose) {
+              // 休憩ポーズ：リラックスした後傾＋時折マグカップを口元へ
+              const sipCycle = (tSec * 0.12 + seed * 0.37) % 1;
+              const sipLift =
+                !prefersReducedMotion && sipCycle > 0.78 && sipCycle < 0.94
+                  ? Math.sin(((sipCycle - 0.78) / 0.16) * Math.PI)
+                  : 0;
+              seatTorsoX = 0.13 + breathe * 0.018;
+              seatHeadX = -0.02 + (prefersReducedMotion ? 0 : Math.sin(tSec * 0.55 + seed) * 0.04) - sipLift * 0.08;
+              seatHeadY = prefersReducedMotion ? 0 : Math.sin(tSec * 0.35 + seed * 1.4) * 0.22;
+              seatLSx = 0.26;
+              seatLSz = -0.12;
+              seatLEx = 0.68;
+              seatRSx = 0.42 + sipLift * 0.36;
+              seatRSz = 0.10;
+              seatREx = 1.05 + sipLift * 0.34;
+              seatLHx = isLowBench ? 1.62 : 1.48;
+              seatRHx = isLowBench ? 1.62 : 1.48;
+              seatLKx = isLowBench ? -1.26 : -1.16;
+              seatRKx = isLowBench ? -1.26 : -1.16;
+              seatLHz = -0.07;
+              seatRHz = 0.07;
+              targetTailX = 0.08;
+              r.heldPen.visible = false;
+              r.heldMug.visible = b > 0.65;
+            } else {
+              // 勉強ポーズ：自然な筆記ストローク＋時折顔を上げて考える仕草
+              const lookCycle = (tSec * 0.10 + seed * 0.41) % 1;
+              const lookUp =
+                !prefersReducedMotion && lookCycle > 0.80 && lookCycle < 0.95
+                  ? Math.sin(((lookCycle - 0.80) / 0.15) * Math.PI)
+                  : 0;
+              const writeActive = !prefersReducedMotion && lookUp < 0.2 ? 1 : 0;
+              const writeSweep = Math.sin(tSec * 3.1 + seed) * 0.065 * writeActive;
+              const writeBob = Math.cos(tSec * 6.2 + seed) * 0.032 * writeActive;
+              const rowShift = Math.sin(tSec * 0.52 + seed) * 0.035 * writeActive;
+
+              seatHeadX = -0.26 + lookUp * 0.22 + breathe * 0.015;
+              seatHeadY = prefersReducedMotion ? 0 : Math.sin(tSec * 0.42 + seed * 2.1) * 0.08;
+              seatRSx = 0.56 + rowShift;
+              seatREx = 0.90 + writeBob;
+              seatREy = writeSweep;
+              targetTailX = 0.12 + breathe * 0.02;
+              r.heldPen.visible = b > 0.65;
+              r.heldMug.visible = false;
+            }
+
+            // 立ち上がり／着席時の前傾重心移動
+            const transitionPitch = -0.20 * Math.sin(b * Math.PI);
+            targetPelvisY = THREE.MathUtils.lerp(STANDING_HIP_Y, localSeatedPelvisY, b);
+            targetTorsoX = THREE.MathUtils.lerp(0, seatTorsoX, b) + transitionPitch;
+            targetHeadX = THREE.MathUtils.lerp(0, seatHeadX, b);
+            targetHeadY = THREE.MathUtils.lerp(0, seatHeadY, b);
+            targetLSx = THREE.MathUtils.lerp(0, seatLSx, b);
+            targetLSz = THREE.MathUtils.lerp(-0.06, seatLSz, b);
+            targetLEx = THREE.MathUtils.lerp(0.08, seatLEx, b);
+            targetRSx = THREE.MathUtils.lerp(0, seatRSx, b);
+            targetRSz = THREE.MathUtils.lerp(0.06, seatRSz, b);
+            targetREx = THREE.MathUtils.lerp(0.08, seatREx, b);
+            targetREy = THREE.MathUtils.lerp(0, seatREy, b);
+            targetLHx = THREE.MathUtils.lerp(0, seatLHx, b);
+            targetRHx = THREE.MathUtils.lerp(0, seatRHx, b);
+            targetLKx = THREE.MathUtils.lerp(0, seatLKx, b);
+            targetRKx = THREE.MathUtils.lerp(0, seatRKx, b);
+            targetLHz = THREE.MathUtils.lerp(0, seatLHz, b);
+            targetRHz = THREE.MathUtils.lerp(0, seatRHz, b);
+          }
+
+          r.pelvisPivot.position.y += (targetPelvisY - r.pelvisPivot.position.y) * poseAlpha;
+          r.torsoPivot.rotation.x += (targetTorsoX - r.torsoPivot.rotation.x) * poseAlpha;
+          r.torsoPivot.rotation.y += (targetTorsoY - r.torsoPivot.rotation.y) * poseAlpha;
+          r.torsoPivot.rotation.z += (targetTorsoZ - r.torsoPivot.rotation.z) * poseAlpha;
+          r.headPivot.rotation.x += (targetHeadX - r.headPivot.rotation.x) * poseAlpha;
+          r.headPivot.rotation.y += (targetHeadY - r.headPivot.rotation.y) * poseAlpha;
+          r.headPivot.rotation.z += (targetHeadZ - r.headPivot.rotation.z) * poseAlpha;
+          r.leftShoulderPivot.rotation.x += (targetLSx - r.leftShoulderPivot.rotation.x) * poseAlpha;
+          r.leftShoulderPivot.rotation.z += (targetLSz - r.leftShoulderPivot.rotation.z) * poseAlpha;
+          r.leftElbowPivot.rotation.x += (targetLEx - r.leftElbowPivot.rotation.x) * poseAlpha;
+          r.rightShoulderPivot.rotation.x += (targetRSx - r.rightShoulderPivot.rotation.x) * poseAlpha;
+          r.rightShoulderPivot.rotation.z += (targetRSz - r.rightShoulderPivot.rotation.z) * poseAlpha;
+          r.rightElbowPivot.rotation.x += (targetREx - r.rightElbowPivot.rotation.x) * poseAlpha;
+          r.rightElbowPivot.rotation.y += (targetREy - r.rightElbowPivot.rotation.y) * poseAlpha;
+          r.leftHipPivot.rotation.x += (targetLHx - r.leftHipPivot.rotation.x) * poseAlpha;
+          r.leftHipPivot.rotation.z += (targetLHz - r.leftHipPivot.rotation.z) * poseAlpha;
+          r.leftKneePivot.rotation.x += (targetLKx - r.leftKneePivot.rotation.x) * poseAlpha;
+          r.rightHipPivot.rotation.x += (targetRHx - r.rightHipPivot.rotation.x) * poseAlpha;
+          r.rightHipPivot.rotation.z += (targetRHz - r.rightHipPivot.rotation.z) * poseAlpha;
+          r.rightKneePivot.rotation.x += (targetRKx - r.rightKneePivot.rotation.x) * poseAlpha;
+          if (r.ponytailPivot) {
+            r.ponytailPivot.rotation.x += (targetTailX - r.ponytailPivot.rotation.x) * poseAlpha;
+            r.ponytailPivot.rotation.z += (targetTailZ - r.ponytailPivot.rotation.z) * poseAlpha;
           }
         } else {
           d.avatarInitialized = false;
+          d.activity = 'seated-desk';
+          d.waypoints = [];
+          d.waypointIdx = 0;
         }
 
         const targetLamp = (isRunning ? 1.0 : 0.0) * lampAnimFactor;
         d.lampIntensity += (targetLamp - d.lampIntensity) * (1 - Math.exp(-6.5 * dt));
 
-        d.lampLight.intensity = d.lampIntensity * preset.lampBoost;
         d.lampBulbMat.emissiveIntensity = d.lampIntensity * preset.lampBulbBoost;
-        d.lampPoolMat.opacity = d.lampIntensity * preset.lampPoolBoost;
+        d.lampPoolMat.opacity = d.lampIntensity * preset.lampPoolBoost * (isLite ? 1.35 : 1.0);
+
+        if (assignedDeskLights < deskLampLightPool.length && d.lampIntensity > 0.02) {
+          const pl = deskLampLightPool[assignedDeskLights];
+          pl.position.copy(d.lampWorldPos);
+          pl.intensity = d.lampIntensity * preset.lampBoost;
+          assignedDeskLights += 1;
+        }
+      }
+      for (let lp = assignedDeskLights; lp < deskLampLightPool.length; lp += 1) {
+        deskLampLightPool[lp].intensity = 0;
+      }
+
+      if (anySeatMoving && nowMs - lastShadowUpdateMs > (isLite ? 400 : 250)) {
+        shadowDirty = true;
+      }
+      if (shadowDirty) {
+        renderer.shadowMap.needsUpdate = true;
+        shadowDirty = false;
+        lastShadowUpdateMs = nowMs;
       }
 
       if (enableDofRef.current && renderer.capabilities.isWebGL2) {
@@ -3284,10 +3821,20 @@ export default function StudyRoom3D({
           renderer.render(scene, camera);
         }
       } else {
+        if (dofTarget || dofDepthTex) {
+          if (dofTarget) {
+            dofTarget.dispose();
+            dofTarget = null;
+          }
+          if (dofDepthTex) {
+            dofDepthTex.dispose();
+            dofDepthTex = null;
+          }
+        }
         renderer.render(scene, camera);
       }
 
-      // 頭上バッジ投影（isolate z-0 コンテナ内で完結）
+      // 頭上バッジ投影（値変化時のみ DOM 書込みでリコンポジット抑制）
       for (let i = 0; i < desks.length; i += 1) {
         const d = desks[i];
         const el = badgeRefs.current.get(d.studentId);
@@ -3297,38 +3844,77 @@ export default function StudyRoom3D({
         const isOccupied = m?.status === 'running' || m?.status === 'paused';
 
         if (isOccupied) {
-          tmpProj.set(d.currentAvatarX, d.avatarGroup.position.y + 1.12, d.currentAvatarZ);
+          tmpProj.set(
+            d.currentAvatarX,
+            d.avatarGroup.position.y + d.rig.pelvisPivot.position.y + 0.94,
+            d.currentAvatarZ
+          );
         } else {
           tmpProj.set(d.seat.tableFocusX, 1.16, d.seat.tableFocusZ);
         }
         tmpProj.project(camera);
 
-        const px = (tmpProj.x * 0.5 + 0.5) * currentWidth;
-        const py = (-tmpProj.y * 0.5 + 0.5) * currentHeight;
-        el.style.transform = `translate3d(${px.toFixed(1)}px, ${py.toFixed(1)}px, 0) translate(-50%, -100%)`;
-        el.style.zIndex = String(Math.max(1, Math.min(40, Math.round((1 - tmpProj.z) * 20))));
-        el.style.opacity = tmpProj.z > 1 || tmpProj.z < -1 ? '0' : '1';
+        const px = Math.round(((tmpProj.x * 0.5 + 0.5) * currentWidth) * 2) / 2;
+        const py = Math.round(((-tmpProj.y * 0.5 + 0.5) * currentHeight) * 2) / 2;
+        const nextTransform = `translate3d(${px}px, ${py}px, 0) translate(-50%, -100%)`;
+        const nextZ = String(Math.max(1, Math.min(40, Math.round((1 - tmpProj.z) * 20))));
+        const nextOp = tmpProj.z > 1 || tmpProj.z < -1 ? '0' : '1';
+        if (nextTransform !== d.lastTransform) {
+          d.lastTransform = nextTransform;
+          el.style.transform = nextTransform;
+        }
+        if (nextZ !== d.lastZIndex) {
+          d.lastZIndex = nextZ;
+          el.style.zIndex = nextZ;
+        }
+        if (nextOp !== d.lastOpacity) {
+          d.lastOpacity = nextOp;
+          el.style.opacity = nextOp;
+        }
       }
 
       if (loungeLabelRef.current) {
         tmpProj.set(lounge.centerX + 0.08, deckH + 0.06, lounge.centerZ + lounge.depth / 2 - 0.14);
         tmpProj.project(camera);
-        const lx = (tmpProj.x * 0.5 + 0.5) * currentWidth;
-        const ly = (-tmpProj.y * 0.5 + 0.5) * currentHeight;
-        loungeLabelRef.current.style.transform = `translate3d(${lx.toFixed(1)}px, ${ly.toFixed(1)}px, 0) translate(-50%, 0)`;
-        loungeLabelRef.current.style.opacity = currentZoom > 2.4 ? '0' : '0.94';
+        const lx = Math.round(((tmpProj.x * 0.5 + 0.5) * currentWidth) * 2) / 2;
+        const ly = Math.round(((-tmpProj.y * 0.5 + 0.5) * currentHeight) * 2) / 2;
+        const nextLT = `translate3d(${lx}px, ${ly}px, 0) translate(-50%, 0)`;
+        const nextLO = currentZoom > 2.4 ? '0' : '0.94';
+        if (nextLT !== lastLoungeTransform) {
+          lastLoungeTransform = nextLT;
+          loungeLabelRef.current.style.transform = nextLT;
+        }
+        if (nextLO !== lastLoungeOpacity) {
+          lastLoungeOpacity = nextLO;
+          loungeLabelRef.current.style.opacity = nextLO;
+        }
       }
     };
 
     const tick = (nowMs: number) => {
       rafId = 0;
-      if (!isVisible || !isIntersecting) return;
+      if (!isVisible || !isIntersecting || pausedRef.current || contextLost) return;
+      if (isLite) {
+        const isInteracting =
+          activePointers.size > 0 ||
+          pressedKeys.size > 0 ||
+          enterAnimRef.current.active ||
+          Math.abs(targetAzimuth - azimuth) > 0.003 ||
+          Math.abs(targetElevation - elevation) > 0.003 ||
+          Math.abs(targetZoom - currentZoom) > 0.003 ||
+          targetPanOffset.distanceToSquared(panOffset) > 0.0001;
+        if (!isInteracting && nowMs - lastRenderMs < 32) {
+          rafId = window.requestAnimationFrame(tick);
+          return;
+        }
+      }
+      lastRenderMs = nowMs;
       renderFrame(nowMs);
       rafId = window.requestAnimationFrame(tick);
     };
 
     const startLoop = () => {
-      if (!rafId && isVisible && isIntersecting) {
+      if (!rafId && isVisible && isIntersecting && !pausedRef.current && !contextLost) {
         lastMs = performance.now();
         rafId = window.requestAnimationFrame(tick);
       }
@@ -3341,12 +3927,42 @@ export default function StudyRoom3D({
       }
     };
 
+    syncLoopRef.current = () => {
+      if (pausedRef.current) stopLoop();
+      else startLoop();
+    };
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      stopLoop();
+      if (contextLostTimer === null) {
+        contextLostTimer = window.setTimeout(() => {
+          contextLostTimer = null;
+          if (contextLost) {
+            onWebGLUnsupportedRef.current?.();
+          }
+        }, 2500);
+      }
+    };
+    const onContextRestored = () => {
+      contextLost = false;
+      if (contextLostTimer !== null) {
+        window.clearTimeout(contextLostTimer);
+        contextLostTimer = null;
+      }
+      shadowDirty = true;
+      startLoop();
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost, false);
+    canvas.addEventListener('webglcontextrestored', onContextRestored, false);
+
     renderFrame(performance.now());
     startLoop();
 
     const resizeObserver = new ResizeObserver(() => {
       updateCameraFrustum();
-      renderFrame(performance.now());
+      if (!pausedRef.current && !contextLost) renderFrame(performance.now());
     });
     resizeObserver.observe(container);
 
@@ -3368,7 +3984,14 @@ export default function StudyRoom3D({
     intersectionObserver.observe(container);
 
     return () => {
+      syncLoopRef.current = null;
       stopLoop();
+      if (contextLostTimer !== null) {
+        window.clearTimeout(contextLostTimer);
+        contextLostTimer = null;
+      }
+      canvas.removeEventListener('webglcontextlost', onContextLost);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
@@ -3387,6 +4010,7 @@ export default function StudyRoom3D({
       dofGeo.dispose();
       dofMat.dispose();
       texturesToDispose.forEach((t) => t.dispose());
+      renderer.forceContextLoss();
       renderer.dispose();
       if (canvas.parentNode === container) {
         container.removeChild(canvas);
@@ -3409,10 +4033,10 @@ export default function StudyRoom3D({
       <div className="pointer-events-none absolute inset-0 isolate z-0 overflow-hidden">
         <div
           ref={loungeLabelRef}
-          className={`absolute left-0 top-0 z-0 will-change-transform rounded-full px-2.5 py-0.5 text-[10px] font-bold tracking-wide shadow-[0_2px_10px_rgba(15,23,42,0.14)] backdrop-blur-sm ${
+          className={`absolute left-0 top-0 z-0 rounded-full px-2.5 py-0.5 text-[10px] font-bold tracking-wide shadow-[0_2px_10px_rgba(15,23,42,0.14)] sm:backdrop-blur-sm ${
             isDark
-              ? 'bg-[#1E293B]/82 text-slate-100'
-              : 'bg-white/85 text-slate-700'
+              ? 'bg-[#1E293B]/92 sm:bg-[#1E293B]/82 text-slate-100'
+              : 'bg-white/94 sm:bg-white/85 text-slate-700'
           }`}
         >
           休憩スペース
@@ -3431,14 +4055,14 @@ export default function StudyRoom3D({
                 if (el) badgeRefs.current.set(member.studentId, el);
                 else badgeRefs.current.delete(member.studentId);
               }}
-              className="absolute left-0 top-0 will-change-transform flex flex-col items-center gap-1"
+              className="absolute left-0 top-0 flex flex-col items-center gap-1"
             >
               {isOccupied && member.studyNote && (() => {
                 const canEditMine = member.isMe && Boolean(onClickMyBubble);
-                const bubbleCls = `relative max-w-[168px] rounded-2xl px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_4px_14px_rgba(15,23,42,0.16)] break-words text-center backdrop-blur-sm ${
+                const bubbleCls = `relative max-w-[168px] rounded-2xl px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_4px_14px_rgba(15,23,42,0.16)] break-words text-center sm:backdrop-blur-sm ${
                   isDark
-                    ? 'bg-[#243248]/90 text-amber-50'
-                    : 'bg-white/92 text-slate-900'
+                    ? 'bg-[#243248]/96 sm:bg-[#243248]/90 text-amber-50'
+                    : 'bg-white/96 sm:bg-white/92 text-slate-900'
                 }`;
                 const tailCls = `pointer-events-none absolute left-1/2 -bottom-[4px] size-2 -translate-x-1/2 rotate-45 ${
                   isDark
@@ -3475,14 +4099,14 @@ export default function StudyRoom3D({
                   e.stopPropagation();
                   onSelectStudent(isFocused ? null : member.studentId);
                 }}
-                className={`pointer-events-auto cursor-pointer transition-transform hover:scale-105 active:scale-95 shadow-[0_2px_10px_rgba(15,23,42,0.14)] backdrop-blur-sm ${
+                className={`pointer-events-auto cursor-pointer transition-transform hover:scale-105 active:scale-95 shadow-[0_2px_10px_rgba(15,23,42,0.14)] sm:backdrop-blur-sm ${
                   isOccupied
                     ? `inline-flex items-center gap-1.5 rounded-full pl-0.5 pr-2.5 py-0.5 ${
                         isFocused ? 'ring-2 ring-blue-500/70' : ''
                       } ${
                         isDark
-                          ? 'bg-[#1E293B]/86 text-slate-50'
-                          : 'bg-white/90 text-slate-900'
+                          ? 'bg-[#1E293B]/94 sm:bg-[#1E293B]/86 text-slate-50'
+                          : 'bg-white/95 sm:bg-white/90 text-slate-900'
                       }`
                     : `inline-flex items-center gap-1 rounded-full px-2 py-0.5 ${
                         isFocused
@@ -3490,8 +4114,8 @@ export default function StudyRoom3D({
                           : 'opacity-90 hover:opacity-100'
                       } ${
                         isDark
-                          ? 'bg-[#1E293B]/80 text-slate-200'
-                          : 'bg-white/86 text-slate-700'
+                          ? 'bg-[#1E293B]/92 sm:bg-[#1E293B]/80 text-slate-200'
+                          : 'bg-white/94 sm:bg-white/86 text-slate-700'
                       }`
                 }`}
                 title={`${member.displayName}の席にフォーカス`}

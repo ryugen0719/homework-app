@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
   Bell,
@@ -68,13 +68,20 @@ function saveCachedChatMessages(token: string, roomId: string, messages: ChatMes
   }
 }
 
+const CHAT_JST_TIME_FMT = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const CHAT_JST_DAY_FMT = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' });
+const CHAT_JST_WEEKDAY_FMT = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  weekday: 'short',
+});
+
 function formatChatTime(iso: string): string {
   try {
-    return new Intl.DateTimeFormat('ja-JP', {
-      timeZone: 'Asia/Tokyo',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(iso));
+    return CHAT_JST_TIME_FMT.format(new Date(iso));
   } catch {
     return '';
   }
@@ -83,14 +90,14 @@ function formatChatTime(iso: string): string {
 function formatChatDayLabel(iso: string): string {
   try {
     const d = new Date(iso);
-    const dayKey = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(d);
-    const todayKey = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
+    const dayKey = CHAT_JST_DAY_FMT.format(d);
+    const todayKey = CHAT_JST_DAY_FMT.format(new Date());
     if (dayKey === todayKey) return '今日';
     const y = new Date();
     y.setDate(y.getDate() - 1);
-    const yesterdayKey = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(y);
+    const yesterdayKey = CHAT_JST_DAY_FMT.format(y);
     if (dayKey === yesterdayKey) return '昨日';
-    const weekday = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', weekday: 'short' }).format(d);
+    const weekday = CHAT_JST_WEEKDAY_FMT.format(d);
     return `${Number(dayKey.slice(5, 7))}月${Number(dayKey.slice(8, 10))}日（${weekday}）`;
   } catch {
     return '';
@@ -99,7 +106,7 @@ function formatChatDayLabel(iso: string): string {
 
 function jstDayKey(iso: string): string {
   try {
-    return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date(iso));
+    return CHAT_JST_DAY_FMT.format(new Date(iso));
   } catch {
     return iso.slice(0, 10);
   }
@@ -120,7 +127,7 @@ function formatNotifTime(iso: string): string {
   }
 }
 
-export default function ChatView({
+function ChatView({
   token,
   role,
   selectedStudentId,
@@ -154,6 +161,8 @@ export default function ChatView({
 
   const listContainerRef = useRef<HTMLDivElement>(null);
   const roomsRef = useRef<ChatRoomSummary[]>([]);
+  const unreadNotifCountRef = useRef(0);
+  const lastRoomFetchAtRef = useRef(0);
   const roomSeqRef = useRef(0);
   const msgSeqRef = useRef(0);
   const shouldScrollBottomRef = useRef(false);
@@ -161,6 +170,10 @@ export default function ChatView({
   useEffect(() => {
     roomsRef.current = rooms;
   }, [rooms]);
+
+  useEffect(() => {
+    unreadNotifCountRef.current = unreadNotifCount;
+  }, [unreadNotifCount]);
 
   const scrollToBottom = useCallback(() => {
     const el = listContainerRef.current;
@@ -250,14 +263,14 @@ export default function ChatView({
         });
         setRooms((prev) => {
           const next = prev.map((r) => (r.roomId === roomId ? { ...r, unread: false } : r));
-          emitUnreadSummary(next, unreadNotifCount);
+          emitUnreadSummary(next, unreadNotifCountRef.current);
           return next;
         });
       } catch {
         // ignore read receipt failure
       }
     },
-    [token, emitUnreadSummary, unreadNotifCount]
+    [token, emitUnreadSummary]
   );
 
   const fetchRooms = useCallback(async () => {
@@ -372,6 +385,7 @@ export default function ChatView({
         setPrevBucketId(typeof data.prevBucketId === 'string' ? data.prevBucketId : null);
         setPeerLastReadAt(typeof data.peerLastReadAt === 'string' ? data.peerLastReadAt : null);
         if (data.myUserId) setMyUserId(data.myUserId);
+        lastRoomFetchAtRef.current = Date.now();
         setError('');
 
         if (options.scrollOnLoad) {
@@ -438,7 +452,9 @@ export default function ChatView({
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && !isQuotaExceededNow()) {
-        void fetchLatestMessages(activeRoomId, { silent: true });
+        if (Date.now() - lastRoomFetchAtRef.current >= 10_000) {
+          void fetchLatestMessages(activeRoomId, { silent: true });
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -939,7 +955,7 @@ export default function ChatView({
                 Boolean(peerLastReadAt && msg.createdAt <= peerLastReadAt);
 
               return (
-                <div key={msg.id} className="space-y-2">
+                <div key={msg.id} className="space-y-2 cv-chat-item">
                   {showDateDivider && (
                     <div className="flex justify-center py-1">
                       <span className="px-3 py-0.5 rounded-full bg-card-subtle text-[11px] font-bold text-muted">
@@ -1130,3 +1146,5 @@ export default function ChatView({
     </div>
   );
 }
+
+export default memo(ChatView);

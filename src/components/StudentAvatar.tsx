@@ -56,6 +56,8 @@ export default function StudentAvatar({
         <img
           src={avatarUrl}
           alt={`${name}のアバター`}
+          loading="lazy"
+          decoding="async"
           className="w-full h-full object-cover"
         />
       </span>

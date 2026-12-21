@@ -4,6 +4,7 @@ import {
   corsJson,
   getCorsCheck,
   handleCorsOptions,
+  PAIR_CODE_PATTERN,
   RelayHttpError,
   resolveActiveStudyQuestLink,
   verifyStudyQuestBearerToken,
@@ -93,42 +94,128 @@ export async function POST(request: Request) {
       );
     }
 
+    const pairingCode =
+      typeof body.pairingCode === 'string' ? body.pairingCode.trim() : '';
     const integrationKey =
       typeof body.integrationKey === 'string' ? body.integrationKey.trim() : '';
-    if (!INTEGRATION_KEY_PATTERN.test(integrationKey)) {
-      return corsJson(
-        request,
-        ALLOW_METHODS,
-        {
-          error: '宿題ノートの連携キーの形式が正しくありません（hwint_ で始まるキーを入力してください）。',
-          code: 'invalid_key_format',
-        },
-        400
-      );
-    }
 
-    const tokenHash = crypto.createHash('sha256').update(integrationKey).digest('hex');
     const db = database();
-    const students = await db
-      .collection('students')
-      .where('integrationTokenHash', '==', tokenHash)
-      .limit(1)
-      .get();
+    let studentId = '';
+    let tokenHash = '';
+    let studentData: Record<string, unknown> = {};
 
-    if (students.empty || students.docs[0].get('status') === 'suspended') {
-      return corsJson(
-        request,
-        ALLOW_METHODS,
-        {
-          error: '連携キーが見つからないか無効です。宿題ノートのプロフィール画面で最新のキーを確認してください。',
-          code: 'invalid_integration_key',
-        },
-        401
-      );
+    if (pairingCode) {
+      if (!PAIR_CODE_PATTERN.test(pairingCode)) {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: 'ペアリングコードは 6 桁の数字で入力してください。',
+            code: 'invalid_pairing_code_format',
+          },
+          400
+        );
+      }
+
+      const codeRef = db.collection('studyquest_pair_codes').doc(pairingCode);
+      const consumed = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(codeRef);
+        if (!snap.exists) return null;
+        const data = (snap.data() || {}) as Record<string, unknown>;
+        tx.delete(codeRef);
+        return data;
+      });
+
+      if (!consumed) {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: 'ペアリングコードが見つからないか、既に使用されています。',
+            code: 'invalid_pairing_code',
+          },
+          401
+        );
+      }
+
+      const expiresAtMs = Date.parse(String(consumed.expiresAt || ''));
+      if (Number.isNaN(expiresAtMs) || expiresAtMs <= Date.now()) {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: 'ペアリングコードの有効期限が切れました。宿題ノートで再発行してください。',
+            code: 'pairing_code_expired',
+          },
+          401
+        );
+      }
+
+      const targetStudentId =
+        typeof consumed.studentId === 'string' ? consumed.studentId.trim() : '';
+      const targetTokenHash =
+        typeof consumed.tokenHash === 'string' ? consumed.tokenHash.trim() : '';
+      const studentSnap = targetStudentId
+        ? await db.collection('students').doc(targetStudentId).get()
+        : null;
+
+      if (
+        !studentSnap?.exists ||
+        studentSnap.get('status') === 'suspended' ||
+        !targetTokenHash ||
+        studentSnap.get('integrationTokenHash') !== targetTokenHash
+      ) {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: 'ペアリングコードが無効になりました。宿題ノートで再発行してください。',
+            code: 'pairing_code_revoked',
+          },
+          401
+        );
+      }
+
+      studentId = studentSnap.id;
+      tokenHash = targetTokenHash;
+      studentData = (studentSnap.data() || {}) as Record<string, unknown>;
+    } else {
+      if (!INTEGRATION_KEY_PATTERN.test(integrationKey)) {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: '宿題ノートの連携キーの形式が正しくありません（hwint_ で始まるキーを入力してください）。',
+            code: 'invalid_key_format',
+          },
+          400
+        );
+      }
+
+      tokenHash = crypto.createHash('sha256').update(integrationKey).digest('hex');
+      const students = await db
+        .collection('students')
+        .where('integrationTokenHash', '==', tokenHash)
+        .limit(1)
+        .get();
+
+      if (students.empty || students.docs[0].get('status') === 'suspended') {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: '連携キーが見つからないか無効です。宿題ノートのプロフィール画面で最新のキーを確認してください。',
+            code: 'invalid_integration_key',
+          },
+          401
+        );
+      }
+
+      const studentDoc = students.docs[0];
+      studentId = studentDoc.id;
+      studentData = (studentDoc.data() || {}) as Record<string, unknown>;
     }
 
-    const studentDoc = students.docs[0];
-    const studentData = (studentDoc.data() || {}) as Record<string, unknown>;
     const studentName =
       (typeof studentData.displayName === 'string' && studentData.displayName.trim()) ||
       (typeof studentData.name === 'string' && studentData.name.trim()) ||
@@ -137,7 +224,7 @@ export async function POST(request: Request) {
     const nowIso = new Date().toISOString();
     await db.collection('studyquest_links').doc(verified.uid).set({
       studyQuestUid: verified.uid,
-      studentId: studentDoc.id,
+      studentId,
       boundTokenHash: tokenHash,
       signInProvider: verified.signInProvider,
       linkedAt: nowIso,

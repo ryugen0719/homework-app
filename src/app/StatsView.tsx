@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   BarChart3,
   Calendar,
@@ -59,7 +59,7 @@ function offsetDate(dateStr: string, days: number): string {
   return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(d);
 }
 
-export default function StatsView({
+function StatsView({
   entries,
   today,
   onRequestAllData,
@@ -739,3 +739,5 @@ export default function StatsView({
     </div>
   );
 }
+
+export default memo(StatsView);

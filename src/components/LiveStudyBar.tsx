@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Check, LampDesk, Pause, Play, X } from 'lucide-react';
 import {
+  computeInterpolatedSec,
   formatJstClockTime,
   formatTimerClock,
   getLapProgress,
@@ -11,7 +12,8 @@ import {
 
 interface LiveStudyBarProps {
   timer: LiveTimerState;
-  elapsedSec: number;
+  elapsedSec?: number;
+  serverOffsetMs?: number;
   busy: boolean;
   showRaceShortcut: boolean;
   onPause: () => void;
@@ -23,11 +25,12 @@ interface LiveStudyBarProps {
 
 /**
  * 生徒がリアルタイム勉強計測中のみ画面下部に表示されるスリムなフローティングバー。
- * 上端に60秒の+1分プログレスラインを備え、毎分の前進感を伝える。
+ * 1秒ティックをこのコンポーネント内部に閉じ込め、親ツリー全体の毎秒再レンダリングを防ぐ。
  */
-export default function LiveStudyBar({
+function LiveStudyBar({
   timer,
-  elapsedSec,
+  elapsedSec: fallbackElapsedSec = 0,
+  serverOffsetMs = 0,
   busy,
   showRaceShortcut,
   onPause,
@@ -37,6 +40,33 @@ export default function LiveStudyBar({
   onOpenRace,
 }: LiveStudyBarProps) {
   const isRunning = timer.status === 'running';
+  const [localNowMs, setLocalNowMs] = useState<number>(0);
+
+  useEffect(() => {
+    if (!isRunning) return;
+    const sync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      setLocalNowMs(Date.now());
+    };
+    const initId = window.setTimeout(sync, 0);
+    const id = window.setInterval(sync, 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') sync();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(initId);
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [isRunning]);
+
+  const elapsedSec =
+    isRunning && localNowMs > 0
+      ? computeInterpolatedSec(timer, localNowMs + serverOffsetMs)
+      : fallbackElapsedSec > 0
+        ? fallbackElapsedSec
+        : timer.elapsedSec;
   const isStalePaused = !isRunning && (timer.isStale || timer.autoPausedReason === 'stale');
   const flooredMinutes = Math.floor(elapsedSec / 60);
   const { lapNumber, minuteProgressPct } = getLapProgress(elapsedSec);
@@ -66,14 +96,14 @@ export default function LiveStudyBar({
       aria-label="リアルタイム勉強タイマー"
       className="fixed inset-x-0 bottom-3 sm:bottom-4 z-40 px-3 sm:px-4 pointer-events-none"
     >
-      <div className="mx-auto max-w-xl pointer-events-auto relative overflow-hidden rounded-2xl border border-line bg-card/95 backdrop-blur-md shadow-2xl">
-        {/* 次の+1分（+1pt）が満ちていく60秒プログレスライン */}
+      <div className="mx-auto max-w-xl pointer-events-auto relative overflow-hidden rounded-2xl border border-line bg-card/98 sm:bg-card/95 sm:backdrop-blur-md shadow-2xl">
+        {/* 次の+1分（+1pt）が満ちていく60秒プログレスライン（transform ベースでレイアウト計算ゼロ） */}
         <div className="h-1 w-full bg-card-subtle overflow-hidden" aria-hidden="true">
           <div
-            className={`h-full transition-[width] duration-700 ease-linear ${
+            className={`h-full w-full origin-left transition-transform duration-700 ease-linear ${
               isRunning ? 'bg-primary live-shimmer' : 'bg-amber-500/70'
             }`}
-            style={{ width: `${minuteProgressPct}%` }}
+            style={{ transform: `scaleX(${Math.max(0, Math.min(1, minuteProgressPct / 100))})` }}
           />
         </div>
 
@@ -99,6 +129,11 @@ export default function LiveStudyBar({
                 <span className="text-[11px] font-extrabold font-numbers px-1.5 py-0.5 rounded-md bg-primary-soft text-primary-ink shrink-0">
                   LAP {lapNumber}
                 </span>
+                {timer.sourceApp === 'studyquest' && (
+                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                    Study Quest
+                  </span>
+                )}
                 {minutePulse && (
                   <span className="text-[11px] font-extrabold font-numbers px-1.5 py-0.5 rounded-full bg-reward-soft text-reward-ink animate-bounce shrink-0">
                     +1分
@@ -114,7 +149,9 @@ export default function LiveStudyBar({
                     ? '2時間以上画面非表示のため自動一時停止'
                     : timer.isCapped
                       ? '最大4時間に達しました（退室して記録してください）'
-                      : `少し休憩中${startedLabel ? ` · 入室 ${startedLabel}` : ''}`}
+                      : timer.sourceApp === 'studyquest' && timer.phase === 'rest'
+                        ? `休憩中（Study Quest）${startedLabel ? ` · 入室 ${startedLabel}` : ''}`
+                        : `少し休憩中${startedLabel ? ` · 入室 ${startedLabel}` : ''}`}
               </p>
             </div>
           </div>
@@ -197,3 +234,5 @@ export default function LiveStudyBar({
     </div>
   );
 }
+
+export default memo(LiveStudyBar);

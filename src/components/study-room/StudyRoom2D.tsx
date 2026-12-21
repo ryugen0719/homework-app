@@ -1,6 +1,6 @@
 'use client';
 
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import { Coffee, Flag } from 'lucide-react';
 import StudentAvatar from '../StudentAvatar';
 import { formatTimerClock } from '../../hooks/useLiveTimer';
@@ -90,7 +90,7 @@ export default function StudyRoom2D({
               const visibleBars = Math.min(12, bookCount);
 
               return (
-                <motion.button
+                <m.button
                   type="button"
                   key={`${member.studentId}-${member.isMe ? enterTrigger : 0}`}
                   initial={member.isMe && enterTrigger > 0 ? { opacity: 0.75, scale: 0.96, y: 6 } : false}
@@ -261,7 +261,7 @@ export default function StudyRoom2D({
                       {member.studyNote}
                     </p>
                   )}
-                </motion.button>
+                </m.button>
               );
             })}
           </div>

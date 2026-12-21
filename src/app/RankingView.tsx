@@ -1,7 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { m } from 'motion/react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -29,9 +30,11 @@ import {
 import StudentAvatar from '../components/StudentAvatar';
 import CountUp from '../components/CountUp/CountUp';
 import GlideSelect from '../components/GlideSelect/GlideSelect';
-import DateRangePicker from '../components/DateRangePicker';
-import RaceFullscreenOverlay from '../components/RaceFullscreenOverlay';
 import StudyRoomSection from '../components/study-room/StudyRoomSection';
+const DateRangePicker = dynamic(() => import('../components/DateRangePicker'), { ssr: false });
+const RaceFullscreenOverlay = dynamic(() => import('../components/RaceFullscreenOverlay'), {
+  ssr: false,
+});
 import type { StudyRoomEvent, StudyRoomMember } from '../components/study-room/types';
 import { playAppSound } from '../components/sounds';
 import { formatDuration } from '../lib/format-duration';
@@ -152,6 +155,7 @@ interface RankingViewProps {
   liveSignature?: string;
   myTimer?: LiveTimerState | null;
   myElapsedSec?: number;
+  serverOffsetMs?: number;
   liveBusy?: boolean;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
@@ -174,14 +178,16 @@ const PERIOD_OPTIONS = [
 
 const INITIAL_HISTORY_COUNT = 4;
 
+const RANKING_JST_DATE_FMT = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' });
+
 function todayJstStr(): string {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
+  return RANKING_JST_DATE_FMT.format(new Date());
 }
 
 function offsetDateStr(dateStr: string, offsetDays: number): string {
   const d = new Date(`${dateStr}T12:00:00+09:00`);
   d.setDate(d.getDate() + offsetDays);
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(d);
+  return RANKING_JST_DATE_FMT.format(d);
 }
 
 function formatRangeShort(start?: string, end?: string): string {
@@ -365,13 +371,14 @@ function RaceTrackSkeleton({ laneCount = 3 }: { laneCount?: number }) {
   );
 }
 
-export default function RankingView({
+function RankingView({
   token,
   role,
   refreshKey = 0,
   liveSignature = '',
   myTimer = null,
-  myElapsedSec = 0,
+  myElapsedSec: propMyElapsedSec = 0,
+  serverOffsetMs: propServerOffsetMs = 0,
   liveBusy = false,
   theme = 'light',
   onToggleTheme,
@@ -575,21 +582,39 @@ export default function RankingView({
     };
   }, [isLiveEligible, token, quotaExceeded, loadSnapshot]);
 
-  // スナップショット内に勉強中メンバーがいれば1秒ごとにローカル補間を更新
+  // スナップショット内または自分が勉強中なら1秒ごとにローカル補間を更新（非表示時は停止）
   const hasAnyRunningInSnapshot = useMemo(() => {
+    if (myTimer?.status === 'running') return true;
     if (!isLiveEligible || !currentData) return false;
     return currentData.members.some((m) => m.liveTimer?.status === 'running');
-  }, [isLiveEligible, currentData]);
+  }, [myTimer, isLiveEligible, currentData]);
 
   useEffect(() => {
     if (!hasAnyRunningInSnapshot) return;
     const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       setTickNow(Date.now());
     }, 1000);
-    return () => window.clearInterval(id);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        setTickNow(Date.now());
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [hasAnyRunningInSnapshot]);
 
-  const estimatedServerNowMs = tickNow > 0 ? tickNow + serverOffsetMs : 0;
+  const effectiveOffsetMs = serverOffsetMs || propServerOffsetMs;
+  const estimatedServerNowMs = tickNow > 0 ? tickNow + effectiveOffsetMs : 0;
+  const myElapsedSec =
+    myTimer && myTimer.status === 'running' && estimatedServerNowMs > 0
+      ? computeInterpolatedSec(myTimer, estimatedServerNowMs)
+      : myTimer
+        ? myTimer.elapsedSec
+        : propMyElapsedSec;
 
   // 確定スコアと同じスナップショット由来の liveTimer からライブ状態を算出（二重加算・巻き戻りゼロ）
   const liveByStudentId = useMemo(() => {
@@ -628,21 +653,50 @@ export default function RankingView({
     return count;
   }, [liveByStudentId]);
 
+  // 分単位のスコア変化のみ検知する署名（毎秒の再ソート・ランク再計算を抑制）
+  const liveMinutesMap = useMemo(() => {
+    const out = new Map<string, number>();
+    for (const [id, m] of liveByStudentId.entries()) {
+      if (m.liveFlooredMinutes > 0) out.set(id, m.liveFlooredMinutes);
+    }
+    return out;
+  }, [liveByStudentId]);
+
+  const liveMinutesKey = useMemo(() => {
+    if (liveMinutesMap.size === 0) return '';
+    return Array.from(liveMinutesMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([id, min]) => `${id}:${min}`)
+      .join(',');
+  }, [liveMinutesMap]);
+
+  const stableLiveMinutes = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!liveMinutesKey) return map;
+    for (const part of liveMinutesKey.split(',')) {
+      const idx = part.lastIndexOf(':');
+      if (idx > 0) {
+        map.set(part.slice(0, idx), Number(part.slice(idx + 1)) || 0);
+      }
+    }
+    return map;
+  }, [liveMinutesKey]);
+
   const standings = useMemo(() => {
     if (!currentData) return [];
     const mergedMembers = isLiveEligible
       ? currentData.members.map((m) => {
-        const live = liveByStudentId.get(m.studentId);
-        if (!live || live.liveFlooredMinutes <= 0) return m;
-        return {
-          ...m,
-          weekMinutes: m.weekMinutes + live.liveFlooredMinutes,
-          weekPoints: m.weekPoints + live.liveFlooredMinutes,
-        };
-      })
+          const addMin = stableLiveMinutes.get(m.studentId) ?? 0;
+          if (addMin <= 0) return m;
+          return {
+            ...m,
+            weekMinutes: m.weekMinutes + addMin,
+            weekPoints: m.weekPoints + addMin,
+          };
+        })
       : currentData.members;
     return computeStandings(mergedMembers, metric);
-  }, [currentData, metric, isLiveEligible, liveByStudentId]);
+  }, [currentData, metric, isLiveEligible, stableLiveMinutes]);
 
   const myStanding = useMemo(() => standings.find((m) => m.isMe) ?? null, [standings]);
 
@@ -652,16 +706,16 @@ export default function RankingView({
   const studyRoomStandings = useMemo(() => {
     if (!weeklySourceData) return [];
     const mergedMembers = weeklySourceData.members.map((m) => {
-      const live = liveByStudentId.get(m.studentId);
-      if (!live || live.liveFlooredMinutes <= 0) return m;
+      const addMin = stableLiveMinutes.get(m.studentId) ?? 0;
+      if (addMin <= 0) return m;
       return {
         ...m,
-        weekMinutes: m.weekMinutes + live.liveFlooredMinutes,
-        weekPoints: m.weekPoints + live.liveFlooredMinutes,
+        weekMinutes: m.weekMinutes + addMin,
+        weekPoints: m.weekPoints + addMin,
       };
     });
     return computeStandings(mergedMembers, 'minutes');
-  }, [weeklySourceData, liveByStudentId]);
+  }, [weeklySourceData, stableLiveMinutes]);
 
   // 自習室では順位変動で席が入れ替わらないよう安定した順序（studentId順）に配置
   const studyRoomMembers = useMemo<StudyRoomMember[]>(() => {
@@ -938,6 +992,7 @@ export default function RankingView({
         }
         serverEvents={studyRoomEvents}
         showControls={showStudyRoomControls}
+        paused={raceSheetOpen || fullscreenOpen}
         myTimer={myTimer}
         myElapsedSec={myElapsedSec}
         liveBusy={liveBusy}
@@ -1397,14 +1452,14 @@ export default function RankingView({
                   / {standings.length}人
                 </span>
                 {rankDelta > 0 && (
-                  <motion.span
+                  <m.span
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
                     className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-primary-soft text-primary-ink text-[11px] font-bold self-center"
                   >
                     <ArrowUpRight size={12} />
                     {rankDelta}UP
-                  </motion.span>
+                  </m.span>
                 )}
               </div>
             </div>
@@ -1494,7 +1549,7 @@ export default function RankingView({
             </div>
 
             {myGoalReached && (
-              <motion.span
+              <m.span
                 initial={{ opacity: 0, scale: 0.94 }}
                 animate={{ opacity: 1, scale: 1 }}
                 transition={{ duration: 0.25 }}
@@ -1507,7 +1562,7 @@ export default function RankingView({
                     ? `（+${formatMetric(myStanding.metricValue - goalValue)}）`
                     : ''}
                 </span>
-              </motion.span>
+              </m.span>
             )}
           </div>
         </section>
@@ -1718,7 +1773,7 @@ export default function RankingView({
 
                       {/* 落ち着いたトラックレール + 明確なソリッド進行ライン */}
                       <div className="relative w-full h-2.5 rounded-full bg-card-subtle">
-                        <motion.div
+                        <m.div
                           initial={{ width: 0 }}
                           animate={{ width: `${barPct}%` }}
                           transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
@@ -1727,7 +1782,7 @@ export default function RankingView({
                         />
 
                         {/* 進行位置のプレイヤーアバター */}
-                        <motion.div
+                        <m.div
                           initial={{ left: '0%' }}
                           animate={{ left: `${barPct}%` }}
                           transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
@@ -1792,7 +1847,7 @@ export default function RankingView({
                                 } shadow-card`}
                             />
                           </div>
-                        </motion.div>
+                        </m.div>
                       </div>
                     </div>
 
@@ -2035,28 +2090,30 @@ export default function RankingView({
         </div>
       )}
 
-      {/* 勉強中の全画面クラスレース表示 */}
-      <RaceFullscreenOverlay
-        open={fullscreenOpen}
-        onClose={() => setFullscreenOpen(false)}
-        groupName={group.name}
-        periodLabel={periodRangeText}
-        metric={metric}
-        scaleValue={scaleValue}
-        goalValue={goalValue}
-        isGoalExceeded={isGoalExceeded}
-        standings={standings}
-        liveByStudentId={liveByStudentId}
-        myTimer={myTimer}
-        myElapsedSec={myElapsedSec}
-        liveBusy={liveBusy}
-        theme={theme}
-        onToggleTheme={onToggleTheme}
-        onStartLive={onStartLive ? () => onStartLive() : undefined}
-        onPauseLive={onPauseLive}
-        onResumeLive={onResumeLive}
-        onFinishLive={onFinishLive}
-      />
+      {/* 勉強中の全画面クラスレース表示（開いているときだけロード＆マウント） */}
+      {fullscreenOpen && (
+        <RaceFullscreenOverlay
+          open={fullscreenOpen}
+          onClose={() => setFullscreenOpen(false)}
+          groupName={group.name}
+          periodLabel={periodRangeText}
+          metric={metric}
+          scaleValue={scaleValue}
+          goalValue={goalValue}
+          isGoalExceeded={isGoalExceeded}
+          standings={standings}
+          liveByStudentId={liveByStudentId}
+          myTimer={myTimer}
+          myElapsedSec={myElapsedSec}
+          liveBusy={liveBusy}
+          theme={theme}
+          onToggleTheme={onToggleTheme}
+          onStartLive={onStartLive ? () => onStartLive() : undefined}
+          onPauseLive={onPauseLive}
+          onResumeLive={onResumeLive}
+          onFinishLive={onFinishLive}
+        />
+      )}
 
       {/* 招待コードで参加モーダル */}
       {showJoinModal && (
@@ -2112,3 +2169,5 @@ export default function RankingView({
     </div>
   );
 }
+
+export default memo(RankingView);

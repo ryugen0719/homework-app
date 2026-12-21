@@ -42,10 +42,13 @@
 
 .flip-card__shadow {
   position: absolute;
-  inset: 12% 9% -5%;
+  inset: 8% 6% -6%;
   border-radius: var(--fc-radius);
-  background: color-mix(in srgb, var(--fc-shadow) calc(var(--fc-shadow-o) * 100%), transparent);
-  filter: blur(22px);
+  background: radial-gradient(
+    ellipse 75% 60% at 50% 62%,
+    color-mix(in srgb, var(--fc-shadow) calc(var(--fc-shadow-o) * 75%), transparent) 0%,
+    transparent 76%
+  );
   pointer-events: none;
 }
 

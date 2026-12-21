@@ -325,11 +325,19 @@ export function timingSafeEqualHex(a: string, b: string): boolean {
   }
 }
 
+export const PAIR_CODE_TTL_MS = 5 * 60 * 1000;
+export const PAIR_CODE_PATTERN = /^\d{6}$/;
+
 export type ResolvedStudyQuestLink =
   | {
       linked: true;
       studentId: string;
+      teacherId: string;
       studentDisplayName: string;
+      studentColor: string;
+      studentIcon: string;
+      studentAvatarUrl: string;
+      rankingOptOut: boolean;
       linkedAt: string | null;
     }
   | {
@@ -379,11 +387,26 @@ export async function resolveActiveStudyQuestLink(
     (typeof studentData.displayName === 'string' && studentData.displayName.trim()) ||
     (typeof studentData.name === 'string' && studentData.name.trim()) ||
     '生徒';
+  const teacherId =
+    (typeof studentData.teacherId === 'string' && studentData.teacherId.trim()) ||
+    'default-teacher';
+  const studentColor =
+    (typeof studentData.color === 'string' && studentData.color.trim()) || '#0F6F65';
+  const studentIcon =
+    (typeof studentData.icon === 'string' && studentData.icon.trim()) || 'book';
+  const studentAvatarUrl =
+    typeof studentData.avatarUrl === 'string' ? studentData.avatarUrl : '';
+  const rankingOptOut = Boolean(studentData.rankingOptOut);
 
   return {
     linked: true,
     studentId,
+    teacherId,
     studentDisplayName,
+    studentColor,
+    studentIcon,
+    studentAvatarUrl,
+    rankingOptOut,
     linkedAt,
   };
 }

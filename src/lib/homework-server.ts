@@ -37,7 +37,48 @@ export type StudySession = {
   source?: 'manual' | 'live';
   startedAt?: string;
   endedAt?: string;
+  syncOrigin?: 'homework' | 'studyquest';
+  externalRecordId?: string;
 };
+
+export type SyncTombstoneDoc = {
+  sessionId: string;
+  date: string;
+  deletedAt: string;
+  linkedStudyQuestRecordId?: string;
+};
+
+const EXTERNAL_RECORD_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+export function sanitizeExternalRecordId(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return EXTERNAL_RECORD_ID_PATTERN.test(trimmed) ? trimmed : '';
+}
+
+export async function recordSyncTombstone(
+  db: FirebaseFirestore.Firestore,
+  studentId: string,
+  sessionId: string,
+  date: string,
+  linkedStudyQuestRecordId?: string
+): Promise<void> {
+  if (!studentId || !sessionId || !validDate(date)) return;
+  const safeExternalId = sanitizeExternalRecordId(linkedStudyQuestRecordId);
+  const doc: SyncTombstoneDoc = {
+    sessionId,
+    date,
+    deletedAt: new Date().toISOString(),
+    ...(safeExternalId ? { linkedStudyQuestRecordId: safeExternalId } : {}),
+  };
+  await db
+    .collection('students')
+    .doc(studentId)
+    .collection('syncTombstones')
+    .doc(sessionId)
+    .set(doc)
+    .catch(() => undefined);
+}
 
 export type LiveTimerStatus = 'running' | 'paused';
 
@@ -61,6 +102,32 @@ export function sanitizeStudyNote(raw: unknown): string {
   return Array.from(cleaned).slice(0, MAX_STUDY_NOTE_LENGTH).join('');
 }
 
+export type LiveTimerSourceApp = 'homework' | 'studyquest';
+export type LiveTimerPhase = 'work' | 'overtime' | 'rest';
+
+export function sanitizeLiveSourceApp(raw: unknown): LiveTimerSourceApp | undefined {
+  return raw === 'homework' || raw === 'studyquest' ? raw : undefined;
+}
+
+export function sanitizeLivePhase(raw: unknown): LiveTimerPhase | undefined {
+  return raw === 'work' || raw === 'overtime' || raw === 'rest' ? raw : undefined;
+}
+
+export function sanitizeLivePreset(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 24);
+  return cleaned || undefined;
+}
+
+export function sanitizeIsoTimestamp(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const parsed = Date.parse(trimmed);
+  if (Number.isNaN(parsed)) return null;
+  return new Date(parsed).toISOString();
+}
+
 export type LiveTimerDoc = {
   status: LiveTimerStatus;
   startedAt: string;
@@ -71,6 +138,10 @@ export type LiveTimerDoc = {
   autoPausedReason?: 'stale' | 'capped' | null;
   offlineSince?: string | null;
   studyNote?: string | null;
+  sourceApp?: LiveTimerSourceApp;
+  phase?: LiveTimerPhase;
+  preset?: string;
+  targetEndAt?: string | null;
 };
 
 export const LIVE_HEARTBEAT_TIMEOUT_SEC = 2 * 60 * 60;
@@ -81,6 +152,12 @@ export const LIVE_MAX_SESSION_SEC = 4 * 60 * 60;
 export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
   const baseAccumulated = Math.max(0, Math.floor(Number(doc.accumulatedSec) || 0));
   const studyNote = sanitizeStudyNote(doc.studyNote);
+  const meta = {
+    ...(sanitizeLiveSourceApp(doc.sourceApp) ? { sourceApp: sanitizeLiveSourceApp(doc.sourceApp) } : {}),
+    ...(sanitizeLivePhase(doc.phase) ? { phase: sanitizeLivePhase(doc.phase) } : {}),
+    ...(sanitizeLivePreset(doc.preset) ? { preset: sanitizeLivePreset(doc.preset) } : {}),
+    ...(doc.targetEndAt !== undefined ? { targetEndAt: sanitizeIsoTimestamp(doc.targetEndAt) } : {}),
+  };
 
   if (doc.status !== 'running' || !doc.resumedAt) {
     const clamped = Math.min(LIVE_MAX_SESSION_SEC, baseAccumulated);
@@ -98,6 +175,7 @@ export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
       autoPausedReason: (isStale ? 'stale' : isCapped ? 'capped' : null) as 'stale' | 'capped' | null,
       offlineSince: isStale ? (doc.offlineSince || doc.lastHeartbeatAt || null) : null,
       studyNote,
+      ...meta,
     };
   }
 
@@ -118,6 +196,7 @@ export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
       autoPausedReason: 'stale' as 'stale' | 'capped' | null,
       offlineSince: offlineSinceIso || null,
       studyNote,
+      ...meta,
     };
   }
 
@@ -147,6 +226,7 @@ export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
       autoPausedReason: (isStale ? 'stale' : 'capped') as 'stale' | 'capped' | null,
       offlineSince: isStale ? offlineSinceIso : null,
       studyNote,
+      ...meta,
     };
   }
 
@@ -162,6 +242,7 @@ export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
     autoPausedReason: null as 'stale' | 'capped' | null,
     offlineSince: null as string | null,
     studyNote,
+    ...meta,
   };
 }
 
@@ -630,6 +711,11 @@ export function sessionsFromDay(day: Record<string, unknown>): StudySession[] {
     const session = value as Record<string, unknown>;
     if (typeof session.id !== 'string' || !/^[a-f0-9-]{36}$/i.test(session.id) || typeof session.content !== 'string' || !session.content.trim()) return [];
     const subject = typeof session.subject === 'string' ? normalizeSubjectName(session.subject) : '';
+    const syncOrigin =
+      session.syncOrigin === 'homework' || session.syncOrigin === 'studyquest'
+        ? session.syncOrigin
+        : undefined;
+    const externalRecordId = sanitizeExternalRecordId(session.externalRecordId);
     return [{
       id: session.id,
       content: session.content,
@@ -641,6 +727,8 @@ export function sessionsFromDay(day: Record<string, unknown>): StudySession[] {
       ...(session.source === 'manual' || session.source === 'live' ? { source: session.source } : {}),
       ...(typeof session.startedAt === 'string' ? { startedAt: session.startedAt } : {}),
       ...(typeof session.endedAt === 'string' ? { endedAt: session.endedAt } : {}),
+      ...(syncOrigin ? { syncOrigin } : {}),
+      ...(externalRecordId ? { externalRecordId } : {}),
     }];
   });
 }

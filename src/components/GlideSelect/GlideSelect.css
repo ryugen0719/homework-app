@@ -79,7 +79,7 @@
 @keyframes gs-swap {
   from {
     opacity: 0.6;
-    filter: blur(2px);
+    transform: translateY(2px);
   }
 }
 
@@ -145,7 +145,7 @@
   position: relative;
   display: grid;
   gap: 1px;
-  touch-action: none;
+  touch-action: pan-y;
 }
 
 .glide-select__pill {

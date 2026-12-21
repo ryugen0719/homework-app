@@ -24,6 +24,10 @@ export interface LiveTimerState {
   autoPausedReason?: 'stale' | 'capped' | null;
   offlineSince?: string | null;
   studyNote?: string;
+  sourceApp?: 'homework' | 'studyquest';
+  phase?: 'work' | 'overtime' | 'rest';
+  preset?: string;
+  targetEndAt?: string | null;
 }
 
 export interface LiveMember {
@@ -41,6 +45,10 @@ export interface LiveMember {
   isStale: boolean;
   isCapped: boolean;
   studyNote?: string;
+  sourceApp?: 'homework' | 'studyquest';
+  phase?: 'work' | 'overtime' | 'rest';
+  preset?: string;
+  targetEndAt?: string | null;
 }
 
 export interface LiveMemberComputed extends LiveMember {
@@ -55,18 +63,21 @@ export interface PrepareFinishResult {
   endedAt: string;
 }
 
+const JST_DAY_FMT = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' });
+const JST_HM_FMT = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
 export function formatJstClockTime(iso?: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const todayStr = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
-  const targetStr = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(d);
-  const hm = new Intl.DateTimeFormat('ja-JP', {
-    timeZone: 'Asia/Tokyo',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(d);
+  const todayStr = JST_DAY_FMT.format(new Date());
+  const targetStr = JST_DAY_FMT.format(d);
+  const hm = JST_HM_FMT.format(d);
   if (targetStr !== todayStr) {
     const md = `${Number(targetStr.slice(5, 7))}/${Number(targetStr.slice(8, 10))}`;
     return `${md} ${hm}`;
@@ -125,8 +136,14 @@ export function computeInterpolatedSec(
 const ACTIVE_POLL_INTERVAL_MS = 30_000;
 const IDLE_POLL_INTERVAL_MS = 90_000;
 const HEARTBEAT_INTERVAL_MS = 180_000;
+const VISIBILITY_REFRESH_COOLDOWN_MS = 15_000;
 
-export function useLiveTimer(token: string, enabled: boolean) {
+export function useLiveTimer(
+  token: string,
+  enabled: boolean,
+  options?: { tickIntervalMs?: number }
+) {
+  const tickIntervalMs = options?.tickIntervalMs ?? 15_000;
   const { quotaExceeded } = useQuotaState();
   const [myTimerState, setMyTimer] = useState<LiveTimerState | null>(null);
   const [rawMembersState, setRawMembers] = useState<LiveMember[]>([]);
@@ -135,6 +152,7 @@ export function useLiveTimer(token: string, enabled: boolean) {
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
   // 古いレスポンスが新しい操作結果を上書きしないための単調増加シーケンス
   const seqRef = useRef<number>(0);
+  const lastRefreshAtRef = useRef<number>(0);
 
   const isActive = enabled && Boolean(token);
   const myTimer = isActive ? myTimerState : null;
@@ -178,7 +196,9 @@ export function useLiveTimer(token: string, enabled: boolean) {
       setMyTimer(nextTimer);
       saveLocalTimer(token, nextTimer);
       setRawMembers(Array.isArray(data.liveMembers) ? data.liveMembers : []);
-      setTickNow(Date.now());
+      const now = Date.now();
+      lastRefreshAtRef.current = now;
+      setTickNow(now);
     } catch {
       // ignore transient network errors
     }
@@ -214,7 +234,9 @@ export function useLiveTimer(token: string, enabled: boolean) {
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && !isQuotaExceededNow()) {
-        void refresh();
+        if (Date.now() - lastRefreshAtRef.current >= VISIBILITY_REFRESH_COOLDOWN_MS) {
+          void refresh();
+        }
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
@@ -236,10 +258,20 @@ export function useLiveTimer(token: string, enabled: boolean) {
   useEffect(() => {
     if (!enabled || !hasAnyRunning) return;
     const id = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       setTickNow(Date.now());
-    }, 1000);
-    return () => window.clearInterval(id);
-  }, [enabled, hasAnyRunning]);
+    }, tickIntervalMs);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        setTickNow(Date.now());
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [enabled, hasAnyRunning, tickIntervalMs]);
 
   // 自分が勉強中なら180秒ごとにハートビートを送信（上限到達時は停止）
   useEffect(() => {
@@ -531,6 +563,7 @@ export function useLiveTimer(token: string, enabled: boolean) {
   return {
     myTimer,
     myElapsedSec,
+    serverOffsetMs,
     liveMembers,
     otherRunningMembers,
     liveSignature,

@@ -450,12 +450,12 @@ export const MAX_STUDY_NOTE_CHARS = 24;
 
 /**
  * 勉強時間（分）から机の前に積み上がる本・プリントの束数を算出する。
- * - 15分ごとに1冊/1束ずつ増える（最大28冊/束まで3つの山に自然に分配）
+ * - 15分ごとに1冊/1束ずつ増える（上限なし。3つの山に自然に分配）
  */
 export function computeBookStackCount(studyMinutes: number): number {
   const safe = Math.max(0, Math.floor(studyMinutes || 0));
   if (safe <= 0) return 0;
-  return Math.min(28, Math.max(1, Math.ceil(safe / 15)));
+  return Math.max(1, Math.ceil(safe / 15));
 }
 
 /**

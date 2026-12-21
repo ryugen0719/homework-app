@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, type ReactNode } from 'react';
-import { preloadAppSounds } from './index';
+import type { ReactNode } from 'react';
+import { domAnimation, LazyMotion, MotionConfig } from 'motion/react';
 
 export default function AppSoundProvider({ children }: { children: ReactNode }) {
-  useEffect(() => {
-    preloadAppSounds();
-  }, []);
-
-  return <>{children}</>;
+  return (
+    <MotionConfig reducedMotion="user">
+      <LazyMotion features={domAnimation}>{children}</LazyMotion>
+    </MotionConfig>
+  );
 }

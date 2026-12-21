@@ -1,7 +1,23 @@
 import type { Metadata, Viewport } from 'next';
+import { IBM_Plex_Sans, IBM_Plex_Sans_JP } from 'next/font/google';
 import { Toaster } from 'sonner';
 import AppSoundProvider from '../components/sounds/AppSoundProvider';
 import './globals.css';
+
+const ibmPlexSans = IBM_Plex_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  display: 'swap',
+  variable: '--font-ibm-plex-sans',
+});
+
+const ibmPlexSansJp = IBM_Plex_Sans_JP({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  display: 'swap',
+  preload: false,
+  variable: '--font-ibm-plex-sans-jp',
+});
 export const metadata: Metadata = {
   title: '宿題ノート',
   description: '日々の勉強を記録し、みんなで共有して高め合う学習ノートです。',
@@ -25,7 +41,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html lang="ja" suppressHydrationWarning>
+    <html lang="ja" className={`${ibmPlexSans.variable} ${ibmPlexSansJp.variable}`} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{

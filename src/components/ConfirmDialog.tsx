@@ -1,7 +1,7 @@
 'use client';
 
 import * as Dialog from '@radix-ui/react-dialog';
-import { motion } from 'motion/react';
+import { m } from 'motion/react';
 import { AlertTriangle, Clock, LogOut, Trash2, X } from 'lucide-react';
 
 export type ConfirmDialogTone = 'danger' | 'primary' | 'warning';
@@ -77,7 +77,7 @@ export default function ConfirmDialog({ options, busy = false, onClose }: Confir
           className="fixed left-1/2 top-1/2 z-[60] w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 -translate-y-1/2 outline-none"
         >
           {options && (
-            <motion.div
+            <m.div
               initial={{ opacity: 0, scale: 0.95, y: 6 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
@@ -128,7 +128,7 @@ export default function ConfirmDialog({ options, busy = false, onClose }: Confir
                   {options.confirmLabel}
                 </button>
               </div>
-            </motion.div>
+            </m.div>
           )}
         </Dialog.Content>
       </Dialog.Portal>

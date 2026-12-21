@@ -2,6 +2,7 @@
 /* eslint-disable @next/next/no-img-element */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import dynamic from 'next/dynamic';
 import { upload } from '@vercel/blob/client';
 import { toast } from 'sonner';
 import {
@@ -26,25 +27,16 @@ import {
   X,
 } from 'lucide-react';
 import { ui } from './ui';
-import StatsView from './StatsView';
-import RankingView from './RankingView';
-import LoginView from './LoginView';
 import RubberSegment from '../components/RubberSegment/RubberSegment';
 import StudentAvatar from '../components/StudentAvatar';
-import ProfileModal from '../components/ProfileModal';
-import ImageCropModal from '../components/ImageCropModal';
-import StudyComposerModal from '../components/StudyComposerModal';
-import ConfirmDialog, { ConfirmDialogOptions } from '../components/ConfirmDialog';
+import type { ConfirmDialogOptions } from '../components/ConfirmDialog';
 import LivePresencePill from '../components/LivePresencePill';
 import LiveStudyBar from '../components/LiveStudyBar';
 import SubjectBadge from '../components/SubjectBadge';
 import AppTitle from '../components/AppTitle';
-import GoogleGateView from '../components/GoogleGateView';
 import BoardView from '../components/BoardView';
-import { signOutGoogleGate } from '../lib/firebase-client';
 import { useLiveTimer } from '../hooks/useLiveTimer';
 import QuotaBanner from '../components/QuotaBanner';
-import ChatView from '../components/ChatView';
 import {
   clearQuotaExceeded,
   inspectQuotaResponse,
@@ -74,14 +66,28 @@ import {
   type CustomSubject,
   type SchoolLevel,
 } from '../lib/subject-classifier';
-import confetti from 'canvas-confetti';
 import {
   getSoundMuted,
   playAppSound,
-  preloadAppSounds,
   setAppSoundMuted,
   setAppSoundRole,
 } from '../components/sounds';
+
+const TabLoadingFallback = () => (
+  <div className="py-12 flex items-center justify-center text-xs font-semibold text-muted animate-pulse">
+    読み込み中…
+  </div>
+);
+
+const StatsView = dynamic(() => import('./StatsView'), { ssr: false, loading: TabLoadingFallback });
+const RankingView = dynamic(() => import('./RankingView'), { ssr: false, loading: TabLoadingFallback });
+const ChatView = dynamic(() => import('../components/ChatView'), { ssr: false, loading: TabLoadingFallback });
+const LoginView = dynamic(() => import('./LoginView'), { ssr: false, loading: TabLoadingFallback });
+const GoogleGateView = dynamic(() => import('../components/GoogleGateView'), { ssr: false, loading: TabLoadingFallback });
+const ProfileModal = dynamic(() => import('../components/ProfileModal'), { ssr: false });
+const ImageCropModal = dynamic(() => import('../components/ImageCropModal'), { ssr: false });
+const StudyComposerModal = dynamic(() => import('../components/StudyComposerModal'), { ssr: false });
+const ConfirmDialog = dynamic(() => import('../components/ConfirmDialog'), { ssr: false });
 
 type StudySession = { id: string; content: string; subject?: string; minutes?: number; evidencePath?: string; source?: 'manual' | 'live'; createdAt?: string; updatedAt?: string };
 type Review = { comment?: string; reviewedAt?: string };
@@ -157,25 +163,29 @@ const getDesktopSnapshot = () => {
   if (typeof window === 'undefined') return false;
   return window.matchMedia('(min-width: 1024px)').matches;
 };
-const todayJst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
+const JST_DATE_FMT = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' });
+const JST_WEEKDAY_FMT = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', weekday: 'short' });
+const JST_TIME_FMT = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
+const todayJst = () => JST_DATE_FMT.format(new Date());
 const dateAtJst = (date: string) => new Date(`${date}T12:00:00+09:00`);
 function offsetDate(date: string, offset: number) {
   const value = dateAtJst(date);
   value.setDate(value.getDate() + offset);
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(value);
+  return JST_DATE_FMT.format(value);
 }
 function formatDate(date: string) {
-  const weekday = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', weekday: 'short' }).format(dateAtJst(date));
+  const weekday = JST_WEEKDAY_FMT.format(dateAtJst(date));
   return `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日（${weekday}）`;
 }
 function formatRecordedTime(isoString?: string) {
   if (!isoString) return '';
   try {
-    return new Intl.DateTimeFormat('ja-JP', {
-      timeZone: 'Asia/Tokyo',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(new Date(isoString));
+    return JST_TIME_FMT.format(new Date(isoString));
   } catch {
     return '';
   }
@@ -220,7 +230,7 @@ function EvidencePreview({
   useEffect(() => {
     let objectUrl = '';
     let active = true;
-    fetch(`/api/evidence?pathname=${encodeURIComponent(pathname)}`, { headers: { 'x-app-token': token }, cache: 'no-store' })
+    fetch(`/api/evidence?pathname=${encodeURIComponent(pathname)}`, { headers: { 'x-app-token': token } })
       .then((response) => { if (!response.ok) throw new Error(); return response.blob(); })
       .then((blob) => { objectUrl = URL.createObjectURL(blob); if (active) setSrc(objectUrl); })
       .catch(() => { if (active) setFailed(true); });
@@ -235,7 +245,7 @@ function EvidencePreview({
       onClick={() => (onOpenPreview ? onOpenPreview(src, label) : window.open(src, '_blank'))}
       aria-label={`${label}の写真を開く`}
     >
-      <img src={src} alt={`${label}の写真`} />
+      <img src={src} alt={`${label}の写真`} loading="lazy" decoding="async" />
       <span><ImagePlus size={16} />写真を見る</span>
     </button>
   );
@@ -306,6 +316,7 @@ export default function Home() {
 
   const handleResetGoogleGate = async () => {
     await fetch('/api/auth/gate', { method: 'DELETE' }).catch(() => undefined);
+    const { signOutGoogleGate } = await import('../lib/firebase-client');
     await signOutGoogleGate();
     setGateEmail(null);
     setGateState('locked');
@@ -327,7 +338,6 @@ export default function Home() {
 
   useEffect(() => {
     setAppSoundRole(soundRole);
-    preloadAppSounds();
   }, [soundRole]);
 
   function toggleSound() {
@@ -441,9 +451,40 @@ export default function Home() {
   const [uploading, setUploading] = useState('');
   const [uploadPercent, setUploadPercent] = useState(0);
   const [showPastComposer, setShowPastComposer] = useState(false);
+  const [composerMounted, setComposerMounted] = useState(false);
+  useEffect(() => {
+    if (showPastComposer) {
+      const id = window.setTimeout(() => setComposerMounted(true), 0);
+      return () => window.clearTimeout(id);
+    }
+    return undefined;
+  }, [showPastComposer]);
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogOptions | null>(null);
   const [pendingLiveMeta, setPendingLiveMeta] = useState<{ startedAt: string; endedAt: string } | null>(null);
-  const live = useLiveTimer(token, Boolean(token));
+  const live = useLiveTimer(token, Boolean(token), { tickIntervalMs: 15_000 });
+  const navItems = useMemo(
+    () => [
+      {
+        value: 'timeline',
+        label: (
+          <span className="inline-flex items-center gap-1.5">
+            <span>タイムライン</span>
+            {hasUnreadBoard && currentTab !== 'timeline' && (
+              <span
+                className="size-1.5 rounded-full bg-danger shrink-0"
+                aria-label="新着投稿あり"
+              />
+            )}
+          </span>
+        ),
+        icon: <Clock size={14} />,
+      },
+      { value: 'calendar', label: 'カレンダー', icon: <Calendar size={14} /> },
+      { value: 'ranking', label: '自習室', icon: <LampDesk size={14} /> },
+      { value: 'stats', label: '統計', icon: <BarChart3 size={14} /> },
+    ],
+    [hasUnreadBoard, currentTab]
+  );
   const [cropTask, setCropTask] = useState<{ mode: 'evidence'; file: File; session: StudySession } | null>(null);
 
   useEffect(() => {
@@ -1547,16 +1588,18 @@ export default function Home() {
           typeof window !== 'undefined' &&
           !window.matchMedia('(prefers-reduced-motion: reduce)').matches
         ) {
-          void confetti({
-            particleCount: 28,
-            spread: 52,
-            startVelocity: 24,
-            scalar: 0.85,
-            ticks: 130,
-            origin: { y: 0.2 },
-            colors: ['#00A86B', '#34D399', '#0057FF', '#F59E0B'],
-            disableForReducedMotion: true,
-          });
+          void import('canvas-confetti').then(({ default: fire }) =>
+            fire({
+              particleCount: 28,
+              spread: 52,
+              startVelocity: 24,
+              scalar: 0.85,
+              ticks: 130,
+              origin: { y: 0.2 },
+              colors: ['#00A86B', '#34D399', '#0057FF', '#F59E0B'],
+              disableForReducedMotion: true,
+            })
+          );
         }
       } else {
         playAppSound('uplink');
@@ -1725,12 +1768,12 @@ export default function Home() {
           : `${ui.shell} ${role === '生徒' && live.myTimer ? 'pb-24' : ''}`
       }
     >
-      {/* 上部固定: ヘッダー ＋ タブ切り替えバー（半透明ガラス調・枠線なし） */}
+      {/* 上部固定: ヘッダー ＋ タブ切り替えバー（モバイルは高不透明でスクロール負荷軽減） */}
       <div
         className={
           isStudyRoomTab
-            ? 'shrink-0 z-30 w-full bg-canvas/95 backdrop-blur-xl border-b border-line/60'
-            : 'sticky top-0 z-30 -mx-[max(0.875rem,env(safe-area-inset-left))] sm:-mx-6 px-[max(0.875rem,env(safe-area-inset-left))] sm:px-6 pt-3 sm:pt-4 pb-3 mb-4 bg-canvas/85 backdrop-blur-xl space-y-2.5'
+            ? 'shrink-0 z-30 w-full bg-canvas/98 sm:bg-canvas/95 sm:backdrop-blur-xl border-b border-line/60'
+            : 'sticky top-0 z-30 -mx-[max(0.875rem,env(safe-area-inset-left))] sm:-mx-6 px-[max(0.875rem,env(safe-area-inset-left))] sm:px-6 pt-3 sm:pt-4 pb-3 mb-4 bg-canvas/96 sm:bg-canvas/85 sm:backdrop-blur-xl space-y-2.5'
         }
       >
         <div
@@ -1827,26 +1870,7 @@ export default function Home() {
                     void loadAllData();
                   }
                 }}
-                items={[
-                  {
-                    value: 'timeline',
-                    label: (
-                      <span className="inline-flex items-center gap-1.5">
-                        <span>タイムライン</span>
-                        {hasUnreadBoard && currentTab !== 'timeline' && (
-                          <span
-                            className="size-1.5 rounded-full bg-danger shrink-0"
-                            aria-label="新着投稿あり"
-                          />
-                        )}
-                      </span>
-                    ),
-                    icon: <Clock size={14} />,
-                  },
-                  { value: 'calendar', label: 'カレンダー', icon: <Calendar size={14} /> },
-                  { value: 'ranking', label: '自習室', icon: <LampDesk size={14} /> },
-                  { value: 'stats', label: '統計', icon: <BarChart3 size={14} /> },
-                ]}
+                items={navItems}
                 trackColor="transparent"
                 thumbColor="var(--primary-fill)"
                 textColor="var(--text-sub)"
@@ -1862,6 +1886,7 @@ export default function Home() {
           {currentTab !== 'ranking' && currentTab !== 'timeline' && live.otherRunningMembers.length > 0 && (
             <LivePresencePill
               members={live.otherRunningMembers}
+              serverOffsetMs={live.serverOffsetMs}
               onClick={() => {
                 selectNonChatTab('ranking');
               }}
@@ -2285,6 +2310,7 @@ export default function Home() {
             liveSignature={live.liveSignature}
             myTimer={live.myTimer}
             myElapsedSec={live.myElapsedSec}
+            serverOffsetMs={live.serverOffsetMs}
             liveBusy={live.busy}
             theme={theme}
             onToggleTheme={toggleTheme}
@@ -2331,8 +2357,8 @@ export default function Home() {
         />
       )}
 
-      {/* 勉強記録の追加・編集モーダル（PC: Radix Dialog / スマホ: Vaul ドロワー） */}
-      {canLog && (
+      {/* 勉強記録の追加・編集モーダル（初回オープンまで動的ロード・マウントを遅延） */}
+      {canLog && (composerMounted || showPastComposer) && (
         <StudyComposerModal
           open={showPastComposer}
           onOpenChange={(nextOpen) => {
@@ -2375,6 +2401,7 @@ export default function Home() {
         <LiveStudyBar
           timer={live.myTimer}
           elapsedSec={live.myElapsedSec}
+          serverOffsetMs={live.serverOffsetMs}
           busy={live.busy}
           showRaceShortcut={currentTab !== 'ranking'}
           onPause={() => {
@@ -2394,11 +2421,13 @@ export default function Home() {
       )}
 
       {/* アプリ統一デザインの確認ダイアログ */}
-      <ConfirmDialog
-        options={confirmDialog}
-        busy={saving || live.busy}
-        onClose={() => setConfirmDialog(null)}
-      />
+      {confirmDialog && (
+        <ConfirmDialog
+          options={confirmDialog}
+          busy={saving || live.busy}
+          onClose={() => setConfirmDialog(null)}
+        />
+      )}
 
       {/* 生徒用: プロフィール・設定・アカウント切り替えモーダル */}
       {profileModalOpen && currentStudent && (
@@ -2465,6 +2494,7 @@ export default function Home() {
             <img
               src={previewImage.src}
               alt={previewImage.label}
+              decoding="async"
               className="max-h-[75vh] w-auto object-contain rounded-xl"
             />
             <p className="text-xs text-muted mt-2 font-medium">{previewImage.label}</p>

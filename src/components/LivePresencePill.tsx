@@ -1,23 +1,51 @@
 'use client';
 
+import { memo, useEffect, useState } from 'react';
 import { ChevronRight } from 'lucide-react';
 import StudentAvatar from './StudentAvatar';
-import { formatTimerClock, LiveMemberComputed } from '../hooks/useLiveTimer';
+import { computeInterpolatedSec, formatTimerClock, LiveMemberComputed } from '../hooks/useLiveTimer';
 
 interface LivePresencePillProps {
   members: LiveMemberComputed[];
+  serverOffsetMs?: number;
   onClick: () => void;
 }
 
 /**
  * 普段の画面で「あの人がいま勉強しているんだ！」と自然に分かる控えめなプレゼンスピル。
- * 他のメンバーが勉強中でないときは何も表示せず、既存UIを一切崩さない。
+ * 1秒ごとの時計更新は内部に閉じ込め、親ツリーを再レンダリングさせない。
  */
-export default function LivePresencePill({ members, onClick }: LivePresencePillProps) {
+function LivePresencePill({ members, serverOffsetMs = 0, onClick }: LivePresencePillProps) {
+  const first = members[0];
+  const shouldTick = members.length === 1 && first?.status === 'running';
+  const [nowMs, setNowMs] = useState<number>(0);
+
+  useEffect(() => {
+    if (!shouldTick) return;
+    const sync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      setNowMs(Date.now());
+    };
+    const initId = window.setTimeout(sync, 0);
+    const id = window.setInterval(sync, 1000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') sync();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(initId);
+      window.clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [shouldTick]);
+
   if (members.length === 0) return null;
 
-  const first = members[0];
   const othersCount = members.length - 1;
+  const clockSec =
+    shouldTick && nowMs > 0
+      ? computeInterpolatedSec(first, nowMs + serverOffsetMs)
+      : first.liveElapsedSec;
 
   return (
     <button
@@ -54,7 +82,7 @@ export default function LivePresencePill({ members, onClick }: LivePresencePillP
 
       {othersCount === 0 && (
         <span className="font-numbers tabular-nums text-[11px] font-extrabold px-1.5 py-0.5 rounded-md bg-card/80 text-ink shrink-0">
-          {formatTimerClock(first.liveElapsedSec)}
+          {formatTimerClock(clockSec)}
         </span>
       )}
 
@@ -66,3 +94,5 @@ export default function LivePresencePill({ members, onClick }: LivePresencePillP
     </button>
   );
 }
+
+export default memo(LivePresencePill);

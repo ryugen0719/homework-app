@@ -21,8 +21,9 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import dynamic from 'next/dynamic';
 import StudentAvatar, { STUDENT_COLOR_OPTIONS } from './StudentAvatar';
-import ImageCropModal from './ImageCropModal';
+const ImageCropModal = dynamic(() => import('./ImageCropModal'), { ssr: false });
 import { formatDuration } from '../lib/format-duration';
 import { playAppSound } from './sounds';
 import type { SchoolLevel } from '../lib/subject-classifier';
@@ -99,6 +100,12 @@ export default function ProfileModal({
   const [newIntegrationToken, setNewIntegrationToken] = useState('');
   const [integrationCopyMessage, setIntegrationCopyMessage] = useState('');
   const [integrationBusy, setIntegrationBusy] = useState(false);
+  const [pairCode, setPairCode] = useState('');
+  const [pairExpiresAt, setPairExpiresAt] = useState('');
+  const [pairUrl, setPairUrl] = useState('');
+  const [pairCopyMessage, setPairCopyMessage] = useState('');
+  const [pairBusy, setPairBusy] = useState(false);
+  const [showLegacyKey, setShowLegacyKey] = useState(false);
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -132,6 +139,39 @@ export default function ProfileModal({
       setError(cause instanceof Error ? cause.message : '通信エラーが発生しました');
     } finally {
       setIntegrationBusy(false);
+    }
+  };
+
+  const issuePairingCode = async () => {
+    setPairBusy(true);
+    setPairCopyMessage('');
+    setError('');
+    try {
+      const response = await fetch('/api/integrations/studyquest/pair', {
+        method: 'POST',
+        headers: { 'x-app-token': token },
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'ペアリングコードを発行できませんでした');
+      setPairCode(String(data.code || ''));
+      setPairExpiresAt(String(data.expiresAt || ''));
+      setPairUrl(String(data.studyQuestPairUrl || ''));
+      setIntegrationEnabled(Boolean(data.integrationEnabled ?? true));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '通信エラーが発生しました');
+    } finally {
+      setPairBusy(false);
+    }
+  };
+
+  const copyPairCode = async () => {
+    if (!pairCode) return;
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(pairCode);
+      setPairCopyMessage('6桁コードをコピーしました');
+    } catch {
+      setPairCopyMessage('上の6桁コードをStudy Questで入力してください');
     }
   };
 
@@ -719,24 +759,137 @@ export default function ProfileModal({
                 </button>
               </div>
 
-              <div className="px-3 py-3 rounded-2xl bg-card-subtle/50 border border-line/60 space-y-2">
+              <div className="px-3 py-3 rounded-2xl bg-card-subtle/50 border border-line/60 space-y-2.5">
                 <div>
-                  <p className="m-0 text-xs font-bold text-ink">ほかのアプリとの連携</p>
-                  <p className="m-0 mt-1 text-[11px] text-muted">連携キーを使うと、外部アプリから学習記録を追加できます。</p>
+                  <p className="m-0 text-xs font-bold text-ink">Study Quest との双方向連携</p>
+                  <p className="m-0 mt-1 text-[11px] text-muted">
+                    学習記録（0分メモ含む）・集中タイマー・自習室をリアルタイムで連動できます。
+                  </p>
                 </div>
-                {newIntegrationToken ? (
-                  <div className="space-y-2">
-                    <p className="m-0 text-[11px] text-amber-700 dark:text-amber-300">このキーは今だけ表示されます。連携先のサーバーで安全に保管してください。</p>
-                    <input id="integration-token" aria-label="連携キー" readOnly value={newIntegrationToken} onFocus={(event) => event.currentTarget.select()} className="block w-full rounded-lg bg-card p-2 text-xs text-ink border border-line select-all" />
-                    <button type="button" onClick={() => void copyIntegrationToken()} className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer">キーをコピー</button>
-                    {integrationCopyMessage && <p role="status" className="m-0 text-[11px] text-muted">{integrationCopyMessage}</p>}
+
+                {pairCode ? (
+                  <div className="space-y-2 rounded-xl bg-card border border-line p-2.5">
+                    <p className="m-0 text-[11px] font-semibold text-muted">
+                      6桁ペアリングコード（5分間有効）
+                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xl font-extrabold font-numbers tracking-[0.22em] text-ink select-all">
+                        {pairCode}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void copyPairCode()}
+                        className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-card-subtle border border-line text-ink cursor-pointer"
+                      >
+                        コピー
+                      </button>
+                    </div>
+                    {pairExpiresAt && (
+                      <p className="m-0 text-[10px] text-muted font-numbers">
+                        有効期限:{' '}
+                        {new Intl.DateTimeFormat('ja-JP', {
+                          timeZone: 'Asia/Tokyo',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                          hour12: false,
+                        }).format(new Date(pairExpiresAt))}
+                        まで
+                      </p>
+                    )}
+                    {pairUrl && (
+                      <a
+                        href={pairUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex w-full items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-colors"
+                      >
+                        Study Quest を開いて自動接続
+                      </a>
+                    )}
+                    {pairCopyMessage && (
+                      <p role="status" className="m-0 text-[11px] text-muted">
+                        {pairCopyMessage}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={pairBusy}
+                      onClick={() => void issuePairingCode()}
+                      className="text-[11px] font-semibold text-primary hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      {pairBusy ? '再発行中…' : 'コードを再発行'}
+                    </button>
                   </div>
                 ) : (
-                  <button type="button" disabled={integrationBusy} onClick={() => void updateIntegration(integrationEnabled ? 'DELETE' : 'POST')} className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink cursor-pointer disabled:opacity-50">
-                    {integrationBusy ? '処理中…' : integrationEnabled ? '連携キーを無効にする' : '連携キーを発行する'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={pairBusy}
+                      onClick={() => void issuePairingCode()}
+                      className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-primary text-white hover:bg-primary-hover transition-colors cursor-pointer disabled:opacity-50"
+                    >
+                      {pairBusy ? '発行中…' : '6桁コードでかんたん連携'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowLegacyKey((v) => !v)}
+                      className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-card border border-line text-muted hover:text-ink cursor-pointer"
+                    >
+                      {showLegacyKey ? '連携キーを閉じる' : '連携キー管理'}
+                    </button>
+                  </div>
                 )}
-                {integrationEnabled && !newIntegrationToken && <p className="m-0 text-[11px] text-muted">連携キーは有効です。無効にすると、外部アプリから追加できなくなります。</p>}
+
+                {integrationEnabled && !pairCode && (
+                  <p className="m-0 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                    連携設定は有効です。無効にすると外部アプリから同期できなくなります。
+                  </p>
+                )}
+
+                {(showLegacyKey || newIntegrationToken) && (
+                  <div className="space-y-2 pt-2 border-t border-line/60">
+                    {newIntegrationToken ? (
+                      <div className="space-y-2">
+                        <p className="m-0 text-[11px] text-amber-700 dark:text-amber-300">
+                          このキーは今だけ表示されます。連携先のサーバーで安全に保管してください。
+                        </p>
+                        <input
+                          id="integration-token"
+                          aria-label="連携キー"
+                          readOnly
+                          value={newIntegrationToken}
+                          onFocus={(event) => event.currentTarget.select()}
+                          className="block w-full rounded-lg bg-card p-2 text-xs text-ink border border-line select-all"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void copyIntegrationToken()}
+                          className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer"
+                        >
+                          キーをコピー
+                        </button>
+                        {integrationCopyMessage && (
+                          <p role="status" className="m-0 text-[11px] text-muted">
+                            {integrationCopyMessage}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={integrationBusy}
+                        onClick={() => void updateIntegration(integrationEnabled ? 'DELETE' : 'POST')}
+                        className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink cursor-pointer disabled:opacity-50"
+                      >
+                        {integrationBusy
+                          ? '処理中…'
+                          : integrationEnabled
+                            ? '連携キーを無効にする'
+                            : '連携キーを発行する'}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>

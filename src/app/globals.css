@@ -1,4 +1,3 @@
-@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+JP:wght@400;500;600;700&display=swap");
 @import 'tailwindcss';
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
 
@@ -214,9 +213,9 @@ html[data-theme="dark"] {
   --color-coral-soft: var(--error-soft);
   --color-coral-ink: var(--error-ink);
 
-  --font-body: "IBM Plex Sans JP", "IBM Plex Sans", sans-serif;
-  --font-rounded: "IBM Plex Sans", "IBM Plex Sans JP", sans-serif;
-  --font-numbers: "IBM Plex Sans", "IBM Plex Sans JP", sans-serif;
+  --font-body: var(--font-ibm-plex-sans-jp), var(--font-ibm-plex-sans), -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+  --font-rounded: var(--font-ibm-plex-sans), var(--font-ibm-plex-sans-jp), sans-serif;
+  --font-numbers: var(--font-ibm-plex-sans), var(--font-ibm-plex-sans-jp), sans-serif;
 }
 
 * {
@@ -774,13 +773,13 @@ html[data-theme="dark"] .bg-danger {
   }
 }
 
-@keyframes live-shimmer {
+@keyframes live-shimmer-slide {
   0% {
-    background-position: -200% 0;
+    transform: translate3d(-100%, 0, 0);
   }
 
   100% {
-    background-position: 200% 0;
+    transform: translate3d(100%, 0, 0);
   }
 }
 
@@ -795,8 +794,8 @@ html[data-theme="dark"] .bg-danger {
 
   50% {
     box-shadow:
-      0 0 0 4px color-mix(in srgb, var(--glow-color, var(--reward)) 16%, transparent),
-      0 0 14px 3px color-mix(in srgb, var(--glow-color, var(--reward)) 40%, transparent);
+      0 0 0 3px color-mix(in srgb, var(--glow-color, var(--reward)) 20%, transparent),
+      0 0 11px 2px color-mix(in srgb, var(--glow-color, var(--reward)) 34%, transparent);
   }
 }
 
@@ -821,6 +820,9 @@ html[data-theme="dark"] .bg-danger {
 }
 
 .live-avatar-glow {
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--glow-color, var(--reward)) 28%, transparent),
+    0 0 9px 1px color-mix(in srgb, var(--glow-color, var(--reward)) 28%, transparent);
   animation: live-avatar-glow 2.8s ease-in-out infinite;
 }
 
@@ -830,12 +832,44 @@ html[data-theme="dark"] .bg-danger {
 }
 
 .live-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.live-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
   background-image: linear-gradient(90deg,
       transparent 0%,
       rgba(255, 255, 255, 0.35) 50%,
       transparent 100%);
-  background-size: 200% 100%;
-  animation: live-shimmer 2.2s linear infinite;
+  transform: translate3d(-100%, 0, 0);
+  animation: live-shimmer-slide 2.2s linear infinite;
+  pointer-events: none;
+}
+
+/* モバイル粗ポインタではペイント誘発型の無限アニメーションを抑制し省電力化 */
+@media (hover: none) and (pointer: coarse) {
+  .live-avatar-glow {
+    animation: none;
+  }
+
+  .track-flow-bar,
+  .track-flow-rail {
+    animation: none;
+  }
+}
+
+/* オフスクリーン投稿・メッセージの描画スキップ */
+.cv-feed-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 260px;
+}
+
+.cv-chat-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 72px;
 }
 
 /* Live Pace Track (拡張一覧トラック) seamless 45-deg forward-motion animations */
@@ -927,8 +961,7 @@ html[data-theme="dark"] .bg-danger {
 
 @media (prefers-reduced-transparency: reduce) {
 
-  .backdrop-blur-sm,
-  .backdrop-blur-md {
+  [class*="backdrop-blur"] {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }

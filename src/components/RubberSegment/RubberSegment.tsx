@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
-import { animate, motion, useMotionValue, useReducedMotion, useTransform, type MotionValue } from 'motion/react';
+import { animate, m, useMotionValue, useReducedMotion, useTransform, type MotionValue } from 'motion/react';
 
 import './RubberSegment.css';
 
@@ -171,7 +171,8 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
       committed.current = index;
       jumpTo(index);
     }
-  });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, listKey]);
 
   useEffect(
     () => () => {
@@ -389,14 +390,14 @@ const RubberSegment: React.FC<RubberSegmentProps> = ({
           {item.label}
         </button>
       ))}
-      <motion.div className="rubber-segment__thumb" aria-hidden="true" style={{ clipPath }}>
+      <m.div className="rubber-segment__thumb" aria-hidden="true" style={{ clipPath }}>
         {list.map(item => (
           <span key={item.value} className="rubber-segment__item rubber-segment__copy">
             {item.icon}
             {item.label}
           </span>
         ))}
-      </motion.div>
+      </m.div>
     </div>
   );
 };

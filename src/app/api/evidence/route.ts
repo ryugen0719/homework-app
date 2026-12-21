@@ -69,7 +69,7 @@ export async function GET(request: NextRequest) {
         'Content-Type': blob.blob.contentType,
         'Content-Security-Policy': "default-src 'none'; sandbox",
         'X-Content-Type-Options': 'nosniff',
-        'Cache-Control': 'private, no-store',
+        'Cache-Control': 'private, max-age=86400',
       },
     });
   } catch {

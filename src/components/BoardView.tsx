@@ -1,7 +1,7 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownUp,
   ArrowUp,
@@ -74,7 +74,34 @@ interface BoardViewProps {
 
 const BOARD_POLL_INTERVAL_MS = 60_000;
 const BOARD_CACHE_PREFIX = 'homework_board_cache_v1:';
+const EVIDENCE_CACHE_MAX_ENTRIES = 60;
 const evidenceBlobUrlCache = new Map<string, string>();
+
+function setEvidenceBlobCache(pathname: string, url: string): void {
+  if (evidenceBlobUrlCache.has(pathname)) {
+    evidenceBlobUrlCache.delete(pathname);
+  }
+  evidenceBlobUrlCache.set(pathname, url);
+  if (evidenceBlobUrlCache.size > EVIDENCE_CACHE_MAX_ENTRIES) {
+    const oldestKey = evidenceBlobUrlCache.keys().next().value;
+    if (oldestKey) {
+      const oldestUrl = evidenceBlobUrlCache.get(oldestKey);
+      evidenceBlobUrlCache.delete(oldestKey);
+      if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+    }
+  }
+}
+
+const BOARD_JST_DAY_FMT = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' });
+const BOARD_JST_TIME_FMT = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+const BOARD_JST_WEEKDAY_FMT = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  weekday: 'short',
+});
 
 function loadCachedBoardPosts(token: string): { posts: BoardPost[]; members: BoardMember[] } {
   if (typeof window === 'undefined' || !token) return { posts: [], members: [] };
@@ -113,18 +140,14 @@ function formatRelativeTime(iso: string, today: string): string {
     if (diffMin >= 1 && diffMin < 60) return `${diffMin}分前`;
 
     const d = new Date(ts);
-    const dayKey = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(d);
-    const timeStr = new Intl.DateTimeFormat('ja-JP', {
-      timeZone: 'Asia/Tokyo',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(d);
+    const dayKey = BOARD_JST_DAY_FMT.format(d);
+    const timeStr = BOARD_JST_TIME_FMT.format(d);
 
     if (dayKey === today) return `今日 ${timeStr}`;
 
     const y = new Date(`${today}T12:00:00+09:00`);
     y.setDate(y.getDate() - 1);
-    const yesterdayKey = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(y);
+    const yesterdayKey = BOARD_JST_DAY_FMT.format(y);
     if (dayKey === yesterdayKey) return `昨日 ${timeStr}`;
 
     return `${Number(dayKey.slice(5, 7))}月${Number(dayKey.slice(8, 10))}日`;
@@ -136,10 +159,7 @@ function formatRelativeTime(iso: string, today: string): string {
 function formatShortDate(dateStr: string): string {
   try {
     const d = new Date(`${dateStr}T12:00:00+09:00`);
-    const weekday = new Intl.DateTimeFormat('ja-JP', {
-      timeZone: 'Asia/Tokyo',
-      weekday: 'short',
-    }).format(d);
+    const weekday = BOARD_JST_WEEKDAY_FMT.format(d);
     return `${Number(dateStr.slice(5, 7))}/${Number(dateStr.slice(8, 10))}（${weekday}）`;
   } catch {
     return dateStr;
@@ -159,6 +179,8 @@ function BoardInlinePhoto({
   onOpenPreview: (src: string, label: string) => void;
   compact?: boolean;
 }) {
+  const wrapperRef = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState<boolean>(() => evidenceBlobUrlCache.has(pathname));
   const [fetched, setFetched] = useState<{ pathname: string; src: string; failed: boolean } | null>(
     null
   );
@@ -167,12 +189,31 @@ function BoardInlinePhoto({
   const failed = !cachedSrc && fetched?.pathname === pathname && fetched.failed;
 
   useEffect(() => {
-    if (evidenceBlobUrlCache.has(pathname)) return;
+    if (inView || evidenceBlobUrlCache.has(pathname)) return;
+    const node = wrapperRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      const id = window.setTimeout(() => setInView(true), 0);
+      return () => window.clearTimeout(id);
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: '240px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [inView, pathname]);
+
+  useEffect(() => {
+    if (!inView || evidenceBlobUrlCache.has(pathname)) return;
 
     let active = true;
     fetch(`/api/evidence?pathname=${encodeURIComponent(pathname)}`, {
       headers: { 'x-app-token': token },
-      cache: 'no-store',
     })
       .then((res) => {
         if (!res.ok) throw new Error();
@@ -180,7 +221,7 @@ function BoardInlinePhoto({
       })
       .then((blob) => {
         const objectUrl = URL.createObjectURL(blob);
-        evidenceBlobUrlCache.set(pathname, objectUrl);
+        setEvidenceBlobCache(pathname, objectUrl);
         if (active) {
           setFetched({ pathname, src: objectUrl, failed: false });
         }
@@ -194,7 +235,7 @@ function BoardInlinePhoto({
     return () => {
       active = false;
     };
-  }, [pathname, token]);
+  }, [inView, pathname, token]);
 
   if (failed) {
     return (
@@ -212,7 +253,8 @@ function BoardInlinePhoto({
   if (!src) {
     return (
       <div
-        className={`w-full ${compact ? 'aspect-[4/3]' : 'h-48'} rounded-xl bg-card-subtle animate-pulse`}
+        ref={wrapperRef}
+        className={`w-full ${compact ? 'aspect-[4/3]' : 'h-48'} rounded-xl bg-card-subtle ${inView ? 'animate-pulse' : ''}`}
         role="status"
         aria-label="写真を読み込み中"
       />
@@ -231,6 +273,8 @@ function BoardInlinePhoto({
       <img
         src={src}
         alt={label}
+        loading="lazy"
+        decoding="async"
         className={`block w-full ${
           compact ? 'h-full' : 'max-h-96'
         } object-cover object-center transition-transform duration-300 group-hover:scale-[1.02]`}
@@ -261,7 +305,7 @@ function BoardSkeleton() {
   );
 }
 
-export default function BoardView({
+function BoardView({
   token,
   today,
   currentStudent,
@@ -1611,7 +1655,7 @@ export default function BoardView({
               <article
                 id={`post-${post.id}`}
                 key={post.id}
-                className={`rounded-2xl bg-card p-5 sm:p-6 shadow-card space-y-3.5 transition-shadow duration-500 ${
+                className={`cv-feed-item rounded-2xl bg-card p-5 sm:p-6 shadow-card space-y-3.5 transition-shadow duration-500 ${
                   highlightedPostId === post.id ? 'ring-2 ring-primary/50' : ''
                 }`}
               >
@@ -2050,3 +2094,5 @@ export default function BoardView({
     </div>
   );
 }
+
+export default memo(BoardView);

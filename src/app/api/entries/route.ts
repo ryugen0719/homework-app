@@ -8,6 +8,7 @@ import {
   database,
   isStudentDate,
   parseEvidencePath,
+  recordSyncTombstone,
   removeGroupLiveEntry,
   sessionsFromDay,
   validDate,
@@ -276,6 +277,8 @@ export async function PUT(request: Request) {
           ...(source ? { source } : old?.source ? { source: old.source } : {}),
           ...(startedAt ? { startedAt } : old?.startedAt ? { startedAt: old.startedAt } : {}),
           ...(endedAt ? { endedAt } : old?.endedAt ? { endedAt: old.endedAt } : {}),
+          ...(old?.syncOrigin ? { syncOrigin: old.syncOrigin } : {}),
+          ...(old?.externalRecordId ? { externalRecordId: old.externalRecordId } : {}),
           createdAt: old?.createdAt || now,
           updatedAt: now,
         };
@@ -313,7 +316,7 @@ export async function PUT(request: Request) {
     if (action === 'session-delete') {
       if (auth.role !== 'student' || !validDate(value.date) || value.date > todayJst() || !validSessionId(value.sessionId)) return respond('この記録は削除できません', 403);
       const date = value.date as string;
-      const removedPath = await db.runTransaction(async (transaction) => {
+      const removedInfo = await db.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(dayRef);
         let previous = snapshot.data() || {};
         if (!snapshot.exists && targetStudentId === 'default-student') {
@@ -323,12 +326,24 @@ export async function PUT(request: Request) {
 
         const sessions = sessionsFromDay(previous);
         const removed = sessions.find((session) => session.id === value.sessionId);
-        if (!removed) return undefined;
+        if (!removed) return null;
         transaction.set(dayRef, { date, sessions: sessions.filter((session) => session.id !== value.sessionId), updatedAt: new Date().toISOString() }, { merge: true });
-        return removed.evidencePath;
+        return {
+          evidencePath: removed.evidencePath,
+          externalRecordId: removed.externalRecordId,
+        };
       });
 
-      if (removedPath) await del(removedPath).catch(() => undefined);
+      if (removedInfo) {
+        if (removedInfo.evidencePath) await del(removedInfo.evidencePath).catch(() => undefined);
+        await recordSyncTombstone(
+          db,
+          targetStudentId,
+          value.sessionId,
+          date,
+          removedInfo.externalRecordId
+        );
+      }
       try {
         await syncBoardPostDelete(db, auth.teacherId || 'default-teacher', targetStudentId, value.sessionId);
       } catch {

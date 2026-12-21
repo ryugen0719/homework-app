@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   BadgeCheck,
   Calendar,
@@ -149,7 +149,7 @@ const CARD_THEMES: Record<
   },
 };
 
-export default function AchievementDeck({
+function AchievementDeck({
   entries,
   longestStreak,
   customSubjects = [],
@@ -471,7 +471,7 @@ export default function AchievementDeck({
                 {/* 中央：エンブレム＆タイトル */}
                 <div className="relative z-10 flex flex-col items-center text-center my-auto py-1">
                   <div
-                    className="size-12 sm:size-14 rounded-2xl grid place-items-center mb-2.5 backdrop-blur-sm"
+                    className="size-12 sm:size-14 rounded-2xl grid place-items-center mb-2.5"
                     style={{
                       background: isUnlocked
                         ? 'rgba(255,255,255,0.08)'
@@ -617,3 +617,5 @@ export default function AchievementDeck({
     </section>
   );
 }
+
+export default memo(AchievementDeck);

@@ -3,8 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Drawer } from 'vaul';
-import { AnimatePresence, motion } from 'motion/react';
-import confetti from 'canvas-confetti';
+import { AnimatePresence, m } from 'motion/react';
 import {
   Calendar,
   Camera,
@@ -247,28 +246,32 @@ export default function StudyComposerModal({
         !window.matchMedia('(prefers-reduced-motion: reduce)').matches
       ) {
         const hasBigBonus = snapshotTotalBonus >= 10 || snapshotBonuses.length >= 2;
-        void confetti({
-          particleCount: hasBigBonus ? 52 : 36,
-          spread: hasBigBonus ? 70 : 56,
-          startVelocity: hasBigBonus ? 32 : 28,
-          scalar: 0.92,
-          ticks: 160,
-          origin: { y: 0.56 },
-          colors: ['#0057FF', '#3B82F6', '#00A86B', '#34D399', '#F59E0B', '#FBBF24'],
-          disableForReducedMotion: true,
-        });
+        void import('canvas-confetti').then(({ default: fire }) =>
+          fire({
+            particleCount: hasBigBonus ? 52 : 36,
+            spread: hasBigBonus ? 70 : 56,
+            startVelocity: hasBigBonus ? 32 : 28,
+            scalar: 0.92,
+            ticks: 160,
+            origin: { y: 0.56 },
+            colors: ['#0057FF', '#3B82F6', '#00A86B', '#34D399', '#F59E0B', '#FBBF24'],
+            disableForReducedMotion: true,
+          })
+        );
         if (snapshotTotalBonus > 0) {
           window.setTimeout(() => {
-            void confetti({
-              particleCount: 28,
-              spread: 84,
-              startVelocity: 24,
-              scalar: 0.85,
-              ticks: 140,
-              origin: { y: 0.5 },
-              colors: ['#F59E0B', '#FBBF24', '#0057FF', '#34D399'],
-              disableForReducedMotion: true,
-            });
+            void import('canvas-confetti').then(({ default: fire }) =>
+              fire({
+                particleCount: 28,
+                spread: 84,
+                startVelocity: 24,
+                scalar: 0.85,
+                ticks: 140,
+                origin: { y: 0.5 },
+                colors: ['#F59E0B', '#FBBF24', '#0057FF', '#34D399'],
+                disableForReducedMotion: true,
+              })
+            );
           }, 220);
         }
       }
@@ -276,7 +279,7 @@ export default function StudyComposerModal({
   };
 
   const celebrationView = celebration ? (
-    <motion.div
+    <m.div
       key="celebration"
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
@@ -287,21 +290,21 @@ export default function StudyComposerModal({
     >
       {/* チェックマーク・ドロー＆リングパルス */}
       <div className="relative mb-4 grid size-16 place-items-center">
-        <motion.span
+        <m.span
           initial={{ scale: 0.7, opacity: 0.55 }}
           animate={{ scale: 1.55, opacity: 0 }}
           transition={{ duration: 0.9, ease: 'easeOut' }}
           className="absolute inset-0 rounded-full border-2 border-primary"
           aria-hidden="true"
         />
-        <motion.div
+        <m.div
           initial={{ scale: 0.5, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
           transition={{ type: 'spring', stiffness: 360, damping: 22 }}
           className="grid size-16 place-items-center rounded-full bg-primary text-white shadow-card"
         >
           <svg width="30" height="30" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <motion.path
+            <m.path
               d="M5 13l4.5 4.5L19 7.5"
               stroke="currentColor"
               strokeWidth="2.8"
@@ -312,29 +315,29 @@ export default function StudyComposerModal({
               transition={{ duration: 0.42, delay: 0.14, ease: [0.16, 1, 0.3, 1] }}
             />
           </svg>
-        </motion.div>
+        </m.div>
       </div>
 
-      <motion.h3
+      <m.h3
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.12, duration: 0.28 }}
         className="m-0 text-lg font-extrabold tracking-tight text-ink"
       >
         勉強を記録しました
-      </motion.h3>
-      <motion.p
+      </m.h3>
+      <m.p
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.18, duration: 0.28 }}
         className="m-0 mt-1 text-xs font-medium text-muted"
       >
         こつこつ積み上げていますね
-      </motion.p>
+      </m.p>
 
       {/* 獲得ポイント・学習時間ハイライト */}
       {(celebration.points > 0 || celebration.minutes > 0) && (
-        <motion.div
+        <m.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.22, duration: 0.3 }}
@@ -355,7 +358,7 @@ export default function StudyComposerModal({
                 />
               </span>
               {celebration.appliedMultiplier > 1 && (
-                <motion.span
+                <m.span
                   initial={{ scale: 0.7, opacity: 0 }}
                   animate={{ scale: 1, opacity: 1 }}
                   transition={{ delay: 0.25, type: 'spring', stiffness: 420, damping: 20 }}
@@ -363,7 +366,7 @@ export default function StudyComposerModal({
                 >
                   <Flame size={12} className="text-amber-600 dark:text-amber-300" />
                   ×{celebration.appliedMultiplier.toFixed(1)} BOOST
-                </motion.span>
+                </m.span>
               )}
             </div>
           )}
@@ -384,7 +387,7 @@ export default function StudyComposerModal({
 
           {/* 初日（10分到達・×1.0）のブースト点火演出 */}
           {celebration.ignitionHint && (
-            <motion.div
+            <m.div
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.34, duration: 0.3 }}
@@ -394,7 +397,7 @@ export default function StudyComposerModal({
               <span className="text-[11px] font-bold text-amber-900 dark:text-amber-200 leading-snug">
                 {celebration.ignitionHint}
               </span>
-            </motion.div>
+            </m.div>
           )}
 
           {/* 獲得ボーナスの理由別リビールカード */}
@@ -409,7 +412,7 @@ export default function StudyComposerModal({
               {celebration.bonuses.map((bonus, idx) => {
                 const style = BONUS_VISUAL[bonus.type];
                 return (
-                  <motion.div
+                  <m.div
                     key={bonus.type}
                     initial={{ opacity: 0, x: -10, scale: 0.96 }}
                     animate={{ opacity: 1, x: 0, scale: 1 }}
@@ -437,17 +440,17 @@ export default function StudyComposerModal({
                       {bonus.reason}
                       {bonus.nextHint ? ` · ${bonus.nextHint}` : ''}
                     </p>
-                  </motion.div>
+                  </m.div>
                 );
               })}
             </div>
           )}
-        </motion.div>
+        </m.div>
       )}
 
       {/* 自動クローズ進行バー */}
       <div className="mt-5 h-1 w-full overflow-hidden rounded-full bg-line/60">
-        <motion.div
+        <m.div
           initial={{ scaleX: 1 }}
           animate={{ scaleX: 0 }}
           transition={{ duration: autoCloseDurationMs / 1000, ease: 'linear' }}
@@ -474,11 +477,11 @@ export default function StudyComposerModal({
           <span className="!text-white">もう1件記録する</span>
         </button>
       </div>
-    </motion.div>
+    </m.div>
   ) : null;
 
   const formContent = (
-    <motion.div
+    <m.div
       key="composer-form"
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
@@ -660,7 +663,7 @@ export default function StudyComposerModal({
           {saving ? '保存中…' : isEditing ? '長押しで保存' : '長押しで記録'}
         </HoldButton>
       </div>
-    </motion.div>
+    </m.div>
   );
 
   // モバイル: Vaul ボトムシートドロワー

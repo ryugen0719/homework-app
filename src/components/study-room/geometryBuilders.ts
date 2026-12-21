@@ -17,6 +17,9 @@ function disposeObjectTreeLocal(root: THREE.Object3D): void {
       } else if (obj.material) {
         materials.add(obj.material);
       }
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose();
+      }
     }
   });
 
@@ -347,124 +350,318 @@ export function buildVoxelPlant(
   return g;
 }
 
-const HAIR_COLORS = ['#2E3440', '#3E3630', '#4A433D', '#374151', '#544538'];
-const TROUSER_COLORS = ['#334155', '#475569', '#2E3A4D', '#3F4A59'];
-const SHOE_COLOR = '#1E293B';
+const HAIR_COLORS = ['#2A303C', '#3E3028', '#4A3C31', '#232936', '#594436', '#332C2A'];
+const TROUSER_COLORS = ['#334155', '#475569', '#2E3A4D', '#3F4A59', '#3B4252'];
+const SHOE_COLORS = ['#1E293B', '#334155', '#3E342E', '#243044'];
+const CLASSMATE_TOP_COLORS = [
+  { main: '#059669', accent: '#047857' },
+  { main: '#0F766E', accent: '#115E59' },
+  { main: '#15803D', accent: '#166534' },
+  { main: '#0D9488', accent: '#0F766E' },
+  { main: '#3B6F63', accent: '#2D5950' },
+];
+
+export const STANDING_HIP_Y = 0.72;
+
+export interface VoxelAvatarRig {
+  group: THREE.Group;
+  pelvisPivot: THREE.Group;
+  torsoPivot: THREE.Group;
+  headPivot: THREE.Group;
+  ponytailPivot: THREE.Group | null;
+  leftShoulderPivot: THREE.Group;
+  leftElbowPivot: THREE.Group;
+  rightShoulderPivot: THREE.Group;
+  rightElbowPivot: THREE.Group;
+  leftHipPivot: THREE.Group;
+  leftKneePivot: THREE.Group;
+  rightHipPivot: THREE.Group;
+  rightKneePivot: THREE.Group;
+  heldPen: THREE.Object3D;
+  heldMug: THREE.Object3D;
+}
+
+export interface SharedAvatarAssets {
+  unitBoxGeo: THREE.BoxGeometry;
+  collarMat: THREE.MeshStandardMaterial;
+  sockMat: THREE.MeshStandardMaterial;
+  soleMat: THREE.MeshStandardMaterial;
+  eyeMat: THREE.MeshStandardMaterial;
+  blushMat: THREE.MeshStandardMaterial;
+  glassesMat: THREE.MeshStandardMaterial;
+  mugMat: THREE.MeshStandardMaterial;
+  mugLiquidMat: THREE.MeshStandardMaterial;
+  beltMat: THREE.MeshStandardMaterial;
+}
+
+export function createSharedAvatarAssets(): SharedAvatarAssets {
+  return {
+    unitBoxGeo: new THREE.BoxGeometry(1, 1, 1),
+    collarMat: new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.86 }),
+    sockMat: new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.88 }),
+    soleMat: new THREE.MeshStandardMaterial({ color: '#F1F5F9', roughness: 0.72 }),
+    eyeMat: new THREE.MeshStandardMaterial({ color: '#1E2430', roughness: 0.45 }),
+    blushMat: new THREE.MeshStandardMaterial({
+      color: '#F4A29E',
+      roughness: 0.88,
+      transparent: true,
+      opacity: 0.55,
+    }),
+    glassesMat: new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.4, metalness: 0.25 }),
+    mugMat: new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.38, metalness: 0.04 }),
+    mugLiquidMat: new THREE.MeshStandardMaterial({ color: '#6B442A', roughness: 0.22 }),
+    beltMat: new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.62 }),
+  };
+}
+
+function addVoxelBox(
+  parent: THREE.Object3D,
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  castShadow = false
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.scale.set(w, h, d);
+  mesh.position.set(x, y, z);
+  mesh.castShadow = castShadow;
+  parent.add(mesh);
+  return mesh;
+}
 
 /**
- * 接地感のあるミニチュア建築フィギュア（顔なし・すね・靴・首・髪キャップ付き）
- * 原点 y = 0 が「座面との接触高さ」となるため、椅子 (0.44) / ソファ (0.42) / ベンチ (0.33) にぴったり座る。
+ * 関節可動式の建築ボクセルフィギュア（原点 y = 0 が足裏接地平面・前方は -Z）。
+ * 1つの共有 BoxGeometry と共有ディテールマテリアルでモバイル軽量性を維持しつつ、
+ * 4種の服装・髪型・スニーカー・ミニマルな目元/頬・ペン/マグカップ小物を備える。
  */
 export function buildMiniatureAvatar(
   isMe: boolean,
   seedIndex: number,
-  skinMat: THREE.Material
-): { group: THREE.Group; rightArmPivot: THREE.Group; leftArmPivot: THREE.Group } {
+  skinMat: THREE.Material,
+  sharedAssets?: SharedAvatarAssets
+): VoxelAvatarRig {
+  const assets = sharedAssets ?? createSharedAvatarAssets();
+  const geo = assets.unitBoxGeo;
   const group = new THREE.Group();
 
-  const torsoColor = isMe ? '#2563EB' : '#059669';
-  const accentColor = isMe ? '#1D4ED8' : '#047857';
-  const torsoMat = new THREE.MeshStandardMaterial({ color: torsoColor, roughness: 0.7 });
-  const collarMat = new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.85 });
+  const style = Math.abs(seedIndex) % 4;
+  const topPalette = isMe
+    ? { main: '#2563EB', accent: '#1D4ED8' }
+    : CLASSMATE_TOP_COLORS[Math.abs(seedIndex) % CLASSMATE_TOP_COLORS.length];
+
+  const torsoMat = new THREE.MeshStandardMaterial({ color: topPalette.main, roughness: 0.72 });
+  const accentMat = new THREE.MeshStandardMaterial({ color: topPalette.accent, roughness: 0.64 });
   const trouserMat = new THREE.MeshStandardMaterial({
-    color: TROUSER_COLORS[seedIndex % TROUSER_COLORS.length],
-    roughness: 0.82,
+    color: TROUSER_COLORS[Math.abs(seedIndex) % TROUSER_COLORS.length],
+    roughness: 0.84,
   });
-  const shoeMat = new THREE.MeshStandardMaterial({ color: SHOE_COLOR, roughness: 0.65 });
+  const shoeMat = new THREE.MeshStandardMaterial({
+    color: SHOE_COLORS[Math.abs(seedIndex) % SHOE_COLORS.length],
+    roughness: 0.66,
+  });
   const hairMat = new THREE.MeshStandardMaterial({
-    color: HAIR_COLORS[seedIndex % HAIR_COLORS.length],
+    color: HAIR_COLORS[Math.abs(seedIndex) % HAIR_COLORS.length],
     roughness: 0.78,
   });
 
-  // 太もも（座面 y=0 のすぐ上）
-  for (const side of [-1, 1]) {
-    const thigh = new THREE.Mesh(new THREE.BoxGeometry(0.155, 0.13, 0.34), trouserMat);
-    thigh.position.set(side * 0.105, 0.065, -0.10);
-    thigh.castShadow = true;
-    group.add(thigh);
+  // 1. 骨盤ピボット（立位で y = 0.72m → 足裏が正確に y = 0.000m）
+  const pelvisPivot = new THREE.Group();
+  pelvisPivot.position.set(0, STANDING_HIP_Y, 0);
+  group.add(pelvisPivot);
 
-    // すね（座面下へ伸びて床に着く）
-    const shin = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.32, 0.135), trouserMat);
-    shin.position.set(side * 0.105, -0.12, -0.22);
-    shin.castShadow = true;
-    group.add(shin);
+  addVoxelBox(pelvisPivot, geo, trouserMat, 0.33, 0.11, 0.22, 0, 0.015, 0, false);
+  addVoxelBox(pelvisPivot, geo, assets.beltMat, 0.342, 0.028, 0.228, 0, 0.062, 0, false);
 
-    // 靴（つま先を前へ）
-    const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.085, 0.21), shoeMat);
-    shoe.position.set(side * 0.105, -0.30, -0.26);
-    shoe.castShadow = true;
-    group.add(shoe);
+  // 2. 2関節脚（太もも L=0.28 + すね/靴 L=0.44 = 0.72m）
+  const makeLeg = (side: -1 | 1) => {
+    const hipPivot = new THREE.Group();
+    hipPivot.position.set(side * 0.088, 0, 0);
+    pelvisPivot.add(hipPivot);
+
+    addVoxelBox(hipPivot, geo, trouserMat, 0.132, 0.29, 0.142, 0, -0.14, 0, true);
+
+    const kneePivot = new THREE.Group();
+    kneePivot.position.set(0, -0.28, 0);
+    hipPivot.add(kneePivot);
+
+    addVoxelBox(kneePivot, geo, trouserMat, 0.116, 0.32, 0.120, 0, -0.16, 0, true);
+    addVoxelBox(kneePivot, geo, assets.sockMat, 0.110, 0.055, 0.114, 0, -0.34, 0, false);
+    addVoxelBox(kneePivot, geo, shoeMat, 0.128, 0.065, 0.215, 0, -0.395, -0.036, false);
+    addVoxelBox(kneePivot, geo, shoeMat, 0.124, 0.032, 0.075, 0, -0.365, -0.095, false);
+    addVoxelBox(kneePivot, geo, assets.soleMat, 0.134, 0.025, 0.224, 0, -0.4275, -0.036, false);
+
+    return { hipPivot, kneePivot };
+  };
+
+  const leftLeg = makeLeg(-1);
+  const rightLeg = makeLeg(1);
+
+  // 3. 胴体ピボット（4種の服装バリエーション）
+  const torsoPivot = new THREE.Group();
+  torsoPivot.position.set(0, 0.065, 0);
+  pelvisPivot.add(torsoPivot);
+
+  addVoxelBox(torsoPivot, geo, torsoMat, 0.37, 0.39, 0.22, 0, 0.20, 0, true);
+  addVoxelBox(torsoPivot, geo, assets.collarMat, 0.355, 0.032, 0.212, 0, 0.015, 0, false);
+  addVoxelBox(torsoPivot, geo, torsoMat, 0.40, 0.07, 0.21, 0, 0.365, 0, false);
+  addVoxelBox(torsoPivot, geo, assets.collarMat, 0.18, 0.05, 0.17, 0, 0.405, -0.005, false);
+
+  if (style === 0) {
+    // パーカー（カンガルーポケット＋背面フード＋紐）
+    addVoxelBox(torsoPivot, geo, accentMat, 0.22, 0.10, 0.024, 0, 0.10, -0.115, false);
+    addVoxelBox(torsoPivot, geo, accentMat, 0.24, 0.10, 0.075, 0, 0.36, 0.12, false);
+    addVoxelBox(torsoPivot, geo, assets.collarMat, 0.012, 0.09, 0.012, -0.042, 0.32, -0.116, false);
+    addVoxelBox(torsoPivot, geo, assets.collarMat, 0.012, 0.09, 0.012, 0.042, 0.32, -0.116, false);
+  } else if (style === 1) {
+    // カーディガン＋白シャツ前立て＋小ポケット
+    addVoxelBox(torsoPivot, geo, assets.collarMat, 0.09, 0.34, 0.018, 0, 0.21, -0.108, false);
+    addVoxelBox(torsoPivot, geo, accentMat, 0.075, 0.06, 0.016, -0.11, 0.11, -0.112, false);
+    addVoxelBox(torsoPivot, geo, accentMat, 0.075, 0.06, 0.016, 0.11, 0.11, -0.112, false);
+  } else if (style === 2) {
+    // クルーネックニット（胸ライン＋裾リブ）
+    addVoxelBox(torsoPivot, geo, accentMat, 0.376, 0.065, 0.226, 0, 0.24, 0, false);
+    addVoxelBox(torsoPivot, geo, accentMat, 0.376, 0.036, 0.226, 0, 0.038, 0, false);
+  } else {
+    // ブレザー／ジャケット（ラペル＋胸ポケット＋リボン/タイ）
+    addVoxelBox(torsoPivot, geo, assets.collarMat, 0.07, 0.17, 0.016, 0, 0.29, -0.108, false);
+    addVoxelBox(torsoPivot, geo, accentMat, 0.055, 0.16, 0.02, -0.062, 0.285, -0.112, false);
+    addVoxelBox(torsoPivot, geo, accentMat, 0.055, 0.16, 0.02, 0.062, 0.285, -0.112, false);
+    addVoxelBox(torsoPivot, geo, accentMat, 0.032, 0.11, 0.02, 0, 0.295, -0.118, false);
+    addVoxelBox(torsoPivot, geo, assets.collarMat, 0.06, 0.02, 0.018, 0.105, 0.27, -0.112, false);
   }
 
-  // 胴体（上着＋丸みを帯びた肩の印象＋白い襟元）
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.48, 0.27), torsoMat);
-  torso.position.set(0, 0.35, 0.02);
-  torso.castShadow = true;
-  group.add(torso);
-
-  const collar = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.055, 0.20), collarMat);
-  collar.position.set(0, 0.59, 0.01);
-  group.add(collar);
-
   // 首
-  const neck = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.08, 0.12), skinMat);
-  neck.position.set(0, 0.63, 0.01);
-  group.add(neck);
+  addVoxelBox(torsoPivot, geo, skinMat, 0.105, 0.075, 0.105, 0, 0.44, 0, false);
 
-  // 頭（顔なし・清潔な建築フィギュア）
-  const head = new THREE.Mesh(new THREE.BoxGeometry(0.29, 0.28, 0.28), skinMat);
-  head.position.set(0, 0.80, 0.01);
-  head.castShadow = true;
-  group.add(head);
+  // 4. 頭部ピボット（耳・控えめな目元と頬・眼鏡・4種のボクセル髪型）
+  const headPivot = new THREE.Group();
+  headPivot.position.set(0, 0.465, 0);
+  torsoPivot.add(headPivot);
 
-  // 髪キャップ（後ろ髪とトップでシルエットに愛着を出す）
-  const hairTop = new THREE.Mesh(new THREE.BoxGeometry(0.308, 0.09, 0.30), hairMat);
-  hairTop.position.set(0, 0.925, 0.015);
-  hairTop.castShadow = true;
-  group.add(hairTop);
+  addVoxelBox(headPivot, geo, skinMat, 0.275, 0.265, 0.265, 0, 0.135, 0, true);
+  addVoxelBox(headPivot, geo, skinMat, 0.028, 0.065, 0.045, -0.146, 0.125, 0.01, false);
+  addVoxelBox(headPivot, geo, skinMat, 0.028, 0.065, 0.045, 0.146, 0.125, 0.01, false);
 
-  const hairBack = new THREE.Mesh(new THREE.BoxGeometry(0.308, 0.22, 0.08), hairMat);
-  hairBack.position.set(0, 0.80, 0.125);
-  hairBack.castShadow = true;
-  group.add(hairBack);
+  // 目元（-Zが正面）＆淡い頬
+  addVoxelBox(headPivot, geo, assets.eyeMat, 0.030, 0.036, 0.010, -0.058, 0.125, -0.135, false);
+  addVoxelBox(headPivot, geo, assets.eyeMat, 0.030, 0.036, 0.010, 0.058, 0.125, -0.135, false);
+  addVoxelBox(headPivot, geo, assets.blushMat, 0.038, 0.020, 0.008, -0.084, 0.092, -0.134, false);
+  addVoxelBox(headPivot, geo, assets.blushMat, 0.038, 0.020, 0.008, 0.084, 0.092, -0.134, false);
 
-  // 左腕
-  const leftArmPivot = new THREE.Group();
-  leftArmPivot.position.set(-0.275, 0.51, 0.01);
-  const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.105, 0.34), torsoMat);
-  leftArm.position.set(0, -0.08, -0.15);
-  leftArm.rotation.x = 0.26;
-  leftArm.castShadow = true;
-  leftArmPivot.add(leftArm);
-  const leftHand = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.085, 0.085), skinMat);
-  leftHand.position.set(0, -0.125, -0.32);
-  leftArmPivot.add(leftHand);
-  group.add(leftArmPivot);
+  // style === 2 のメンバーはボクセル眼鏡
+  if (style === 2) {
+    for (const side of [-1, 1]) {
+      const cx = side * 0.058;
+      addVoxelBox(headPivot, geo, assets.glassesMat, 0.072, 0.012, 0.012, cx, 0.156, -0.142, false);
+      addVoxelBox(headPivot, geo, assets.glassesMat, 0.072, 0.012, 0.012, cx, 0.096, -0.142, false);
+      addVoxelBox(headPivot, geo, assets.glassesMat, 0.012, 0.072, 0.012, cx - 0.03, 0.126, -0.142, false);
+      addVoxelBox(headPivot, geo, assets.glassesMat, 0.012, 0.072, 0.012, cx + 0.03, 0.126, -0.142, false);
+    }
+    addVoxelBox(headPivot, geo, assets.glassesMat, 0.044, 0.012, 0.012, 0, 0.136, -0.142, false);
+  }
 
-  // 右腕（筆記モーション用）
-  const rightArmPivot = new THREE.Group();
-  rightArmPivot.position.set(0.275, 0.51, 0.01);
-  const rightArm = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.105, 0.34), torsoMat);
-  rightArm.position.set(0, -0.08, -0.15);
-  rightArm.rotation.x = 0.26;
-  rightArm.castShadow = true;
-  rightArmPivot.add(rightArm);
-  const rightHand = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.085, 0.085), skinMat);
-  rightHand.position.set(0, -0.125, -0.32);
-  rightArmPivot.add(rightHand);
+  let ponytailPivot: THREE.Group | null = null;
+  if (style === 0) {
+    // パート分けショート
+    addVoxelBox(headPivot, geo, hairMat, 0.295, 0.075, 0.285, 0, 0.258, 0.008, true);
+    addVoxelBox(headPivot, geo, hairMat, 0.175, 0.052, 0.036, -0.055, 0.222, -0.136, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.115, 0.038, 0.032, 0.088, 0.232, -0.136, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.292, 0.20, 0.075, 0, 0.148, 0.112, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.034, 0.12, 0.08, -0.138, 0.165, -0.055, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.034, 0.12, 0.08, 0.138, 0.165, -0.055, false);
+  } else if (style === 1) {
+    // ボブ／ミディアム
+    addVoxelBox(headPivot, geo, hairMat, 0.302, 0.082, 0.295, 0, 0.256, 0.008, true);
+    addVoxelBox(headPivot, geo, hairMat, 0.268, 0.048, 0.034, 0, 0.214, -0.136, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.296, 0.25, 0.085, 0, 0.125, 0.114, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.048, 0.23, 0.15, -0.142, 0.118, 0.015, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.048, 0.23, 0.15, 0.142, 0.118, 0.015, false);
+  } else if (style === 2) {
+    // ふんわりレイヤードショート
+    addVoxelBox(headPivot, geo, hairMat, 0.298, 0.074, 0.288, 0, 0.254, 0.006, true);
+    addVoxelBox(headPivot, geo, hairMat, 0.19, 0.042, 0.18, -0.025, 0.298, -0.01, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.13, 0.034, 0.14, 0.06, 0.292, 0.03, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.115, 0.046, 0.034, -0.078, 0.220, -0.136, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.115, 0.046, 0.034, 0.078, 0.220, -0.136, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.294, 0.215, 0.08, 0, 0.142, 0.112, false);
+  } else {
+    // ポニーテール（揺れピボット付き）
+    addVoxelBox(headPivot, geo, hairMat, 0.296, 0.076, 0.286, 0, 0.256, 0.008, true);
+    addVoxelBox(headPivot, geo, hairMat, 0.24, 0.046, 0.034, 0.015, 0.222, -0.136, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.292, 0.21, 0.076, 0, 0.145, 0.112, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.038, 0.15, 0.065, -0.14, 0.148, -0.035, false);
+    addVoxelBox(headPivot, geo, hairMat, 0.038, 0.15, 0.065, 0.14, 0.148, -0.035, false);
 
-  // 小さなペン（手元に控えめに）
-  const heldPen = new THREE.Mesh(
-    new THREE.BoxGeometry(0.018, 0.018, 0.16),
-    new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.45 })
-  );
-  heldPen.position.set(-0.02, -0.11, -0.34);
-  heldPen.rotation.x = -0.35;
-  rightArmPivot.add(heldPen);
+    ponytailPivot = new THREE.Group();
+    ponytailPivot.position.set(0, 0.15, 0.155);
+    addVoxelBox(ponytailPivot, geo, accentMat, 0.078, 0.04, 0.046, 0, 0, 0.008, false);
+    addVoxelBox(ponytailPivot, geo, hairMat, 0.095, 0.19, 0.085, 0, -0.085, 0.048, false);
+    addVoxelBox(ponytailPivot, geo, hairMat, 0.072, 0.09, 0.066, 0, -0.195, 0.06, false);
+    headPivot.add(ponytailPivot);
+  }
 
-  group.add(rightArmPivot);
+  // 5. 2関節腕（上腕 L=0.185 + 前腕/手 L=0.185）
+  const makeArm = (side: -1 | 1) => {
+    const shoulderPivot = new THREE.Group();
+    shoulderPivot.position.set(side * 0.232, 0.355, 0);
+    torsoPivot.add(shoulderPivot);
 
-  return { group, rightArmPivot, leftArmPivot };
+    addVoxelBox(shoulderPivot, geo, torsoMat, 0.094, 0.195, 0.096, 0, -0.092, 0, true);
+
+    const elbowPivot = new THREE.Group();
+    elbowPivot.position.set(0, -0.185, 0);
+    shoulderPivot.add(elbowPivot);
+
+    addVoxelBox(elbowPivot, geo, torsoMat, 0.086, 0.145, 0.088, 0, -0.072, 0, false);
+    addVoxelBox(elbowPivot, geo, assets.collarMat, 0.090, 0.022, 0.092, 0, -0.142, 0, false);
+    addVoxelBox(elbowPivot, geo, skinMat, 0.076, 0.076, 0.080, 0, -0.175, -0.005, false);
+
+    return { shoulderPivot, elbowPivot };
+  };
+
+  const leftArm = makeArm(-1);
+  const rightArm = makeArm(1);
+
+  // 勉強中のペン（右前腕）
+  const heldPen = new THREE.Group();
+  heldPen.position.set(-0.028, -0.182, -0.032);
+  heldPen.rotation.set(0.45, 0, 0.22);
+  addVoxelBox(heldPen, geo, accentMat, 0.018, 0.018, 0.15, 0, 0, -0.04, false);
+  addVoxelBox(heldPen, geo, assets.collarMat, 0.014, 0.014, 0.032, 0, 0, -0.125, false);
+  rightArm.elbowPivot.add(heldPen);
+
+  // 休憩中のマグカップ（右前腕）
+  const heldMug = new THREE.Group();
+  heldMug.position.set(-0.018, -0.185, -0.045);
+  heldMug.rotation.set(-Math.PI / 2, 0, 0);
+  addVoxelBox(heldMug, geo, assets.mugMat, 0.074, 0.082, 0.074, 0, 0, 0, false);
+  addVoxelBox(heldMug, geo, assets.mugLiquidMat, 0.058, 0.012, 0.058, 0, 0.038, 0, false);
+  addVoxelBox(heldMug, geo, assets.mugMat, 0.016, 0.046, 0.028, 0.044, 0, 0, false);
+  heldMug.visible = false;
+  rightArm.elbowPivot.add(heldMug);
+
+  return {
+    group,
+    pelvisPivot,
+    torsoPivot,
+    headPivot,
+    ponytailPivot,
+    leftShoulderPivot: leftArm.shoulderPivot,
+    leftElbowPivot: leftArm.elbowPivot,
+    rightShoulderPivot: rightArm.shoulderPivot,
+    rightElbowPivot: rightArm.elbowPivot,
+    leftHipPivot: leftLeg.hipPivot,
+    leftKneePivot: leftLeg.kneePivot,
+    rightHipPivot: rightLeg.hipPivot,
+    rightKneePivot: rightLeg.kneePivot,
+    heldPen,
+    heldMug,
+  };
 }
 
 const MUG_COLORS = ['#FFFFFF', '#DBEAFE', '#D1FAE5', '#FDE68A', '#E2E8F0'];
@@ -611,6 +808,21 @@ export function rebuildBookStack(
 
   const jitter = (idx: number, seed: number) => Math.sin(idx * 12.9898 + seed * 78.233) * 0.5;
 
+  // InstancedMesh で冊数上限なしでも 2 ドローコール（表紙/紙束 + ページ側面）に統合
+  const unitGeo = new THREE.BoxGeometry(1, 1, 1);
+  const coverMat = new THREE.MeshStandardMaterial({
+    color: '#FFFFFF',
+    roughness: 0.76,
+    metalness: 0.03,
+  });
+  const coversMesh = new THREE.InstancedMesh(unitGeo, coverMat, count);
+  coversMesh.castShadow = true;
+  coversMesh.receiveShadow = true;
+
+  const pageMatrices: THREE.Matrix4[] = [];
+  const dummy = new THREE.Object3D();
+  const tmpColor = new THREE.Color();
+
   for (let i = 0; i < count; i += 1) {
     let pileIdx = 0;
     if (i < 5) pileIdx = 0;
@@ -629,35 +841,54 @@ export function rebuildBookStack(
       ? paperPalette[i % paperPalette.length]
       : bookPalette[i % bookPalette.length];
 
-    const mat = new THREE.MeshStandardMaterial({
-      color,
-      roughness: isPaperBundle ? 0.9 : 0.68,
-      metalness: 0.03,
-    });
-
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
     const ox = jitter(i, 3) * 0.022;
     const oz = jitter(i, 4) * 0.018;
-    mesh.position.set(pile.x + ox, pile.h + h / 2, pile.z + oz);
-    mesh.rotation.y = jitter(i, 5) * 0.13;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    container.add(mesh);
+    const rotY = jitter(i, 5) * 0.13;
+    const py = pile.h + h / 2;
+
+    dummy.position.set(pile.x + ox, py, pile.z + oz);
+    dummy.rotation.set(0, rotY, 0);
+    dummy.scale.set(w, h, d);
+    dummy.updateMatrix();
+    coversMesh.setMatrixAt(i, dummy.matrix);
+    coversMesh.setColorAt(i, tmpColor.set(color));
 
     if (!isPaperBundle) {
-      const pagesMat = new THREE.MeshStandardMaterial({
-        color: '#FFFEFC',
-        roughness: 0.92,
-      });
-      const pages = new THREE.Mesh(
-        new THREE.BoxGeometry(w - 0.016, h * 0.72, d - 0.02),
-        pagesMat
+      const pageMat4 = new THREE.Matrix4();
+      dummy.position.set(
+        pile.x + ox + Math.cos(rotY) * 0.01,
+        py,
+        pile.z + oz - Math.sin(rotY) * 0.01
       );
-      pages.position.set(0.01, 0, 0);
-      mesh.add(pages);
+      dummy.rotation.set(0, rotY, 0);
+      dummy.scale.set(w - 0.016, h * 0.72, d - 0.02);
+      dummy.updateMatrix();
+      pageMat4.copy(dummy.matrix);
+      pageMatrices.push(pageMat4);
     }
 
     pile.h += h;
+  }
+
+  coversMesh.instanceMatrix.needsUpdate = true;
+  if (coversMesh.instanceColor) coversMesh.instanceColor.needsUpdate = true;
+  coversMesh.computeBoundingSphere();
+  container.add(coversMesh);
+
+  if (pageMatrices.length > 0) {
+    const pagesMat = new THREE.MeshStandardMaterial({
+      color: '#FFFEFC',
+      roughness: 0.92,
+    });
+    const pagesMesh = new THREE.InstancedMesh(unitGeo, pagesMat, pageMatrices.length);
+    pagesMesh.castShadow = false;
+    pagesMesh.receiveShadow = false;
+    for (let i = 0; i < pageMatrices.length; i += 1) {
+      pagesMesh.setMatrixAt(i, pageMatrices[i]);
+    }
+    pagesMesh.instanceMatrix.needsUpdate = true;
+    pagesMesh.computeBoundingSphere();
+    container.add(pagesMesh);
   }
 
   // 週間目標達成のご褒美：ゴールドのミニブックエンド＆栞
@@ -737,13 +968,11 @@ export function buildLowBookshelfDivider(
   trimBar.position.y = 0.01;
   group.add(trimBar);
 
-  // 各グリッドにミニ洋書を配置
+  // 各グリッドにミニ洋書を配置（InstancedMesh で1ドローコール化）
   const bookColors = ['#3B82F6', '#059669', '#64748B', '#D97706', '#94A3B8', '#CBD5E1'];
-  const bookMats = bookColors.map(
-    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78 })
-  );
   const shelfYs = [t, height * 0.5 + t * 0.42];
   const cellCenters = [-widthZ / 3, 0, widthZ / 3];
+  const bookEntries: Array<{ y: number; z: number; h: number; w: number; color: string }> = [];
 
   shelfYs.forEach((sy, rowIdx) => {
     cellCenters.forEach((cz, colIdx) => {
@@ -759,17 +988,38 @@ export function buildLowBookshelfDivider(
       for (let b = 0; b < n; b += 1) {
         const bw = 0.05 + (b % 2) * 0.014;
         const bh = 0.21 + ((rowIdx * 3 + colIdx + b) % 3) * 0.032;
-        const book = new THREE.Mesh(
-          new THREE.BoxGeometry(0.20, bh, bw),
-          bookMats[(rowIdx * 3 + colIdx * 2 + b) % bookMats.length]
-        );
-        book.position.set(0, sy + bh / 2, bz);
-        book.castShadow = true;
-        group.add(book);
+        bookEntries.push({
+          y: sy + bh / 2,
+          z: bz,
+          h: bh,
+          w: bw,
+          color: bookColors[(rowIdx * 3 + colIdx * 2 + b) % bookColors.length],
+        });
         bz += bw + 0.014;
       }
     });
   });
+
+  if (bookEntries.length > 0) {
+    const bookGeo = new THREE.BoxGeometry(1, 1, 1);
+    const bookMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.78 });
+    const inst = new THREE.InstancedMesh(bookGeo, bookMat, bookEntries.length);
+    const dummy = new THREE.Object3D();
+    const tmpColor = new THREE.Color();
+    bookEntries.forEach((entry, idx) => {
+      dummy.position.set(0, entry.y, entry.z);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(0.2, entry.h, entry.w);
+      dummy.updateMatrix();
+      inst.setMatrixAt(idx, dummy.matrix);
+      inst.setColorAt(idx, tmpColor.set(entry.color));
+    });
+    inst.instanceMatrix.needsUpdate = true;
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.castShadow = false;
+    inst.receiveShadow = false;
+    group.add(inst);
+  }
 
   // 天板上の小さな鉢植え
   const potMat = new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.72 });
@@ -866,18 +1116,22 @@ export function buildArchitecturalTree(
   scale: number,
   trunkMat: THREE.Material,
   foliageMatA: THREE.Material,
-  foliageMatB: THREE.Material
+  foliageMatB: THREE.Material,
+  sharedCanopyGeo?: THREE.BufferGeometry,
+  sharedTrunkGeo?: THREE.BufferGeometry
 ): THREE.Group {
   const group = new THREE.Group();
 
   const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.06 * scale, 0.088 * scale, 1.05 * scale, 10),
+    sharedTrunkGeo ?? new THREE.CylinderGeometry(0.06, 0.088, 1.05, 8),
     trunkMat
   );
+  trunk.scale.set(scale, scale, scale);
   trunk.position.y = 0.52 * scale;
   group.add(trunk);
 
   // 建築模型風の柔らかな多層クラウン（尖った円錐より自然で豊かな佇まい）
+  const canopyGeo = sharedCanopyGeo ?? new THREE.SphereGeometry(1, 10, 8);
   const puffs: Array<[number, number, number, number, number, number, THREE.Material]> = [
     [0, 1.48, 0, 0.62, 0.52, 0.54, foliageMatA],
     [-0.36, 1.32, 0.08, 0.44, 0.38, 0.40, foliageMatB],
@@ -886,7 +1140,7 @@ export function buildArchitecturalTree(
     [0.16, 1.78, 0.06, 0.34, 0.30, 0.32, foliageMatA],
   ];
   puffs.forEach(([px, py, pz, sx, sy, sz, mat]) => {
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 9), mat);
+    const puff = new THREE.Mesh(canopyGeo, mat);
     puff.scale.set(sx * scale, sy * scale, sz * scale);
     puff.position.set(px * scale, py * scale, pz * scale);
     group.add(puff);
@@ -1241,7 +1495,12 @@ export function buildDistantTownscape(
     return s - Math.floor(s);
   };
 
-  // 1) 谷間に並ぶ多様な建築シルエット（切妻屋根の住宅・中層マンション・オフィス棟）
+  // 1) 谷間に並ぶ多様な建築シルエット（InstancedMesh で一括バッチ描画）
+  const dummy = new THREE.Object3D();
+  const bodyMatrices: THREE.Matrix4[] = [];
+  const capMatrices: THREE.Matrix4[] = [];
+  const windowMatrices: THREE.Matrix4[] = [];
+
   let cursorX = -12.6;
   let idx = 0;
   while (cursorX < 12.6) {
@@ -1261,9 +1520,11 @@ export function buildDistantTownscape(
     const bz = (r2 - 0.5) * 0.55;
     const baseY = -1.18;
 
-    const bldg = new THREE.Mesh(new THREE.BoxGeometry(bw, bh, bd), bodyMat);
-    bldg.position.set(cursorX + bw / 2, baseY + bh / 2, bz);
-    group.add(bldg);
+    dummy.position.set(cursorX + bw / 2, baseY + bh / 2, bz);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(bw, bh, bd);
+    dummy.updateMatrix();
+    bodyMatrices.push(dummy.matrix.clone());
 
     if (isHouse) {
       const roof = new THREE.Mesh(new THREE.ConeGeometry(bw * 0.72, 0.22, 4), roofMat);
@@ -1271,18 +1532,22 @@ export function buildDistantTownscape(
       roof.position.set(cursorX + bw / 2, baseY + bh + 0.11, bz);
       group.add(roof);
     } else if (isTower) {
-      const pent = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.55, 0.12, bd * 0.55), roofMat);
-      pent.position.set(cursorX + bw / 2, baseY + bh + 0.06, bz);
-      group.add(pent);
+      dummy.position.set(cursorX + bw / 2, baseY + bh + 0.06, bz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(bw * 0.55, 0.12, bd * 0.55);
+      dummy.updateMatrix();
+      capMatrices.push(dummy.matrix.clone());
       if (r1 > 0.55) {
         const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.012, 0.26, 6), towerMat);
         ant.position.set(cursorX + bw / 2 + bw * 0.12, baseY + bh + 0.24, bz);
         group.add(ant);
       }
     } else {
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(bw + 0.02, 0.03, bd + 0.02), roofMat);
-      cap.position.set(cursorX + bw / 2, baseY + bh + 0.015, bz);
-      group.add(cap);
+      dummy.position.set(cursorX + bw / 2, baseY + bh + 0.015, bz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(bw + 0.02, 0.03, bd + 0.02);
+      dummy.updateMatrix();
+      capMatrices.push(dummy.matrix.clone());
     }
 
     // 建物正面（+Z）の小さな灯る窓グリッド
@@ -1295,14 +1560,42 @@ export function buildDistantTownscape(
         const wx = cursorX + ((c + 0.5) / cols) * (bw - 0.08) + 0.04;
         const wy = baseY + 0.14 + r * 0.145;
         if (wy > baseY + bh - 0.08) continue;
-        const win = new THREE.Mesh(new THREE.PlaneGeometry(0.052, 0.068), windowGlowMat);
-        win.position.set(wx, wy, bz + bd / 2 + 0.006);
-        group.add(win);
+        dummy.position.set(wx, wy, bz + bd / 2 + 0.006);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        windowMatrices.push(dummy.matrix.clone());
       }
     }
 
     cursorX += bw + 0.07 + r2 * 0.18;
     idx += 1;
+  }
+
+  if (bodyMatrices.length > 0) {
+    const bldgInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), bodyMat, bodyMatrices.length);
+    for (let i = 0; i < bodyMatrices.length; i += 1) bldgInst.setMatrixAt(i, bodyMatrices[i]);
+    bldgInst.instanceMatrix.needsUpdate = true;
+    bldgInst.computeBoundingSphere();
+    group.add(bldgInst);
+  }
+  if (capMatrices.length > 0) {
+    const capInst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), roofMat, capMatrices.length);
+    for (let i = 0; i < capMatrices.length; i += 1) capInst.setMatrixAt(i, capMatrices[i]);
+    capInst.instanceMatrix.needsUpdate = true;
+    capInst.computeBoundingSphere();
+    group.add(capInst);
+  }
+  if (windowMatrices.length > 0) {
+    const winInst = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(0.052, 0.068),
+      windowGlowMat,
+      windowMatrices.length
+    );
+    for (let i = 0; i < windowMatrices.length; i += 1) winInst.setMatrixAt(i, windowMatrices[i]);
+    winInst.instanceMatrix.needsUpdate = true;
+    winInst.computeBoundingSphere();
+    group.add(winInst);
   }
 
   // 2) 谷間を横切る高架鉄道＆橋脚
@@ -1315,28 +1608,55 @@ export function buildDistantTownscape(
   parapet.position.set(0, bridgeY + 0.042, bridgeZ + 0.065);
   group.add(parapet);
 
+  const pierPositions: number[] = [];
   for (let px = -12.0; px <= 12.0; px += 1.65) {
-    const pier = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.12), bridgeMat);
-    pier.position.set(px, bridgeY - 0.38, bridgeZ);
-    group.add(pier);
+    pierPositions.push(px);
   }
+  const pierInst = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.11, 0.72, 0.12),
+    bridgeMat,
+    pierPositions.length
+  );
+  pierPositions.forEach((px, pIdx) => {
+    dummy.position.set(px, bridgeY - 0.38, bridgeZ);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    pierInst.setMatrixAt(pIdx, dummy.matrix);
+  });
+  pierInst.instanceMatrix.needsUpdate = true;
+  pierInst.computeBoundingSphere();
+  group.add(pierInst);
 
   // 3) 高架の上を静かに走る3両編成のシルエット電車（温かい車内灯付き）
   const trainGroup = new THREE.Group();
   trainGroup.position.set(-10, bridgeY + 0.082, bridgeZ + 0.01);
+  const carGeo = new THREE.BoxGeometry(0.50, 0.11, 0.09);
+  const trainWinInst = new THREE.InstancedMesh(
+    new THREE.PlaneGeometry(0.068, 0.044),
+    trainWindowMat,
+    12
+  );
+  let twIdx = 0;
   for (let car = 0; car < 3; car += 1) {
     const cx = (car - 1) * 0.56;
-    const carBody = new THREE.Mesh(new THREE.BoxGeometry(0.50, 0.11, 0.09), trainBodyMat);
+    const carBody = new THREE.Mesh(carGeo, trainBodyMat);
     carBody.position.set(cx, 0, 0);
     trainGroup.add(carBody);
 
     for (let w = 0; w < 4; w += 1) {
       const wx = cx - 0.165 + w * 0.11;
-      const wMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.044), trainWindowMat);
-      wMesh.position.set(wx, 0.008, 0.048);
-      trainGroup.add(wMesh);
+      dummy.position.set(wx, 0.008, 0.048);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      trainWinInst.setMatrixAt(twIdx, dummy.matrix);
+      twIdx += 1;
     }
   }
+  trainWinInst.instanceMatrix.needsUpdate = true;
+  trainWinInst.computeBoundingSphere();
+  trainGroup.add(trainWinInst);
   group.add(trainGroup);
 
   // 4) 遠方のスリムなランドマークタワー（窓中央の抜けに見える位置・展望デッキ＋点滅航空灯）

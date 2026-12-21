@@ -1,63 +1,21 @@
 'use client';
 
-import {
-  playSound,
-  preloadSound,
-  setSoundMuted,
-  setSoundVolume,
-  useSound,
-  type Recipe,
-  type Tune,
-} from './react-bits-sound';
-import cardFlip from './cardFlip';
-import clasp from './clasp';
-import unclasp from './unclasp';
-import daylight from './daylight';
-import nightfall from './nightfall';
-import erase from './erase';
-import heart from './heart';
-import petal from './petal';
-import uplink from './uplink';
-import streak from './streak';
-import treasure from './treasure';
-
-export {
-  cardFlip,
-  clasp,
-  unclasp,
-  daylight,
-  nightfall,
-  erase,
-  heart,
-  petal,
-  uplink,
-  streak,
-  treasure,
-  playSound,
-  preloadSound,
-  setSoundMuted,
-  setSoundVolume,
-  useSound,
-};
-
 /**
  * 宿題ノート 引き算サウンド設計（React Bits Sound Lab ベース）
  *
- * 普段のボタン操作・タブ切替・移動はあえて無音とし、
- * 意味のある区切り・達成・物理的インタラクションのみ控えめな高解像度音源を鳴らす。
- *
- * - cardFlip  : 実績カードのフリップ（@react-bits/SoundBreeze）
- * - clasp     : タイマー再開・効果音ONの確認
- * - unclasp   : タイマー一時停止
- * - daylight  : ライトモード切替
- * - nightfall : ダークモード切替
- * - erase     : 記録削除・計測キャンセル
- * - petal     : カラー選択などの繊細なアクセント
- * - heart     : ログイン・週間目標や設定の保存確認
- * - uplink    : ライブタイマー開始・写真アップロード
- * - streak    : 勉強記録の保存完了
- * - treasure  : 連続ボーナス獲得
+ * 初回ロードを軽量に保つため、シンセエンジン本体および base64 サンプル（erase）は
+ * 効果音を実際に再生する瞬間まで動的 import で遅延ロードする。
  */
+export type Tune = {
+  volume?: number;
+  pitch?: number;
+  speed?: number;
+  brightness?: number;
+  decay?: number;
+  width?: number;
+  variation?: number;
+};
+
 export type AppSoundName =
   | 'cardFlip'
   | 'clasp'
@@ -70,20 +28,6 @@ export type AppSoundName =
   | 'uplink'
   | 'streak'
   | 'treasure';
-
-const SOUND_RECIPES: Record<AppSoundName, Recipe> = {
-  cardFlip,
-  clasp,
-  unclasp,
-  daylight,
-  nightfall,
-  erase,
-  petal,
-  heart,
-  uplink,
-  streak,
-  treasure,
-};
 
 // 静かな学習環境でも耳障りにならない控えめバランス（マスター 0.22 基準）
 const DEFAULT_TUNES: Record<AppSoundName, Tune> = {
@@ -107,6 +51,20 @@ const TEACHER_SOUND_MUTED_KEY = 'homework_sound_muted_teacher';
 export type SoundRole = 'student' | 'teacher';
 let activeSoundRole: SoundRole = 'student';
 
+type SoundRuntimeModule = typeof import('./sound-runtime');
+let runtimePromise: Promise<SoundRuntimeModule> | null = null;
+let loadedRuntime: SoundRuntimeModule | null = null;
+
+function loadRuntime(): Promise<SoundRuntimeModule> {
+  if (!runtimePromise) {
+    runtimePromise = import('./sound-runtime').then((mod) => {
+      loadedRuntime = mod;
+      return mod;
+    });
+  }
+  return runtimePromise;
+}
+
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -114,7 +72,8 @@ function prefersReducedMotion(): boolean {
 
 export function setAppSoundRole(role: SoundRole) {
   activeSoundRole = role;
-  setSoundMuted(getSoundMuted(role));
+  const muted = getSoundMuted(role);
+  loadedRuntime?.setRuntimeSoundMuted(muted);
 }
 
 export function getSoundMuted(role: SoundRole = activeSoundRole): boolean {
@@ -133,7 +92,7 @@ export function getSoundMuted(role: SoundRole = activeSoundRole): boolean {
 
 export function setAppSoundMuted(muted: boolean, role: SoundRole = activeSoundRole) {
   activeSoundRole = role;
-  setSoundMuted(muted);
+  loadedRuntime?.setRuntimeSoundMuted(muted);
   if (typeof window !== 'undefined') {
     try {
       localStorage.setItem(
@@ -147,23 +106,23 @@ export function setAppSoundMuted(muted: boolean, role: SoundRole = activeSoundRo
 }
 
 export function syncAppSoundMuted(role: SoundRole = activeSoundRole) {
-  setSoundMuted(getSoundMuted(role));
+  loadedRuntime?.setRuntimeSoundMuted(getSoundMuted(role));
 }
 
 export function preloadAppSounds() {
+  // モバイルの初回ロード・CPU負荷を抑えるため起動時の OfflineAudioContext 一括生成は行わない
   if (typeof window === 'undefined') return;
   syncAppSoundMuted();
-  setSoundVolume(DEFAULT_MASTER_VOLUME);
-  (Object.keys(SOUND_RECIPES) as AppSoundName[]).forEach((name) => {
-    preloadSound(SOUND_RECIPES[name], DEFAULT_TUNES[name]);
-  });
 }
 
 export function playAppSound(name: AppSoundName, tune?: Tune) {
   if (typeof window === 'undefined' || prefersReducedMotion()) return;
-  syncAppSoundMuted();
-  const recipe = SOUND_RECIPES[name];
-  if (!recipe) return;
+  const muted = getSoundMuted();
+  if (muted) return;
   const mergedTune: Tune = tune ? { ...DEFAULT_TUNES[name], ...tune } : DEFAULT_TUNES[name];
-  void playSound(recipe, mergedTune).catch(() => undefined);
+  void loadRuntime()
+    .then((mod) =>
+      mod.playAppSoundRuntime(name, mergedTune, DEFAULT_MASTER_VOLUME, getSoundMuted())
+    )
+    .catch(() => undefined);
 }

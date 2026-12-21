@@ -12,7 +12,7 @@ import React, {
 } from 'react';
 import {
   animate,
-  motion,
+  m,
   useMotionTemplate,
   useMotionValue,
   useReducedMotion,
@@ -117,6 +117,7 @@ const FlipCard: React.FC<FlipCardProps> = ({
     shownRef.current = shown;
   }, [shown]);
   const rootRef = useRef<HTMLDivElement>(null);
+  const cachedWidthRef = useRef<number>(260);
   const grip = useRef<Grip | null>(null);
   const spin = useRef<AnimationPlaybackControls | null>(null);
   const target = useRef(shown ? 180 : 0);
@@ -182,6 +183,11 @@ const FlipCard: React.FC<FlipCardProps> = ({
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {}
     spin.current?.stop();
+    if (typeof width === 'number') {
+      cachedWidthRef.current = width;
+    } else if (rootRef.current) {
+      cachedWidthRef.current = rootRef.current.offsetWidth || 260;
+    }
     grip.current = {
       id: e.pointerId,
       x: e.clientX,
@@ -191,7 +197,7 @@ const FlipCard: React.FC<FlipCardProps> = ({
       slop: e.pointerType === 'touch' ? SLOP.coarse : SLOP.fine,
       hist: []
     };
-    if (!reduce) lift.set(hoverScale);
+    if (!reduce && e.pointerType !== 'touch') lift.set(hoverScale);
   };
   const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
     const g = grip.current;
@@ -205,7 +211,7 @@ const FlipCard: React.FC<FlipCardProps> = ({
         tiltY.set(0);
         sheen.set(0);
       }
-      const widthNum = typeof width === 'number' ? width : (rootRef.current?.offsetWidth || 260);
+      const widthNum = typeof width === 'number' ? width : cachedWidthRef.current;
       const span = dragDistance > 0 ? dragDistance : axis === 'x' ? height : widthNum;
       const deg = g.base + (axis === 'x' ? -1 : 1) * (d / span) * 180;
       turn.set(deg);
@@ -305,13 +311,13 @@ const FlipCard: React.FC<FlipCardProps> = ({
       }
     >
       {shadow ? (
-        <motion.span
+        <m.span
           className="flip-card__shadow"
           aria-hidden="true"
           style={axis === 'x' ? { scaleY: spread, opacity: shade } : { scaleX: spread, opacity: shade }}
         />
       ) : null}
-      <motion.div className="flip-card__rotor" style={reduce ? undefined : rotorStyle}>
+      <m.div className="flip-card__rotor" style={reduce ? undefined : rotorStyle}>
         <div className="flip-card__face flip-card__face--front" aria-hidden={shown} inert={shown}>
           {front}
           {glare ? <span className="flip-card__glare" aria-hidden="true" /> : null}
@@ -320,7 +326,7 @@ const FlipCard: React.FC<FlipCardProps> = ({
           {back}
           {glare ? <span className="flip-card__glare" aria-hidden="true" /> : null}
         </div>
-      </motion.div>
+      </m.div>
     </div>
   );
 };

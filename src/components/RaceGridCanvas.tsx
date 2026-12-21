@@ -100,6 +100,18 @@ export default function RaceGridCanvas({
     }
   }, [elapsedSec, isRunning]);
 
+  const isRunningRef = useRef(isRunning);
+  const zoomModeRef = useRef(zoomMode);
+  const themeRef = useRef(theme);
+  const syncLoopRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    isRunningRef.current = isRunning;
+    zoomModeRef.current = zoomMode;
+    themeRef.current = theme;
+    syncLoopRef.current?.();
+  }, [isRunning, zoomMode, theme]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -110,8 +122,11 @@ export default function RaceGridCanvas({
       typeof window !== 'undefined' &&
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isCoarsePointer =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(pointer: coarse)').matches;
 
-    const metrics = getGridTimeMetrics(zoomMode);
     let width = 0;
     let height = 0;
     let dpr = 1;
@@ -120,7 +135,7 @@ export default function RaceGridCanvas({
       const rect = canvas.getBoundingClientRect();
       width = Math.max(1, rect.width);
       height = Math.max(1, rect.height);
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, isCoarsePointer ? 1.25 : 2);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -129,7 +144,8 @@ export default function RaceGridCanvas({
     const drawFrame = (currentSec: number) => {
       ctx.clearRect(0, 0, width, height);
 
-      const isDark = theme === 'dark';
+      const metrics = getGridTimeMetrics(zoomModeRef.current);
+      const isDark = themeRef.current === 'dark';
       const { minorPx, secPerMinor, pxPerSec, minorsPerMajor, labelIntervalSec } = metrics;
 
       // 画面左から約 34% の位置を「現在時刻の基準ライン」として時間軸を展開
@@ -143,41 +159,40 @@ export default function RaceGridCanvas({
       const milestoneStroke = isDark ? 'rgba(251, 191, 36, 0.22)' : 'rgba(217, 119, 6, 0.20)';
 
       // 1. 遠景パララックス（0.42x 速度でゆっくり流れる極薄の大矩形ブロック）
-      const parallaxCell = minorPx * 4; // 192px
+      const parallaxCell = minorPx * 4;
       const parallaxOffset = worldOffsetPx * 0.42;
       const firstParaCol = Math.floor((parallaxOffset - nowAnchorX) / parallaxCell) - 1;
       const lastParaCol = Math.ceil((parallaxOffset + width - nowAnchorX) / parallaxCell) + 1;
       const paraRows = Math.ceil(height / parallaxCell) + 1;
 
+      ctx.fillStyle = isDark ? 'rgba(59, 130, 246, 0.028)' : 'rgba(0, 87, 255, 0.022)';
       for (let col = firstParaCol; col <= lastParaCol; col++) {
-        // 約 3 列に 1 つだけ静かに出現
         if (hash01(col * 17.3 + 9) > 0.36) continue;
         const row = Math.floor(hash01(col * 31.7 + 3) * Math.max(1, paraRows));
         const bx = nowAnchorX + col * parallaxCell - parallaxOffset;
         const by = row * parallaxCell;
         const bw = parallaxCell * (hash01(col * 7.1) > 0.5 ? 2 : 1);
         const bh = parallaxCell;
-
-        ctx.fillStyle = isDark ? 'rgba(59, 130, 246, 0.028)' : 'rgba(0, 87, 255, 0.022)';
         ctx.fillRect(bx + 1, by + 1, bw - 2, bh - 2);
       }
 
-      // 2. 水平グリッド線（固定 Y 座標）
+      // 2 & 3. 水平・垂直グリッド線とクロスヘアを strokeStyle 別にバッチ描画
       const rowCount = Math.ceil(height / minorPx) + 1;
-      for (let r = 0; r <= rowCount; r++) {
-        const y = r * minorPx + 0.5;
-        const isMajorRow = r % 4 === 0;
-        ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.lineTo(width, y);
-        ctx.strokeStyle = isMajorRow ? majorStroke : minorStroke;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
-
-      // 3. 垂直グリッド線（時間軸に完全同期して右→左へ流れる）
       const firstCol = Math.floor((worldOffsetPx - nowAnchorX) / minorPx) - 1;
       const lastCol = Math.ceil((worldOffsetPx + width - nowAnchorX) / minorPx) + 1;
+
+      const minorPath = new Path2D();
+      const majorPath = new Path2D();
+      const milestonePath = new Path2D();
+      const crossPath = new Path2D();
+      const milestoneCrossPath = new Path2D();
+
+      for (let r = 0; r <= rowCount; r++) {
+        const y = r * minorPx + 0.5;
+        const target = r % 4 === 0 ? majorPath : minorPath;
+        target.moveTo(0, y);
+        target.lineTo(width, y);
+      }
 
       for (let col = firstCol; col <= lastCol; col++) {
         const x = Math.round(nowAnchorX + col * minorPx - worldOffsetPx) + 0.5;
@@ -187,39 +202,42 @@ export default function RaceGridCanvas({
         const isMajor = ((col % minorsPerMajor) + minorsPerMajor) % minorsPerMajor === 0;
         const isFiveMinMilestone = colSec > 0 && colSec % 300 === 0;
 
-        ctx.beginPath();
-        ctx.moveTo(x, 0);
-        ctx.lineTo(x, height);
-        ctx.strokeStyle = isFiveMinMilestone
-          ? milestoneStroke
-          : isMajor
-            ? majorStroke
-            : minorStroke;
-        ctx.lineWidth = isFiveMinMilestone ? 1.2 : 1;
-        ctx.stroke();
+        const target = isFiveMinMilestone ? milestonePath : isMajor ? majorPath : minorPath;
+        target.moveTo(x, 0);
+        target.lineTo(x, height);
 
-        // 主線の交点に精密製図クロスヘア（+）
         if (isMajor) {
-          ctx.strokeStyle = isFiveMinMilestone ? milestoneStroke : crossStroke;
-          ctx.lineWidth = 1;
+          const cTarget = isFiveMinMilestone ? milestoneCrossPath : crossPath;
           for (let r = 0; r <= rowCount; r += 4) {
             const y = r * minorPx + 0.5;
-            ctx.beginPath();
-            ctx.moveTo(x - 3.5, y);
-            ctx.lineTo(x + 3.5, y);
-            ctx.moveTo(x, y - 3.5);
-            ctx.lineTo(x, y + 3.5);
-            ctx.stroke();
+            cTarget.moveTo(x - 3.5, y);
+            cTarget.lineTo(x + 3.5, y);
+            cTarget.moveTo(x, y - 3.5);
+            cTarget.lineTo(x, y + 3.5);
           }
         }
       }
 
-      // 4. グリッドにスナップして時々流れてくる「四角い建築オブジェクト」
-      //    （約 4〜6 マスに 1 個の控えめな密度で、塗り・L字フレーム・斜線ハッチを織り交ぜる）
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = minorStroke;
+      ctx.stroke(minorPath);
+      ctx.strokeStyle = majorStroke;
+      ctx.stroke(majorPath);
+      ctx.strokeStyle = crossStroke;
+      ctx.stroke(crossPath);
+      ctx.strokeStyle = milestoneStroke;
+      ctx.stroke(milestoneCrossPath);
+      ctx.lineWidth = 1.2;
+      ctx.stroke(milestonePath);
+
+      // 4. グリッドにスナップする四角い建築オブジェクト（clip() なしで斜線ハッチをバッチ計算）
       const visibleRows = Math.max(2, Math.floor(height / minorPx));
+      const hatchPath = new Path2D();
+      const hatchBorderPath = new Path2D();
+
       for (let col = firstCol; col <= lastCol; col++) {
         const seed = hash01(col * 43.17 + 11.3);
-        if (seed > 0.22) continue; // 22% の列にのみ出現（上品な疎密度）
+        if (seed > 0.22) continue;
 
         const styleRoll = hash01(col * 91.7 + 5.1);
         const row = Math.floor(hash01(col * 23.9 + 2.7) * (visibleRows - 1));
@@ -233,7 +251,6 @@ export default function RaceGridCanvas({
         const isAccentGreen = hash01(col * 61.3) > 0.72;
 
         if (styleRoll < 0.42) {
-          // タイプA：淡い塗りつぶしスクエア＋極細枠
           ctx.fillStyle = isAccentGreen
             ? isDark
               ? 'rgba(52, 211, 153, 0.065)'
@@ -253,7 +270,6 @@ export default function RaceGridCanvas({
           ctx.lineWidth = 1;
           ctx.strokeRect(ox + 2.5, oy + 2.5, ow - 5, oh - 5);
         } else if (styleRoll < 0.76) {
-          // タイプB：精密L字コーナーブラケット付き中抜きフレーム
           const frameColor = isDark ? 'rgba(147, 197, 253, 0.24)' : 'rgba(0, 87, 255, 0.18)';
           ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.11)' : 'rgba(15, 23, 42, 0.08)';
           ctx.lineWidth = 1;
@@ -263,50 +279,59 @@ export default function RaceGridCanvas({
           ctx.strokeStyle = frameColor;
           ctx.lineWidth = 1.4;
           ctx.beginPath();
-          // 左上
           ctx.moveTo(ox + 3, oy + 3 + corner);
           ctx.lineTo(ox + 3, oy + 3);
           ctx.lineTo(ox + 3 + corner, oy + 3);
-          // 右下
           ctx.moveTo(ox + ow - 3 - corner, oy + oh - 3);
           ctx.lineTo(ox + ow - 3, oy + oh - 3);
           ctx.lineTo(ox + ow - 3, oy + oh - 3 - corner);
           ctx.stroke();
         } else {
-          // タイプC：建築図面の斜線ハッチングブロック
-          ctx.save();
-          ctx.beginPath();
-          ctx.rect(ox + 3, oy + 3, ow - 6, oh - 6);
-          ctx.clip();
-          ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.14)' : 'rgba(0, 87, 255, 0.10)';
-          ctx.lineWidth = 1;
-          const diag = ow + oh;
-          for (let d = -oh; d < diag; d += 8) {
-            ctx.beginPath();
-            ctx.moveTo(ox + d, oy);
-            ctx.lineTo(ox + d + oh, oy + oh);
-            ctx.stroke();
+          // タイプC：clip() を使わず解析的クリッピングで斜線ハッチを1パス化
+          const x0 = ox + 3;
+          const y0 = oy + 3;
+          const iw = ow - 6;
+          const ih = oh - 6;
+          const x1 = x0 + iw;
+          const y1 = y0 + ih;
+          for (let d = -ih; d < iw + ih; d += 8) {
+            const sx = x0 + d;
+            const sy = y0;
+            const ex = x0 + d + ih;
+            const ey = y1;
+            const tMin = Math.max(0, sx < x0 ? (x0 - sx) / (ex - sx) : 0);
+            const tMax = Math.min(1, ex > x1 ? (x1 - sx) / (ex - sx) : 1);
+            if (tMax > tMin) {
+              hatchPath.moveTo(sx + (ex - sx) * tMin, sy + (ey - sy) * tMin);
+              hatchPath.lineTo(sx + (ex - sx) * tMax, sy + (ey - sy) * tMax);
+            }
           }
-          ctx.restore();
-          ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.20)' : 'rgba(0, 87, 255, 0.15)';
-          ctx.lineWidth = 1;
-          ctx.strokeRect(ox + 3.5, oy + 3.5, ow - 7, oh - 7);
+          hatchBorderPath.rect(ox + 3.5, oy + 3.5, ow - 7, oh - 7);
         }
       }
 
-      // 5. 画面下端を流れる「勉強時間の精密タイムライン・ルーラー（時間目盛り）」
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.14)' : 'rgba(0, 87, 255, 0.10)';
+      ctx.stroke(hatchPath);
+      ctx.strokeStyle = isDark ? 'rgba(96, 165, 250, 0.20)' : 'rgba(0, 87, 255, 0.15)';
+      ctx.stroke(hatchBorderPath);
+
+      // 5. 画面下端ルーラー（ティックも種別ごとにバッチ描画）
       const rulerY = height - 18;
       ctx.font = '700 10px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
       ctx.textBaseline = 'middle';
       ctx.textAlign = 'center';
 
-      // 下端ベースライン
       ctx.beginPath();
       ctx.moveTo(0, rulerY - 10.5);
       ctx.lineTo(width, rulerY - 10.5);
       ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.14)' : 'rgba(15, 23, 42, 0.10)';
       ctx.lineWidth = 1;
       ctx.stroke();
+
+      const tickMinorPath = new Path2D();
+      const tickLabelPath = new Path2D();
+      const tickFivePath = new Path2D();
 
       for (let col = firstCol; col <= lastCol; col++) {
         const colSec = col * secPerMinor;
@@ -317,25 +342,17 @@ export default function RaceGridCanvas({
         const isLabelTick = colSec % labelIntervalSec === 0;
         const isFiveMin = colSec > 0 && colSec % 300 === 0;
 
-        // 細かい目盛りティック
-        ctx.beginPath();
-        ctx.moveTo(x, rulerY - 10);
-        ctx.lineTo(x, rulerY - (isFiveMin ? 2 : isLabelTick ? 4 : 7));
-        ctx.strokeStyle = isFiveMin
-          ? isDark
-            ? 'rgba(251, 191, 36, 0.7)'
-            : 'rgba(217, 119, 6, 0.7)'
-          : isLabelTick
-            ? isDark
-              ? 'rgba(147, 197, 253, 0.55)'
-              : 'rgba(0, 87, 255, 0.5)'
-            : isDark
-              ? 'rgba(148, 163, 184, 0.25)'
-              : 'rgba(15, 23, 42, 0.20)';
-        ctx.lineWidth = isFiveMin ? 1.5 : 1;
-        ctx.stroke();
+        if (isFiveMin) {
+          tickFivePath.moveTo(x, rulerY - 10);
+          tickFivePath.lineTo(x, rulerY - 2);
+        } else if (isLabelTick) {
+          tickLabelPath.moveTo(x, rulerY - 10);
+          tickLabelPath.lineTo(x, rulerY - 4);
+        } else {
+          tickMinorPath.moveTo(x, rulerY - 10);
+          tickMinorPath.lineTo(x, rulerY - 7);
+        }
 
-        // 時間ラベル（00:00, 01:00, 05:00...）
         if (isLabelTick) {
           ctx.fillStyle = isFiveMin
             ? isDark
@@ -347,6 +364,15 @@ export default function RaceGridCanvas({
           ctx.fillText(formatAxisTime(colSec), x, rulerY + 5);
         }
       }
+
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = isDark ? 'rgba(148, 163, 184, 0.25)' : 'rgba(15, 23, 42, 0.20)';
+      ctx.stroke(tickMinorPath);
+      ctx.strokeStyle = isDark ? 'rgba(147, 197, 253, 0.55)' : 'rgba(0, 87, 255, 0.5)';
+      ctx.stroke(tickLabelPath);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = isDark ? 'rgba(251, 191, 36, 0.7)' : 'rgba(217, 119, 6, 0.7)';
+      ctx.stroke(tickFivePath);
 
       // 現在時刻基準マーカー（下端ルーラー上の NOW ピン）
       ctx.fillStyle = isDark ? 'rgba(96, 165, 250, 0.85)' : 'rgba(0, 87, 255, 0.8)';
@@ -379,7 +405,6 @@ export default function RaceGridCanvas({
       if (now - lastRenderTime >= FRAME_INTERVAL_MS) {
         lastRenderTime = now;
         const dtSinceAnchor = Math.max(0, (now - anchorTimeMsRef.current) / 1000);
-        // 次の 1 秒ティックまでのサブ秒を滑らかに補間（最大 +1.15s でクランプ）
         smoothSecRef.current = anchorElapsedRef.current + Math.min(1.15, dtSinceAnchor);
         drawFrame(smoothSecRef.current);
       }
@@ -387,7 +412,7 @@ export default function RaceGridCanvas({
     };
 
     const startLoopIfNeeded = () => {
-      if (isRunning && !reduceMotion && document.visibilityState === 'visible') {
+      if (isRunningRef.current && !reduceMotion && document.visibilityState === 'visible') {
         if (rafId === null) {
           lastRenderTime = 0;
           anchorTimeMsRef.current = performance.now();
@@ -399,6 +424,7 @@ export default function RaceGridCanvas({
       }
     };
 
+    syncLoopRef.current = startLoopIfNeeded;
     startLoopIfNeeded();
 
     const onResize = () => {
@@ -413,11 +439,12 @@ export default function RaceGridCanvas({
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
+      syncLoopRef.current = null;
       stopLoop();
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [isRunning, zoomMode, theme]);
+  }, []);
 
   return (
     <canvas

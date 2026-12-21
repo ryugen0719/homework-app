@@ -109,6 +109,17 @@ const HoldButton: React.FC<HoldButtonProps> = ({
   const drive = useCallback((to: number, duration: number, ease: (t: number) => number) => {
     const m = motion.current;
     cancelAnimationFrame(m.raf);
+    const reduce =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) {
+      m.p = to;
+      m.from = to;
+      m.to = to;
+      m.raf = 0;
+      buttonRef.current?.style.setProperty('--hb-p', to.toFixed(4));
+      return;
+    }
     m.from = m.p;
     m.to = to;
     m.start = performance.now();

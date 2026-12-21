@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Aperture,
@@ -15,6 +15,7 @@ import {
   CloudRain,
   CloudSnow,
   Flag,
+  LayoutGrid,
   Maximize2,
   MessageCircle,
   Minimize2,
@@ -38,7 +39,6 @@ import {
   formatTimerClock,
   type LiveTimerState,
 } from '../../hooks/useLiveTimer';
-import StudyRoom2D from './StudyRoom2D';
 import type { CameraPresetId, ZoomCommand } from './StudyRoom3D';
 import {
   computeBookStackCount,
@@ -75,6 +75,11 @@ const StudyRoom3D = dynamic(() => import('./StudyRoom3D'), {
   loading: () => <StudyRoomStageSkeleton />,
 });
 
+const StudyRoom2D = dynamic(() => import('./StudyRoom2D'), {
+  ssr: false,
+  loading: () => <StudyRoomStageSkeleton />,
+});
+
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string }> = [
   { id: 'overview', label: '俯瞰' },
   { id: 'table', label: '大机' },
@@ -84,6 +89,15 @@ const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string }> = [
 ];
 
 const STORAGE_KEY_DOF = 'homework_study_room_dof';
+const STORAGE_KEY_PREFER_2D = 'homework_study_room_2d_v1';
+const WEATHER_REFRESH_COOLDOWN_MS = 5 * 60_000;
+
+const JST_TIME_FMT = new Intl.DateTimeFormat('ja-JP', {
+  timeZone: 'Asia/Tokyo',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
 
 function readStoredBool(key: string, fallback: boolean): boolean {
   if (typeof window === 'undefined') return fallback;
@@ -135,12 +149,7 @@ function renderWeatherIcon(condition: StudyRoomWeatherCondition, mode: StudyRoom
 function formatUnixTimeJst(unixSec: number): string {
   if (!unixSec) return '';
   try {
-    return new Intl.DateTimeFormat('ja-JP', {
-      timeZone: 'Asia/Tokyo',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-    }).format(new Date(unixSec * 1000));
+    return JST_TIME_FMT.format(new Date(unixSec * 1000));
   } catch {
     return '';
   }
@@ -159,6 +168,7 @@ interface StudyRoomSectionProps {
   } | null;
   serverEvents: StudyRoomEvent[];
   showControls: boolean;
+  paused?: boolean;
   myTimer: LiveTimerState | null;
   myElapsedSec: number;
   liveBusy: boolean;
@@ -170,13 +180,14 @@ interface StudyRoomSectionProps {
   onOpenRaceSheet: () => void;
 }
 
-export default function StudyRoomSection({
+function StudyRoomSection({
   groupName,
   periodLabel,
   members,
   myStanding,
   serverEvents,
   showControls,
+  paused = false,
   myTimer,
   myElapsedSec,
   liveBusy,
@@ -188,8 +199,22 @@ export default function StudyRoomSection({
   onOpenRaceSheet,
 }: StudyRoomSectionProps) {
   const [webglUnsupported, setWebglUnsupported] = useState(false);
+  const [prefer2D, setPrefer2D] = useState<boolean>(() => readStoredBool(STORAGE_KEY_PREFER_2D, false));
   const [isPc, setIsPc] = useState(false);
   const [dofEnabled, setDofEnabled] = useState<boolean>(() => readStoredBool(STORAGE_KEY_DOF, false));
+  const lastWeatherFetchRef = useRef<number>(0);
+
+  const toggle2DMode = () => {
+    setPrefer2D((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(STORAGE_KEY_PREFER_2D, String(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const mq = window.matchMedia('(pointer: fine) and (min-width: 768px)');
@@ -207,7 +232,14 @@ export default function StudyRoomSection({
 
   useEffect(() => {
     let active = true;
-    const fetchWeather = async () => {
+    const fetchWeather = async (force = false) => {
+      if (!force && typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      if (!force && Date.now() - lastWeatherFetchRef.current < WEATHER_REFRESH_COOLDOWN_MS) {
+        return;
+      }
+      lastWeatherFetchRef.current = Date.now();
       try {
         const res = await fetch('/api/weather', { cache: 'no-store' });
         if (!res.ok) return;
@@ -223,10 +255,10 @@ export default function StudyRoomSection({
         // ignore network errors silently
       }
     };
-    void fetchWeather();
-    const id = window.setInterval(() => void fetchWeather(), 15 * 60_000);
+    void fetchWeather(true);
+    const id = window.setInterval(() => void fetchWeather(false), 15 * 60_000);
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') void fetchWeather();
+      if (document.visibilityState === 'visible') void fetchWeather(false);
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
@@ -238,6 +270,7 @@ export default function StudyRoomSection({
 
   useEffect(() => {
     const syncClock = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       setTimeMode(getCurrentTimeModeJst(weatherRef.current));
       setClockLabel(getJstClockParts().label);
     };
@@ -306,6 +339,11 @@ export default function StudyRoomSection({
     };
   }, [immersiveMode]);
 
+  const hudQuietRef = useRef(hudQuiet);
+  useEffect(() => {
+    hudQuietRef.current = hudQuiet;
+  }, [hudQuiet]);
+
   const isMyRunning = myTimer?.status === 'running';
   useEffect(() => {
     if (!immersiveMode || !isMyRunning) {
@@ -313,13 +351,17 @@ export default function StudyRoomSection({
       return () => window.clearTimeout(id);
     }
     let timerId = window.setTimeout(() => setHudQuiet(true), 5000);
+    let lastWakeMs = 0;
     const wake = () => {
-      setHudQuiet(false);
+      const now = Date.now();
+      if (now - lastWakeMs < 500 && !hudQuietRef.current) return;
+      lastWakeMs = now;
+      if (hudQuietRef.current) setHudQuiet(false);
       window.clearTimeout(timerId);
       timerId = window.setTimeout(() => setHudQuiet(true), 5000);
     };
-    window.addEventListener('pointermove', wake);
-    window.addEventListener('pointerdown', wake);
+    window.addEventListener('pointermove', wake, { passive: true });
+    window.addEventListener('pointerdown', wake, { passive: true });
     window.addEventListener('keydown', wake);
     return () => {
       window.clearTimeout(timerId);
@@ -418,7 +460,7 @@ export default function StudyRoomSection({
 
   const runningCount = members.filter((m) => m.status === 'running').length;
   const pausedCount = members.filter((m) => m.status === 'paused').length;
-  const effective3D = !webglUnsupported;
+  const effective3D = !webglUnsupported && !prefer2D;
   const preset = TIME_PRESETS[timeMode];
   const isDark = preset.isDarkSurface;
 
@@ -426,17 +468,29 @@ export default function StudyRoomSection({
     ? members.find((m) => m.studentId === focusedStudentId) ?? null
     : null;
 
+  const activeMembersEventSig = members
+    .filter((m) => (m.status === 'running' || m.status === 'paused') && m.startedAt)
+    .map((m) => `${m.studentId}:${m.displayName}:${m.startedAt}`)
+    .join('|');
+
   const mergedEvents = useMemo(() => {
     const all: StudyRoomEvent[] = [...localEvents, ...serverEvents];
-    for (const m of members) {
-      if ((m.status === 'running' || m.status === 'paused') && m.startedAt) {
-        all.push({
-          id: `active-${m.studentId}-${m.startedAt}`,
-          studentId: m.studentId,
-          displayName: m.displayName,
-          type: 'enter',
-          at: m.startedAt,
-        });
+    if (activeMembersEventSig) {
+      for (const entry of activeMembersEventSig.split('|')) {
+        const firstColon = entry.indexOf(':');
+        const secondColon = entry.indexOf(':', firstColon + 1);
+        if (firstColon > 0 && secondColon > firstColon) {
+          const studentId = entry.slice(0, firstColon);
+          const displayName = entry.slice(firstColon + 1, secondColon);
+          const at = entry.slice(secondColon + 1);
+          all.push({
+            id: `active-${studentId}-${at}`,
+            studentId,
+            displayName,
+            type: 'enter',
+            at,
+          });
+        }
       }
     }
     const deduped: StudyRoomEvent[] = [];
@@ -457,7 +511,7 @@ export default function StudyRoomSection({
       return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
     });
     return deduped.slice(0, 6);
-  }, [localEvents, serverEvents, members]);
+  }, [localEvents, serverEvents, activeMembersEventSig]);
 
   const visibleEvents = showAllLogs ? mergedEvents : mergedEvents.slice(0, 2);
 
@@ -474,10 +528,10 @@ export default function StudyRoomSection({
     setEditingNote(false);
   };
 
-  // 全時間帯で背景から自然に浮き立つボーダレスHUDサーフェス
+  // 全時間帯で背景から自然に浮き立つボーダレスHUDサーフェス（モバイルは不透明寄りで軽量描画）
   const surfaceClass = isDark
-    ? 'bg-[#1E293B]/78 text-slate-50 shadow-[0_8px_28px_rgba(0,0,0,0.28)]'
-    : 'bg-white/82 text-slate-900 shadow-[0_6px_22px_rgba(15,23,42,0.10)]';
+    ? 'bg-[#1E293B]/92 sm:bg-[#1E293B]/78 text-slate-50 shadow-[0_8px_28px_rgba(0,0,0,0.28)]'
+    : 'bg-white/94 sm:bg-white/82 text-slate-900 shadow-[0_6px_22px_rgba(15,23,42,0.10)]';
 
   const mutedTextClass = isDark ? 'text-slate-300' : 'text-slate-600';
 
@@ -510,6 +564,7 @@ export default function StudyRoomSection({
           zoomCommand={zoomCommand}
           enableDof={dofEnabled}
           dofLite={!isPc}
+          paused={paused}
           weather={weather}
           onClickMyBubble={
             showControls && myTimer && onUpdateLiveNote
@@ -542,7 +597,7 @@ export default function StudyRoomSection({
       >
         {/* 左上：ステータス・グループ名・読み取り専用時間帯 */}
         <div
-          className={`pointer-events-auto inline-flex flex-wrap items-center gap-2 rounded-2xl px-3 py-1.5 backdrop-blur-md ${surfaceClass}`}
+          className={`pointer-events-auto inline-flex flex-wrap items-center gap-2 rounded-2xl px-3 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}
         >
           <span
             className={`size-2 rounded-full shrink-0 ${
@@ -587,7 +642,7 @@ export default function StudyRoomSection({
               : `現在の時間帯（自動連動）: ${preset.label} ${clockLabel}`;
             return (
               <div
-                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 backdrop-blur-md text-[11px] font-bold font-numbers tabular-nums ${surfaceClass}`}
+                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 sm:backdrop-blur-md text-[11px] font-bold font-numbers tabular-nums ${surfaceClass}`}
                 title={tooltip}
                 aria-label={tooltip}
               >
@@ -604,18 +659,28 @@ export default function StudyRoomSection({
           <div
             role="group"
             aria-label="自習室・レース切替"
-            className={`inline-flex items-center rounded-xl p-0.5 backdrop-blur-md text-[11px] font-bold ${surfaceClass}`}
+            className={`inline-flex items-center rounded-xl p-0.5 sm:backdrop-blur-md text-[11px] font-bold ${surfaceClass}`}
           >
             <button
               type="button"
-              aria-pressed="true"
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-colors cursor-default ${
+              aria-pressed={!prefer2D && !webglUnsupported}
+              onClick={webglUnsupported ? undefined : toggle2DMode}
+              disabled={webglUnsupported}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${
+                webglUnsupported ? 'cursor-default opacity-70' : 'cursor-pointer'
+              } ${
                 isDark ? 'bg-blue-600 text-white' : 'bg-slate-900 text-white'
               }`}
-              title="3D自習室"
+              title={
+                webglUnsupported
+                  ? '2D軽量モード'
+                  : prefer2D
+                    ? '3D表示に戻す'
+                    : '軽量2D表示に切り替え'
+              }
             >
-              <Box size={12} />
-              <span>3D</span>
+              {effective3D ? <Box size={12} /> : <LayoutGrid size={12} />}
+              <span>{effective3D ? '3D' : '2D'}</span>
             </button>
             <button
               type="button"
@@ -638,7 +703,7 @@ export default function StudyRoomSection({
               type="button"
               aria-pressed={dofEnabled}
               onClick={toggleDof}
-              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 backdrop-blur-md text-[11px] font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 sm:backdrop-blur-md text-[11px] font-bold transition-colors cursor-pointer ${
                 dofEnabled
                   ? 'bg-blue-600 text-white shadow-sm'
                   : surfaceClass
@@ -653,7 +718,7 @@ export default function StudyRoomSection({
           <button
             type="button"
             onClick={() => setImmersiveMode((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 backdrop-blur-md text-[11px] font-bold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 sm:backdrop-blur-md text-[11px] font-bold transition-colors cursor-pointer ${
               immersiveMode
                 ? 'bg-slate-900 text-white shadow-sm'
                 : surfaceClass
@@ -671,7 +736,7 @@ export default function StudyRoomSection({
       {focusedMember && (
         <div className="pointer-events-none absolute inset-x-0 top-16 sm:top-[68px] z-20 flex justify-center px-3">
           <div
-            className={`pointer-events-auto flex items-center gap-3 rounded-2xl px-3.5 py-2.5 backdrop-blur-md max-w-md w-full sm:w-auto ${surfaceClass}`}
+            className={`pointer-events-auto flex items-center gap-3 rounded-2xl px-3.5 py-2.5 sm:backdrop-blur-md max-w-md w-full sm:w-auto ${surfaceClass}`}
           >
             <StudentAvatar
               avatarUrl={focusedMember.avatarUrl}
@@ -761,7 +826,7 @@ export default function StudyRoomSection({
           <button
             type="button"
             onClick={() => sendZoom('in')}
-            className={`grid size-9 place-items-center rounded-xl backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
+            className={`grid size-9 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
             title="拡大"
             aria-label="拡大"
           >
@@ -770,7 +835,7 @@ export default function StudyRoomSection({
           <button
             type="button"
             onClick={() => sendZoom('out')}
-            className={`grid size-9 place-items-center rounded-xl backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
+            className={`grid size-9 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
             title="縮小"
             aria-label="縮小"
           >
@@ -779,7 +844,7 @@ export default function StudyRoomSection({
           <button
             type="button"
             onClick={() => sendZoom('reset')}
-            className={`grid size-9 place-items-center rounded-xl backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
+            className={`grid size-9 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
             title={`視点を切り替え（次: ${CAMERA_PRESETS[(activePresetIdx + 1) % CAMERA_PRESETS.length].label}）`}
             aria-label={`視点を切り替え（現在: ${CAMERA_PRESETS[activePresetIdx].label}）`}
           >
@@ -794,7 +859,7 @@ export default function StudyRoomSection({
           hudQuiet ? 'opacity-20 hover:opacity-100' : 'opacity-100'
         }`}
       >
-        <div className={`rounded-2xl px-3 py-2 backdrop-blur-md ${surfaceClass}`}>
+        <div className={`rounded-2xl px-3 py-2 sm:backdrop-blur-md ${surfaceClass}`}>
           {mergedEvents.length === 0 ? (
             <p className={`m-0 text-[11px] font-medium ${mutedTextClass}`}>
               ドラッグ回転 · 右ドラッグ/2本指/WASDで移動
@@ -852,7 +917,7 @@ export default function StudyRoomSection({
         }`}
       >
         <div
-          className={`pointer-events-auto w-full max-w-2xl rounded-2xl px-3 py-2.5 backdrop-blur-md ${surfaceClass}`}
+          className={`pointer-events-auto w-full max-w-2xl rounded-2xl px-3 py-2.5 sm:backdrop-blur-md ${surfaceClass}`}
         >
           {showControls && myTimer ? (
             (() => {
@@ -887,8 +952,23 @@ export default function StudyRoomSection({
                                 : 'text-amber-700'
                           }`}
                         >
-                          {running ? '勉強中' : '休憩スペース'}
+                          {running
+                            ? '勉強中'
+                            : myTimer.sourceApp === 'studyquest' && myTimer.phase === 'rest'
+                              ? '休憩中（Study Quest）'
+                              : '休憩スペース'}
                         </span>
+                        {myTimer.sourceApp === 'studyquest' && (
+                          <span
+                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
+                              isDark
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : 'bg-emerald-50 text-emerald-700'
+                            }`}
+                          >
+                            SQ連動
+                          </span>
+                        )}
                       </div>
                       {onUpdateLiveNote && (
                         editingNote ? (
@@ -1102,3 +1182,5 @@ export default function StudyRoomSection({
     </section>
   );
 }
+
+export default memo(StudyRoomSection);

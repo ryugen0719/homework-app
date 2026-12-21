@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   animate,
-  motion,
+  m,
   motionValue,
   useMotionValue,
   useReducedMotion,
@@ -522,19 +522,19 @@ const CodeSlots: React.FC<CodeSlotsProps> = ({
             sink={Math.round(height * 0.5)}
           />
         ))}
-        <motion.span className="code-slots__wash" aria-hidden="true" style={{ clipPath: washClip }}>
-          <motion.span className="code-slots__check" style={{ transform: checkTransform, opacity: checkOpacity }}>
+        <m.span className="code-slots__wash" aria-hidden="true" style={{ clipPath: washClip }}>
+          <m.span className="code-slots__check" style={{ transform: checkTransform, opacity: checkOpacity }}>
             <Check size={Math.round(slotSize * 0.6)} strokeWidth={2.2} />
-          </motion.span>
-        </motion.span>
-        <motion.span
+          </m.span>
+        </m.span>
+        <m.span
           className="code-slots__caret"
           aria-hidden="true"
           data-show={showCaret ? '' : undefined}
           style={{ transform: caretTransform }}
         >
           <span key={active} className="code-slots__caret-line" />
-        </motion.span>
+        </m.span>
       </div>
       <span id={`${uid}-count`} className="code-slots__sr" aria-live="polite">
         {status === 'success' ? 'Code accepted' : `${view.filter(Boolean).length} of ${length} digits entered`}
@@ -559,11 +559,11 @@ function Slot({ mv, drop, char, active, rise, sink }: SlotProps) {
       data-filled={char ? '' : undefined}
       aria-hidden="true"
     >
-      <motion.span className="code-slots__fill" style={{ transform: fill }} />
+      <m.span className="code-slots__fill" style={{ transform: fill }} />
       {shown ? (
-        <motion.span className="code-slots__digit" style={{ transform: lift, opacity: ink }}>
+        <m.span className="code-slots__digit" style={{ transform: lift, opacity: ink }}>
           {shown}
-        </motion.span>
+        </m.span>
       ) : null}
     </span>
   );
