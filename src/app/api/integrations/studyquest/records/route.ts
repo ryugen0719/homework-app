@@ -480,6 +480,12 @@ export async function POST(request: Request) {
             alreadySynced: true,
             id: typeof existing.sessionId === 'string' ? existing.sessionId : null,
             date: typeof existing.date === 'string' ? existing.date : date,
+            updatedAt:
+              typeof existing.updatedAt === 'string'
+                ? existing.updatedAt
+                : typeof existing.createdAt === 'string'
+                  ? existing.createdAt
+                  : undefined,
           };
         }
       }
@@ -525,6 +531,7 @@ export async function POST(request: Request) {
         id: sessionId,
         date,
         createdAt: nowIso,
+        updatedAt: nowIso,
       };
     });
 
@@ -561,6 +568,7 @@ export async function POST(request: Request) {
         id: result.id,
         date: result.date,
         alreadySynced: result.alreadySynced,
+        updatedAt: result.updatedAt || result.createdAt || new Date().toISOString(),
       },
       result.alreadySynced ? 200 : 201
     );
