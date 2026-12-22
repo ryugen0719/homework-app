@@ -147,19 +147,31 @@ export function useLiveTimer(
   const { quotaExceeded } = useQuotaState();
   const [myTimerState, setMyTimer] = useState<LiveTimerState | null>(null);
   const [rawMembersState, setRawMembers] = useState<LiveMember[]>([]);
+  const [loadedState, setLoadedState] = useState(false);
   const [busy, setBusy] = useState(false);
   const [tickNow, setTickNow] = useState<number>(0);
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
   // 古いレスポンスが新しい操作結果を上書きしないための単調増加シーケンス
   const seqRef = useRef<number>(0);
   const lastRefreshAtRef = useRef<number>(0);
+  const myTimerRef = useRef<LiveTimerState | null>(null);
+  const rawMembersRef = useRef<LiveMember[]>([]);
 
   const isActive = enabled && Boolean(token);
   const myTimer = isActive ? myTimerState : null;
+  const loaded = isActive && loadedState;
   const rawMembers = useMemo(
     () => (isActive ? rawMembersState : []),
     [isActive, rawMembersState]
   );
+
+  useEffect(() => {
+    myTimerRef.current = myTimer;
+  }, [myTimer]);
+
+  useEffect(() => {
+    rawMembersRef.current = rawMembers;
+  }, [rawMembers]);
 
   const syncServerTime = useCallback((serverNow?: string) => {
     if (!serverNow) return;
@@ -194,6 +206,7 @@ export function useLiveTimer(
       syncServerTime(data.serverNow);
       const nextTimer = data.myTimer ?? null;
       setMyTimer(nextTimer);
+      setLoadedState(true);
       saveLocalTimer(token, nextTimer);
       setRawMembers(Array.isArray(data.liveMembers) ? data.liveMembers : []);
       const now = Date.now();
@@ -218,6 +231,7 @@ export function useLiveTimer(
           setMyTimer((prev) => prev ?? local);
           setTickNow(Date.now());
         }
+        setLoadedState(true);
       }, 0);
       return () => window.clearTimeout(hydrateId);
     }
@@ -359,7 +373,28 @@ export function useLiveTimer(
       }
 
       setMyTimer(next);
+      setLoadedState(true);
       saveLocalTimer(token, next);
+      setRawMembers((prev) => {
+        if (!next) return prev.filter((m) => !m.isMe);
+        const idx = prev.findIndex((m) => m.isMe);
+        if (idx >= 0) {
+          const updated = [...prev];
+          updated[idx] = {
+            ...updated[idx],
+            status: next.status,
+            elapsedSec: next.elapsedSec,
+            accumulatedSec: next.accumulatedSec,
+            startedAt: next.startedAt,
+            resumedAt: next.resumedAt,
+            isStale: next.isStale,
+            isCapped: next.isCapped,
+            studyNote: next.studyNote || '',
+          };
+          return updated;
+        }
+        return prev;
+      });
       setTickNow(Date.now());
       return next;
     },
@@ -376,11 +411,12 @@ export function useLiveTimer(
   const postAction = useCallback(
     async (
       action: string,
-      extra?: Record<string, unknown>
-    ): Promise<{ ok: boolean; fallbackEligible: boolean; data?: Record<string, unknown> }> => {
+      extra?: Record<string, unknown>,
+      options?: { silent?: boolean; skipRefresh?: boolean }
+    ): Promise<{ ok: boolean; fallbackEligible: boolean; stale?: boolean; data?: Record<string, unknown> }> => {
       if (!enabled || !token) return { ok: false, fallbackEligible: false };
       const reqSeq = ++seqRef.current;
-      setBusy(true);
+      if (!options?.silent) setBusy(true);
       try {
         const res = await fetch('/api/live', {
           method: 'POST',
@@ -396,6 +432,7 @@ export function useLiveTimer(
           return {
             ok: false,
             fallbackEligible: isQuota || res.status >= 500,
+            stale: reqSeq !== seqRef.current,
           };
         }
         if (data && reqSeq === seqRef.current) {
@@ -404,36 +441,75 @@ export function useLiveTimer(
           if ('myTimer' in data) {
             const nextTimer = (data.myTimer as LiveTimerState | null) ?? null;
             setMyTimer(nextTimer);
+            setLoadedState(true);
             saveLocalTimer(token, nextTimer);
+            setRawMembers((prev) => {
+              if (!nextTimer) return prev.filter((m) => !m.isMe);
+              const idx = prev.findIndex((m) => m.isMe);
+              if (idx >= 0) {
+                const updated = [...prev];
+                updated[idx] = {
+                  ...updated[idx],
+                  status: nextTimer.status,
+                  elapsedSec: nextTimer.elapsedSec,
+                  accumulatedSec: nextTimer.accumulatedSec,
+                  startedAt: nextTimer.startedAt,
+                  resumedAt: nextTimer.resumedAt,
+                  isStale: nextTimer.isStale,
+                  isCapped: nextTimer.isCapped,
+                  studyNote: nextTimer.studyNote || '',
+                };
+                return updated;
+              }
+              return prev;
+            });
           }
           setTickNow(Date.now());
-          void refresh();
+          if (!options?.skipRefresh) {
+            void refresh();
+          }
         }
-        return { ok: true, fallbackEligible: false, data: data ?? undefined };
+        return { ok: true, fallbackEligible: false, stale: reqSeq !== seqRef.current, data: data ?? undefined };
       } catch {
-        return { ok: false, fallbackEligible: true };
+        return { ok: false, fallbackEligible: true, stale: reqSeq !== seqRef.current };
       } finally {
-        setBusy(false);
+        if (!options?.silent) setBusy(false);
       }
     },
     [enabled, token, syncServerTime, refresh]
+  );
+
+  const rollbackLocal = useCallback(
+    (prevTimer: LiveTimerState | null, prevMembers: LiveMember[]) => {
+      setMyTimer(prevTimer);
+      setRawMembers(prevMembers);
+      if (token) saveLocalTimer(token, prevTimer);
+      setTickNow(Date.now());
+    },
+    [token]
   );
 
   const start = useCallback(
     async (studyNote?: string) => {
       const cleaned = (studyNote || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
       const clipped = Array.from(cleaned).slice(0, 24).join('');
+      const prevTimer = myTimerRef.current;
+      const prevMembers = rawMembersRef.current;
+      const optimistic = applyLocalTransition('start', clipped);
       if (isQuotaExceededNow()) {
-        return Boolean(applyLocalTransition('start', clipped));
+        return Boolean(optimistic);
       }
-      const res = await postAction('start', clipped ? { studyNote: clipped } : undefined);
-      if (res.ok) return Boolean(res.data?.myTimer);
-      if (res.fallbackEligible) {
-        return Boolean(applyLocalTransition('start', clipped));
-      }
+      const res = await postAction(
+        'start',
+        clipped ? { studyNote: clipped } : undefined,
+        { skipRefresh: true }
+      );
+      if (res.ok) return true;
+      if (res.fallbackEligible) return Boolean(optimistic);
+      if (!res.stale) rollbackLocal(prevTimer, prevMembers);
       return false;
     },
-    [applyLocalTransition, postAction]
+    [applyLocalTransition, postAction, rollbackLocal]
   );
 
   const updateNote = useCallback(
@@ -441,54 +517,68 @@ export function useLiveTimer(
       if (!myTimer || !token) return false;
       const cleaned = (studyNote || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
       const clipped = Array.from(cleaned).slice(0, 24).join('');
+      const prevTimer = myTimerRef.current;
+      const prevMembers = rawMembersRef.current;
       const optimistic: LiveTimerState = { ...myTimer, studyNote: clipped };
       setMyTimer(optimistic);
       saveLocalTimer(token, optimistic);
+      setRawMembers((prev) =>
+        prev.map((m) => (m.isMe ? { ...m, studyNote: clipped } : m))
+      );
       setTickNow(Date.now());
       if (isQuotaExceededNow()) return true;
-      const res = await postAction('update-note', { studyNote: clipped });
-      return res.ok || res.fallbackEligible;
+      const res = await postAction(
+        'update-note',
+        { studyNote: clipped },
+        { silent: true, skipRefresh: true }
+      );
+      if (res.ok || res.fallbackEligible) return true;
+      if (!res.stale) rollbackLocal(prevTimer, prevMembers);
+      return false;
     },
-    [myTimer, token, postAction]
+    [myTimer, token, postAction, rollbackLocal]
   );
 
   const pause = useCallback(async () => {
+    const prevTimer = myTimerRef.current;
+    const prevMembers = rawMembersRef.current;
+    const optimistic = applyLocalTransition('pause');
     if (isQuotaExceededNow()) {
-      return Boolean(applyLocalTransition('pause'));
+      return Boolean(optimistic);
     }
-    const res = await postAction('pause');
+    const res = await postAction('pause', undefined, { skipRefresh: true });
     if (res.ok) return true;
-    if (res.fallbackEligible && myTimer) {
-      return Boolean(applyLocalTransition('pause'));
-    }
+    if (res.fallbackEligible) return Boolean(optimistic);
+    if (!res.stale) rollbackLocal(prevTimer, prevMembers);
     return false;
-  }, [applyLocalTransition, myTimer, postAction]);
+  }, [applyLocalTransition, postAction, rollbackLocal]);
 
   const resume = useCallback(async () => {
+    const prevTimer = myTimerRef.current;
+    const prevMembers = rawMembersRef.current;
+    const optimistic = applyLocalTransition('resume');
     if (isQuotaExceededNow()) {
-      return Boolean(applyLocalTransition('resume'));
+      return Boolean(optimistic);
     }
-    const res = await postAction('resume');
-    if (res.ok) return Boolean(res.data?.myTimer);
-    if (res.fallbackEligible && myTimer) {
-      return Boolean(applyLocalTransition('resume'));
-    }
+    const res = await postAction('resume', undefined, { skipRefresh: true });
+    if (res.ok) return true;
+    if (res.fallbackEligible) return Boolean(optimistic);
+    if (!res.stale) rollbackLocal(prevTimer, prevMembers);
     return false;
-  }, [applyLocalTransition, myTimer, postAction]);
+  }, [applyLocalTransition, postAction, rollbackLocal]);
 
   const cancel = useCallback(async () => {
+    const prevTimer = myTimerRef.current;
+    const prevMembers = rawMembersRef.current;
+    applyLocalTransition('cancel');
     if (isQuotaExceededNow()) {
-      applyLocalTransition('cancel');
       return true;
     }
-    const res = await postAction('cancel');
-    if (res.ok) return true;
-    if (res.fallbackEligible) {
-      applyLocalTransition('cancel');
-      return true;
-    }
+    const res = await postAction('cancel', undefined, { skipRefresh: true });
+    if (res.ok || res.fallbackEligible) return true;
+    if (!res.stale) rollbackLocal(prevTimer, prevMembers);
     return false;
-  }, [applyLocalTransition, postAction]);
+  }, [applyLocalTransition, postAction, rollbackLocal]);
 
   const prepareFinish = useCallback(async (): Promise<PrepareFinishResult | null> => {
     const finishLocally = (): PrepareFinishResult | null => {
@@ -560,6 +650,19 @@ export function useLiveTimer(
     return `${myPart}|${membersPart}`;
   }, [myTimer, rawMembers]);
 
+  // ランキング再取得トリガー用署名（自分の付箋メモ変更では重い /api/ranking 再取得を行わない）
+  const rankingLiveSignature = useMemo(() => {
+    const myPart = myTimer
+      ? `me:${myTimer.status}:${myTimer.startedAt}:${myTimer.resumedAt || ''}:${myTimer.accumulatedSec}`
+      : 'me:none';
+    const membersPart = rawMembers
+      .filter((m) => !m.isMe)
+      .map((m) => `${m.studentId}:${m.status}:${m.startedAt}:${m.resumedAt || ''}:${m.accumulatedSec}:${m.studyNote || ''}`)
+      .sort()
+      .join(',');
+    return `${myPart}|${membersPart}`;
+  }, [myTimer, rawMembers]);
+
   return {
     myTimer,
     myElapsedSec,
@@ -567,6 +670,8 @@ export function useLiveTimer(
     liveMembers,
     otherRunningMembers,
     liveSignature,
+    rankingLiveSignature,
+    loaded,
     busy,
     start,
     pause,

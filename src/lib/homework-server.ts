@@ -24,6 +24,7 @@ import {
   setCachedAuth,
   setCachedTeacherGroupId,
 } from './server-cache';
+import { sanitizeAvatarConfig, type VoxelAvatarConfig } from './avatar-config';
 
 export type AppRole = 'teacher' | 'student';
 export type StudySession = {
@@ -260,6 +261,7 @@ export type Student = {
   schoolLevel?: SchoolLevel;
   customSubjects?: CustomSubject[];
   pinnedSubjects?: string[];
+  avatarConfig?: VoxelAvatarConfig;
   passwordHash?: string;
   passwordSalt?: string;
   passwordPlain?: string;
@@ -866,6 +868,7 @@ export async function ensureDefaultStudent(teacherId = 'default-teacher'): Promi
       schoolLevel: isValidSchoolLevel(data.schoolLevel) ? data.schoolLevel : 'high_school',
       customSubjects: sanitizeCustomSubjects(data.customSubjects),
       pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
+      avatarConfig: sanitizeAvatarConfig(data.avatarConfig),
       passwordHash: data.passwordHash,
       passwordSalt: data.passwordSalt,
       passwordPlain: data.passwordPlain || '1234',
@@ -921,6 +924,7 @@ export async function getStudentsForTeacher(teacherId = 'default-teacher'): Prom
       schoolLevel: isValidSchoolLevel(data.schoolLevel) ? data.schoolLevel : 'high_school',
       customSubjects: sanitizeCustomSubjects(data.customSubjects),
       pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
+      avatarConfig: sanitizeAvatarConfig(data.avatarConfig),
       passwordPlain: data.passwordPlain || '',
       createdAt: data.createdAt || '',
       updatedAt: data.updatedAt || '',

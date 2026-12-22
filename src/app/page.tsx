@@ -36,6 +36,7 @@ import SubjectBadge from '../components/SubjectBadge';
 import AppTitle from '../components/AppTitle';
 import BoardView from '../components/BoardView';
 import { useLiveTimer } from '../hooks/useLiveTimer';
+import type { VoxelAvatarConfig } from '../lib/avatar-config';
 import QuotaBanner from '../components/QuotaBanner';
 import {
   clearQuotaExceeded,
@@ -108,6 +109,7 @@ type StudentInfo = {
   schoolLevel?: SchoolLevel;
   customSubjects?: CustomSubject[];
   pinnedSubjects?: string[];
+  avatarConfig?: VoxelAvatarConfig;
   passwordPlain?: string;
   createdAt?: string;
 };
@@ -2307,7 +2309,9 @@ export default function Home() {
             role={role}
             currentStudentId={selectedStudentId}
             refreshKey={profileRefreshKey}
-            liveSignature={live.liveSignature}
+            liveSignature={live.rankingLiveSignature}
+            liveLoaded={live.loaded}
+            myAvatarConfig={currentStudent?.avatarConfig}
             myTimer={live.myTimer}
             myElapsedSec={live.myElapsedSec}
             serverOffsetMs={live.serverOffsetMs}

@@ -27,6 +27,7 @@ import {
   invalidateRankingCache,
   setCachedRankingSnapshot,
 } from '../../../lib/server-cache';
+import { sanitizeAvatarConfig, type VoxelAvatarConfig } from '../../../lib/avatar-config';
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -203,6 +204,7 @@ export async function GET(request: NextRequest) {
       color: string;
       icon: string;
       avatarUrl: string;
+      avatarConfig?: VoxelAvatarConfig;
       isOptedOut: boolean;
       weekMinutes: number;
       weekStreakBonus: number;
@@ -353,6 +355,7 @@ export async function GET(request: NextRequest) {
             color: (sData.color as string) || member.color,
             icon: (sData.icon as string) || member.icon,
             avatarUrl: (sData.avatarUrl as string) || '',
+            avatarConfig: sanitizeAvatarConfig(sData.avatarConfig),
             isOptedOut,
             weekMinutes: summary.weekMinutes,
             weekStreakBonus: summary.weekStreakBonus,
@@ -400,6 +403,7 @@ export async function GET(request: NextRequest) {
           color: m.color,
           icon: m.icon,
           avatarUrl: m.avatarUrl,
+          avatarConfig: m.avatarConfig,
           isOptedOut: m.isOptedOut,
           weekMinutes: m.weekMinutes,
           weekStreakBonus: m.weekStreakBonus,
@@ -480,6 +484,7 @@ export async function GET(request: NextRequest) {
           color: m.color,
           icon: m.icon,
           avatarUrl: m.avatarUrl,
+          avatarConfig: m.avatarConfig,
           weekMinutes: m.weekMinutes,
           weekStreakBonus: m.weekStreakBonus,
           weekPhotoBonus: m.weekPhotoBonus,

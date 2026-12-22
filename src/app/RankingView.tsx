@@ -36,6 +36,7 @@ const RaceFullscreenOverlay = dynamic(() => import('../components/RaceFullscreen
   ssr: false,
 });
 import type { StudyRoomEvent, StudyRoomMember } from '../components/study-room/types';
+import type { VoxelAvatarConfig } from '../lib/avatar-config';
 import { playAppSound } from '../components/sounds';
 import { formatDuration } from '../lib/format-duration';
 import {
@@ -80,6 +81,7 @@ interface RankingMember {
   color: string;
   icon: string;
   avatarUrl?: string;
+  avatarConfig?: VoxelAvatarConfig;
   weekMinutes: number;
   weekStreakBonus: number;
   weekPhotoBonus?: number;
@@ -153,6 +155,8 @@ interface RankingViewProps {
   currentStudentId?: string;
   refreshKey?: number;
   liveSignature?: string;
+  liveLoaded?: boolean;
+  myAvatarConfig?: VoxelAvatarConfig;
   myTimer?: LiveTimerState | null;
   myElapsedSec?: number;
   serverOffsetMs?: number;
@@ -374,8 +378,11 @@ function RaceTrackSkeleton({ laneCount = 3 }: { laneCount?: number }) {
 function RankingView({
   token,
   role,
+  currentStudentId,
   refreshKey = 0,
   liveSignature = '',
+  liveLoaded = false,
+  myAvatarConfig,
   myTimer = null,
   myElapsedSec: propMyElapsedSec = 0,
   serverOffsetMs: propServerOffsetMs = 0,
@@ -616,7 +623,7 @@ function RankingView({
         ? myTimer.elapsedSec
         : propMyElapsedSec;
 
-  // 確定スコアと同じスナップショット由来の liveTimer からライブ状態を算出（二重加算・巻き戻りゼロ）
+  // 確定スコアと同じスナップショット由来の liveTimer に、自分の最新 myTimer を即時オーバーレイ（0ms反映）
   const liveByStudentId = useMemo(() => {
     const map = new Map<string, LiveMemberComputed>();
     if (!isLiveEligible || !currentData) return map;
@@ -642,8 +649,39 @@ function RankingView({
         liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
       });
     }
+    const meMember = currentData.members.find(
+      (m) => m.isMe || (currentStudentId && m.studentId === currentStudentId)
+    );
+    if (meMember) {
+      if (myTimer) {
+        const liveElapsedSec =
+          myTimer.status === 'running' && estimatedServerNowMs > 0
+            ? computeInterpolatedSec(myTimer, estimatedServerNowMs)
+            : myTimer.elapsedSec;
+        map.set(meMember.studentId, {
+          studentId: meMember.studentId,
+          displayName: meMember.displayName,
+          color: meMember.color,
+          icon: meMember.icon,
+          avatarUrl: meMember.avatarUrl || '',
+          isMe: true,
+          status: myTimer.status,
+          elapsedSec: myTimer.elapsedSec,
+          accumulatedSec: myTimer.accumulatedSec,
+          startedAt: myTimer.startedAt,
+          resumedAt: myTimer.resumedAt,
+          isStale: myTimer.isStale,
+          isCapped: myTimer.isCapped,
+          studyNote: myTimer.studyNote || '',
+          liveElapsedSec,
+          liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
+        });
+      } else if (liveLoaded) {
+        map.delete(meMember.studentId);
+      }
+    }
     return map;
-  }, [currentData, isLiveEligible, estimatedServerNowMs]);
+  }, [currentData, isLiveEligible, estimatedServerNowMs, myTimer, liveLoaded, currentStudentId]);
 
   const activeRunningCount = useMemo(() => {
     let count = 0;
@@ -733,6 +771,7 @@ function RankingView({
         color: m.color,
         icon: m.icon,
         avatarUrl: m.avatarUrl,
+        avatarConfig: m.isMe && myAvatarConfig !== undefined ? myAvatarConfig : m.avatarConfig,
         isMe: Boolean(m.isMe),
         status: live ? live.status : 'idle',
         liveElapsedSec: live ? live.liveElapsedSec : 0,
@@ -746,7 +785,7 @@ function RankingView({
         goalReached: m.hasScore && m.weekMinutes >= weeklyGoalMin,
       };
     });
-  }, [studyRoomStandings, weeklySourceData, liveByStudentId]);
+  }, [studyRoomStandings, weeklySourceData, liveByStudentId, myAvatarConfig]);
 
   // 同一期間内での順位変動フィードバック
   useEffect(() => {

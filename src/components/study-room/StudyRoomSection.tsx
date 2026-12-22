@@ -292,11 +292,31 @@ function StudyRoomSection({
   const [zoomCommand, setZoomCommand] = useState<ZoomCommand>({ seq: 0, action: 'reset' });
   const [activePresetIdx, setActivePresetIdx] = useState<number>(0);
   const [entryNoteDraft, setEntryNoteDraft] = useState('');
-  const [editingNote, setEditingNote] = useState(false);
   const [activeNoteDraft, setActiveNoteDraft] = useState('');
+  const [notePopoverOpen, setNotePopoverOpen] = useState(false);
   const [showAllLogs, setShowAllLogs] = useState(false);
-  const [showBubblePicker, setShowBubblePicker] = useState(false);
+  const dockContainerRef = useRef<HTMLDivElement | null>(null);
   const bubblePresets = ['集中中🔥', 'あと少し！', '英単語', '数学', 'テスト対策', 'ひと休み☕'];
+
+  useEffect(() => {
+    if (!notePopoverOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (dockContainerRef.current && !dockContainerRef.current.contains(e.target as Node)) {
+        setNotePopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setNotePopoverOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [notePopoverOpen]);
 
   // 没入モード：Fullscreen API / Escape / Wake Lock
   useEffect(() => {
@@ -520,12 +540,20 @@ function StudyRoomSection({
     setEnterTrigger((v) => v + 1);
     onStartLive?.(note || undefined);
     setEntryNoteDraft('');
+    setNotePopoverOpen(false);
   };
 
   const handleSaveActiveNote = () => {
     const cleaned = activeNoteDraft.replace(/[\r\n\t]+/g, ' ').trim();
     onUpdateLiveNote?.(Array.from(cleaned).slice(0, MAX_STUDY_NOTE_CHARS).join(''));
-    setEditingNote(false);
+    setNotePopoverOpen(false);
+  };
+
+  const toggleNotePopover = () => {
+    if (!notePopoverOpen && myTimer) {
+      setActiveNoteDraft(myTimer.studyNote || '');
+    }
+    setNotePopoverOpen((prev) => !prev);
   };
 
   // 全時間帯で背景から自然に浮き立つボーダレスHUDサーフェス（モバイルは不透明寄りで軽量描画）
@@ -570,8 +598,7 @@ function StudyRoomSection({
             showControls && myTimer && onUpdateLiveNote
               ? () => {
                   setActiveNoteDraft(myTimer.studyNote || '');
-                  setEditingNote(true);
-                  setShowBubblePicker(true);
+                  setNotePopoverOpen(true);
                 }
               : undefined
           }
@@ -816,10 +843,10 @@ function StudyRoomSection({
         </div>
       )}
 
-      {/* 右下：ズームコントロール（3D時のみ） */}
+      {/* 右中央：ズームコントロール（3D時のみ・下部ドック/付箋と干渉しない位置） */}
       {effective3D && (
         <div
-          className={`absolute right-3 sm:right-4 bottom-24 sm:bottom-20 z-20 flex flex-col gap-1.5 transition-opacity duration-500 ${
+          className={`absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5 transition-opacity duration-500 ${
             hudQuiet ? 'opacity-25 hover:opacity-100' : 'opacity-100'
           }`}
         >
@@ -853,10 +880,14 @@ function StudyRoomSection({
         </div>
       )}
 
-      {/* 左下：控えめな入退室ログ（デスクトップのみ） */}
+      {/* 左下：控えめな入退室ログ（デスクトップのみ・付箋ポップオーバー表示中は自動で退避） */}
       <div
-        className={`hidden md:block absolute left-4 bottom-20 z-20 max-w-[270px] transition-opacity duration-500 ${
-          hudQuiet ? 'opacity-20 hover:opacity-100' : 'opacity-100'
+        className={`hidden md:block absolute left-4 bottom-24 z-20 max-w-[270px] transition-opacity duration-300 ${
+          notePopoverOpen
+            ? 'opacity-0 pointer-events-none'
+            : hudQuiet
+              ? 'opacity-20 hover:opacity-100'
+              : 'opacity-100'
         }`}
       >
         <div className={`rounded-2xl px-3 py-2 sm:backdrop-blur-md ${surfaceClass}`}>
@@ -910,273 +941,328 @@ function StudyRoomSection({
         </div>
       </div>
 
-      {/* 下部中央：統合フローティングドック */}
+      {/* 下部中央：スリム固定高の操作ドック ＋ 分離された付箋ポップオーバー */}
       <div
         className={`pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-20 flex justify-center px-3 transition-opacity duration-500 ${
           hudQuiet ? 'opacity-45 hover:opacity-100' : 'opacity-100'
         }`}
       >
-        <div
-          className={`pointer-events-auto w-full max-w-2xl rounded-2xl px-3 py-2.5 sm:backdrop-blur-md ${surfaceClass}`}
-        >
-          {showControls && myTimer ? (
-            (() => {
-              const running = myTimer.status === 'running';
-              const startedLabel = formatJstClockTime(myTimer.startedAt);
-              return (
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="relative flex size-2.5 shrink-0" aria-hidden="true">
-                      {running && (
-                        <span className="live-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
-                      )}
-                      <span
-                        className={`relative inline-flex rounded-full size-2.5 ${
-                          running ? 'bg-emerald-500' : 'bg-amber-400'
-                        }`}
-                      />
-                    </span>
-                    <div className="min-w-0">
-                      <div className="flex items-baseline gap-2 font-numbers tabular-nums">
-                        <span className="text-base sm:text-lg font-extrabold leading-none">
-                          {formatTimerClock(myElapsedSec)}
-                        </span>
+        <div ref={dockContainerRef} className="pointer-events-auto relative w-full max-w-2xl">
+          {/* 付箋・ふきだし設定ポップオーバー（ドックの真上に独立表示して操作ボタンと干渉させない） */}
+          {showControls && notePopoverOpen && (
+            <div
+              role="dialog"
+              aria-label="ふきだし（付箋）の設定"
+              className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 w-[min(calc(100vw-1.5rem),26rem)] rounded-2xl p-3 sm:backdrop-blur-md z-30 ${surfaceClass}`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-extrabold">
+                  <MessageCircle size={13} className="text-amber-500 shrink-0" />
+                  <span>{myTimer ? 'いまのふきだし（付箋）' : '入室時のふきだし（任意）'}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <span className={`text-[10px] font-semibold font-numbers ${mutedTextClass}`}>
+                    {Array.from(myTimer ? activeNoteDraft : entryNoteDraft).length}/{MAX_STUDY_NOTE_CHARS}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNotePopoverOpen(false)}
+                    className={`grid size-6 place-items-center rounded-lg cursor-pointer transition-colors ${secondaryBtnClass}`}
+                    aria-label="ふきだしパネルを閉じる"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
+              </div>
+
+              <form
+                className="flex items-center gap-1.5"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (myTimer) {
+                    handleSaveActiveNote();
+                  } else {
+                    setNotePopoverOpen(false);
+                  }
+                }}
+              >
+                <input
+                  type="text"
+                  autoFocus
+                  maxLength={MAX_STUDY_NOTE_CHARS}
+                  value={myTimer ? activeNoteDraft : entryNoteDraft}
+                  onChange={(e) =>
+                    myTimer
+                      ? setActiveNoteDraft(e.target.value)
+                      : setEntryNoteDraft(e.target.value)
+                  }
+                  placeholder="例: 英単語 / 数学プリント / 集中中"
+                  aria-label="ひとことふきだし"
+                  className={`flex-1 min-w-0 px-3 py-1.5 rounded-xl text-xs focus:outline-none transition-colors ${inputClass}`}
+                />
+                {myTimer ? (
+                  <>
+                    <button
+                      type="submit"
+                      className="px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer hover:bg-blue-700 active:scale-95 transition-all shrink-0"
+                    >
+                      表示
+                    </button>
+                    {(myTimer.studyNote || activeNoteDraft) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onUpdateLiveNote?.('');
+                          setActiveNoteDraft('');
+                          setNotePopoverOpen(false);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 ${secondaryBtnClass}`}
+                      >
+                        消す
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer hover:bg-emerald-700 active:scale-95 transition-all shrink-0"
+                  >
+                    決定
+                  </button>
+                )}
+              </form>
+
+              <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {bubblePresets.map((presetText) => {
+                  const isActivePreset = myTimer
+                    ? activeNoteDraft === presetText || myTimer.studyNote === presetText
+                    : entryNoteDraft === presetText;
+                  return (
+                    <button
+                      key={presetText}
+                      type="button"
+                      onClick={() => {
+                        if (myTimer) {
+                          onUpdateLiveNote?.(presetText);
+                          setActiveNoteDraft(presetText);
+                          setNotePopoverOpen(false);
+                        } else {
+                          setEntryNoteDraft(presetText);
+                          setNotePopoverOpen(false);
+                        }
+                      }}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                        isActivePreset
+                          ? 'bg-amber-500 text-white'
+                          : secondaryBtnClass
+                      }`}
+                    >
+                      {presetText}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* スリム固定1行ドック */}
+          <div className={`w-full rounded-2xl px-2.5 sm:px-3 py-2 sm:backdrop-blur-md ${surfaceClass}`}>
+            {showControls && myTimer ? (
+              (() => {
+                const running = myTimer.status === 'running';
+                const startedLabel = formatJstClockTime(myTimer.startedAt);
+                return (
+                  <div className="flex items-center justify-between gap-2 min-h-[38px]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="relative flex size-2.5 shrink-0" aria-hidden="true">
+                        {running && (
+                          <span className="live-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
+                        )}
                         <span
-                          className={`text-[11px] font-bold ${
-                            running
-                              ? isDark
-                                ? 'text-emerald-300'
-                                : 'text-emerald-700'
-                              : isDark
-                                ? 'text-amber-300'
-                                : 'text-amber-700'
+                          className={`relative inline-flex rounded-full size-2.5 ${
+                            running ? 'bg-emerald-500' : 'bg-amber-400'
                           }`}
-                        >
-                          {running
-                            ? '勉強中'
-                            : myTimer.sourceApp === 'studyquest' && myTimer.phase === 'rest'
-                              ? '休憩中（Study Quest）'
-                              : '休憩スペース'}
-                        </span>
-                        {myTimer.sourceApp === 'studyquest' && (
+                        />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="flex items-baseline gap-1.5 font-numbers tabular-nums">
+                          <span className="text-sm sm:text-base font-extrabold leading-none">
+                            {formatTimerClock(myElapsedSec)}
+                          </span>
                           <span
-                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md shrink-0 ${
-                              isDark
-                                ? 'bg-emerald-500/20 text-emerald-300'
-                                : 'bg-emerald-50 text-emerald-700'
+                            className={`text-[10px] sm:text-[11px] font-bold truncate ${
+                              running
+                                ? isDark
+                                  ? 'text-emerald-300'
+                                  : 'text-emerald-700'
+                                : isDark
+                                  ? 'text-amber-300'
+                                  : 'text-amber-700'
                             }`}
                           >
-                            SQ連動
+                            {running
+                              ? '勉強中'
+                              : myTimer.sourceApp === 'studyquest' && myTimer.phase === 'rest'
+                                ? '休憩(SQ)'
+                                : '休憩中'}
                           </span>
+                          {myTimer.sourceApp === 'studyquest' && (
+                            <span
+                              className={`hidden sm:inline text-[9px] font-bold px-1 py-0.5 rounded shrink-0 ${
+                                isDark
+                                  ? 'bg-emerald-500/20 text-emerald-300'
+                                  : 'bg-emerald-50 text-emerald-700'
+                              }`}
+                            >
+                              SQ
+                            </span>
+                          )}
+                        </div>
+                        {startedLabel && (
+                          <p className={`hidden sm:block m-0 mt-0.5 text-[10px] font-medium truncate ${mutedTextClass}`}>
+                            {myTimer.studyNote ? `ふきだし: ${myTimer.studyNote}` : `${startedLabel}入室`}
+                          </p>
                         )}
                       </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
                       {onUpdateLiveNote && (
-                        editingNote ? (
-                          <div className="mt-1 space-y-1">
-                            <form
-                              className="flex items-center gap-1"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                handleSaveActiveNote();
-                                setShowBubblePicker(false);
-                              }}
-                            >
-                              <input
-                                type="text"
-                                autoFocus
-                                maxLength={MAX_STUDY_NOTE_CHARS}
-                                value={activeNoteDraft}
-                                onChange={(e) => setActiveNoteDraft(e.target.value)}
-                                placeholder="ひとことふきだし（例: 英単語）"
-                                className={`w-36 sm:w-44 px-2 py-0.5 rounded-md text-[11px] focus:outline-none ${inputClass}`}
-                              />
-                              <button
-                                type="submit"
-                                className="px-2 py-0.5 rounded-md bg-blue-600 text-white text-[10px] font-bold cursor-pointer hover:bg-blue-700"
-                              >
-                                表示
-                              </button>
-                              {myTimer.studyNote && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onUpdateLiveNote('');
-                                    setActiveNoteDraft('');
-                                    setEditingNote(false);
-                                    setShowBubblePicker(false);
-                                  }}
-                                  className={`px-1.5 py-0.5 rounded-md text-[10px] font-bold cursor-pointer ${secondaryBtnClass}`}
-                                  title="ふきだしを消す"
-                                >
-                                  消す
-                                </button>
-                              )}
-                            </form>
-                            {showBubblePicker && (
-                              <div className="flex flex-wrap gap-1">
-                                {bubblePresets.map((presetText) => (
-                                  <button
-                                    key={presetText}
-                                    type="button"
-                                    onClick={() => {
-                                      onUpdateLiveNote(presetText);
-                                      setActiveNoteDraft(presetText);
-                                      setEditingNote(false);
-                                      setShowBubblePicker(false);
-                                    }}
-                                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer transition-colors ${secondaryBtnClass}`}
-                                  >
-                                    {presetText}
-                                  </button>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setActiveNoteDraft(myTimer.studyNote || '');
-                              setEditingNote(true);
-                              setShowBubblePicker(true);
-                            }}
-                            className={`mt-0.5 inline-flex items-center gap-1 text-[10px] font-semibold cursor-pointer max-w-[190px] truncate ${
-                              isDark ? 'text-slate-300 hover:text-white' : 'text-slate-600 hover:text-slate-900'
-                            }`}
-                          >
-                            <MessageCircle size={10} className="shrink-0" />
-                            <span className="truncate">
-                              {myTimer.studyNote || `${startedLabel ? `${startedLabel}入室 · ` : ''}ふきだしを出す`}
-                            </span>
-                          </button>
-                        )
+                        <button
+                          type="button"
+                          onClick={toggleNotePopover}
+                          aria-expanded={notePopoverOpen}
+                          className={`relative inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                            notePopoverOpen
+                              ? 'bg-amber-500 text-white'
+                              : secondaryBtnClass
+                          }`}
+                          title={myTimer.studyNote ? `ふきだし編集: ${myTimer.studyNote}` : 'ふきだしを出す'}
+                          aria-label="ふきだしを編集"
+                        >
+                          <MessageCircle size={13} />
+                          <span className="hidden sm:inline max-w-[92px] truncate">
+                            {myTimer.studyNote || 'ふきだし'}
+                          </span>
+                          {myTimer.studyNote && !notePopoverOpen && (
+                            <span
+                              className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-slate-800"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </button>
                       )}
+                      {running
+                        ? onPauseLive && (
+                            <button
+                              type="button"
+                              disabled={liveBusy}
+                              onClick={onPauseLive}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass}`}
+                            >
+                              <Pause size={12} />
+                              <span>休憩</span>
+                            </button>
+                          )
+                        : !myTimer.isCapped &&
+                          onResumeLive && (
+                            <button
+                              type="button"
+                              disabled={liveBusy}
+                              onClick={onResumeLive}
+                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass}`}
+                            >
+                              <Play size={12} />
+                              <span>再開</span>
+                            </button>
+                          )}
+                      {onFinishLive && (
+                        <button
+                          type="button"
+                          disabled={liveBusy}
+                          onClick={onFinishLive}
+                          className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                        >
+                          <Check size={13} strokeWidth={2.5} />
+                          <span>退室</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={onOpenRaceSheet}
+                        className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                        title="クラスレース・順位表を開く"
+                      >
+                        <Trophy size={13} className="text-amber-500" />
+                        {myStanding?.hasScore && (
+                          <span className={`font-numbers text-[11px] font-extrabold ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>
+                            {myStanding.computedRank}位
+                          </span>
+                        )}
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0 ml-auto">
-                    {running
-                      ? onPauseLive && (
-                          <button
-                            type="button"
-                            disabled={liveBusy}
-                            onClick={onPauseLive}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass}`}
-                          >
-                            <Pause size={12} />
-                            <span>休憩</span>
-                          </button>
-                        )
-                      : !myTimer.isCapped &&
-                        onResumeLive && (
-                          <button
-                            type="button"
-                            disabled={liveBusy}
-                            onClick={onResumeLive}
-                            className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass}`}
-                          >
-                            <Play size={12} />
-                            <span>席に戻る</span>
-                          </button>
-                        )}
-                    {onFinishLive && (
+                );
+              })()
+            ) : (
+              <div className="flex items-center justify-between gap-2 min-h-[38px]">
+                {showControls ? (
+                  <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
+                    {onStartLive && (
                       <button
                         type="button"
                         disabled={liveBusy}
-                        onClick={onFinishLive}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-                      >
-                        <Check size={13} strokeWidth={2.5} />
-                        <span>退室</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={onOpenRaceSheet}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
-                      title="クラスレース・順位表を開く"
-                    >
-                      <Trophy size={13} className="text-amber-500" />
-                      <span className="hidden sm:inline">レース</span>
-                      {myStanding?.hasScore && (
-                        <span className={`font-numbers text-[11px] font-extrabold ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>
-                          {myStanding.computedRank}位
-                        </span>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              );
-            })()
-          ) : (
-            <div className="flex flex-wrap items-center gap-2">
-              {showControls ? (
-                <div className="flex-1 min-w-[200px] space-y-1.5">
-                  <form
-                    className="flex items-center gap-2"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleEnter();
-                    }}
-                  >
-                    <input
-                      type="text"
-                      maxLength={MAX_STUDY_NOTE_CHARS}
-                      value={entryNoteDraft}
-                      onChange={(e) => setEntryNoteDraft(e.target.value)}
-                      placeholder="ひとことふきだし（例: 集中中 / 英単語）"
-                      aria-label="ひとことふきだし"
-                      className={`flex-1 min-w-0 px-3 py-1.5 rounded-xl text-xs focus:outline-none transition-colors ${inputClass}`}
-                    />
-                    {onStartLive && (
-                      <button
-                        type="submit"
-                        disabled={liveBusy}
+                        onClick={handleEnter}
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0 shadow-sm"
                       >
                         <Play size={12} className="fill-current" />
                         <span>入室する</span>
                       </button>
                     )}
-                  </form>
-                  <div className="flex flex-wrap items-center gap-1">
-                    {bubblePresets.map((presetText) => (
-                      <button
-                        key={presetText}
-                        type="button"
-                        onClick={() => setEntryNoteDraft(presetText)}
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer transition-colors ${
-                          entryNoteDraft === presetText
-                            ? 'bg-amber-500 text-white'
+                    <button
+                      type="button"
+                      onClick={toggleNotePopover}
+                      aria-expanded={notePopoverOpen}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors min-w-0 flex-1 sm:flex-initial max-w-[220px] ${
+                        notePopoverOpen
+                          ? 'bg-amber-500 text-white'
+                          : entryNoteDraft
+                            ? isDark
+                              ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                              : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
                             : secondaryBtnClass
-                        }`}
-                      >
-                        {presetText}
-                      </button>
-                    ))}
+                      }`}
+                      title="入室時のふきだしを設定"
+                    >
+                      <MessageCircle size={13} className="shrink-0" />
+                      <span className="truncate">
+                        {entryNoteDraft || 'ふきだしを設定'}
+                      </span>
+                    </button>
                   </div>
-                </div>
-              ) : (
-                <span className={`text-xs font-semibold flex-1 ${mutedTextClass}`}>
-                  みんなの様子を見守っています
-                </span>
-              )}
-
-              <button
-                type="button"
-                onClick={onOpenRaceSheet}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 ${secondaryBtnClass}`}
-              >
-                <Trophy size={13} className="text-amber-500" />
-                <span>レース・順位</span>
-                {myStanding?.hasScore && (
-                  <span className={`font-numbers text-[11px] font-extrabold ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>
-                    {myStanding.computedRank}位
+                ) : (
+                  <span className={`text-xs font-semibold flex-1 truncate ${mutedTextClass}`}>
+                    みんなの様子を見守っています
                   </span>
                 )}
-              </button>
-            </div>
-          )}
+
+                <button
+                  type="button"
+                  onClick={onOpenRaceSheet}
+                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 ${secondaryBtnClass}`}
+                >
+                  <Trophy size={13} className="text-amber-500" />
+                  <span className="hidden sm:inline">レース・順位</span>
+                  <span className="sm:hidden">順位</span>
+                  {myStanding?.hasScore && (
+                    <span className={`font-numbers text-[11px] font-extrabold ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>
+                      {myStanding.computedRank}位
+                    </span>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </section>

@@ -14,6 +14,7 @@ import {
   LoaderCircle,
   Moon,
   PencilLine,
+  Shirt,
   Sun,
   Trash2,
   Trophy,
@@ -27,6 +28,17 @@ const ImageCropModal = dynamic(() => import('./ImageCropModal'), { ssr: false })
 import { formatDuration } from '../lib/format-duration';
 import { playAppSound } from './sounds';
 import type { SchoolLevel } from '../lib/subject-classifier';
+import VoxelAvatarPreview from './VoxelAvatarPreview';
+import {
+  AVATAR_HAIR_COLORS,
+  AVATAR_HAIR_STYLES,
+  AVATAR_OUTFIT_COLORS,
+  AVATAR_OUTFIT_STYLES,
+  AVATAR_SKIN_TONES,
+  describeAvatarConfig,
+  resolveAvatarConfig,
+  type VoxelAvatarConfig,
+} from '../lib/avatar-config';
 
 interface StudentProfile {
   id: string;
@@ -35,6 +47,7 @@ interface StudentProfile {
   color: string;
   icon: string;
   avatarUrl?: string;
+  avatarConfig?: VoxelAvatarConfig;
   rankingOptOut?: boolean;
   schoolLevel?: SchoolLevel;
   createdAt?: string;
@@ -80,7 +93,11 @@ export default function ProfileModal({
   onClose,
   onUpdated,
 }: ProfileModalProps) {
-  const [mode, setMode] = useState<'view' | 'edit' | 'password'>('view');
+  const [mode, setMode] = useState<'view' | 'edit' | 'password' | 'avatar'>('view');
+  const [avatarDraft, setAvatarDraft] = useState<VoxelAvatarConfig>(() =>
+    resolveAvatarConfig(student.avatarConfig, true, 0)
+  );
+  const [savingAvatar, setSavingAvatar] = useState(false);
   const [displayName, setDisplayName] = useState(student.displayName || student.name);
   const [color, setColor] = useState(student.color || STUDENT_COLOR_OPTIONS[0]);
   const [avatarUrl, setAvatarUrl] = useState(student.avatarUrl || '');
@@ -354,6 +371,7 @@ export default function ProfileModal({
     setDisplayName(student.displayName || student.name);
     setColor(student.color || STUDENT_COLOR_OPTIONS[0]);
     setAvatarUrl(student.avatarUrl || '');
+    setAvatarDraft(resolveAvatarConfig(student.avatarConfig, true, 0));
     setRankingOptOut(Boolean(student.rankingOptOut));
     setCurrentPassword('');
     setNewPassword('');
@@ -362,6 +380,67 @@ export default function ProfileModal({
     setShowNewPw(false);
     setError('');
     setMode('view');
+  };
+
+  const handleSaveAvatar = async () => {
+    setSavingAvatar(true);
+    setError('');
+    try {
+      const res = await fetch('/api/students', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-app-token': token,
+        },
+        body: JSON.stringify({
+          studentId: student.id,
+          avatarConfig: avatarDraft,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || 'キャラクター設定の保存に失敗しました');
+        return;
+      }
+      playAppSound('heart');
+      onUpdated({ avatarConfig: avatarDraft }, '自習室キャラクターを更新しました');
+      setMode('view');
+    } catch {
+      setError('通信エラーが発生しました');
+    } finally {
+      setSavingAvatar(false);
+    }
+  };
+
+  const handleResetAvatarDefault = async () => {
+    setSavingAvatar(true);
+    setError('');
+    try {
+      const res = await fetch('/api/students', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-app-token': token,
+        },
+        body: JSON.stringify({
+          studentId: student.id,
+          avatarConfig: null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setError(json.error || '初期化に失敗しました');
+        return;
+      }
+      playAppSound('unclasp');
+      setAvatarDraft(resolveAvatarConfig(undefined, true, 0));
+      onUpdated({ avatarConfig: undefined }, 'キャラクターを初期設定に戻しました');
+      setMode('view');
+    } catch {
+      setError('通信エラーが発生しました');
+    } finally {
+      setSavingAvatar(false);
+    }
   };
 
   const handleSavePassword = async (e: React.FormEvent) => {
@@ -699,6 +778,32 @@ export default function ProfileModal({
                 </div>
               </div>
 
+              {/* 自習室キャラクターデザイン */}
+              <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
+                    <Shirt size={15} />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="m-0 text-xs font-bold text-ink">自習室キャラクター</p>
+                    <p className="m-0 text-[11px] text-muted truncate">
+                      {describeAvatarConfig(student.avatarConfig)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setAvatarDraft(resolveAvatarConfig(student.avatarConfig, true, 0));
+                    setMode('avatar');
+                  }}
+                  className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink transition-all cursor-pointer shrink-0"
+                >
+                  デザイン
+                </button>
+              </div>
+
               {/* レースランキング表示 */}
               <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -890,6 +995,193 @@ export default function ProfileModal({
                     )}
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        ) : mode === 'avatar' ? (
+          /* 自習室キャラクターカスタマイズモード */
+          <div className="px-5 pt-3 pb-5 space-y-4">
+            <div className="text-center">
+              <h3 id="profile-modal-title" className="m-0 text-base font-extrabold text-ink">
+                自習室キャラクター
+              </h3>
+              <p className="m-0 mt-0.5 text-[11px] text-muted">
+                保存すると3D自習室の自分の姿にすぐ反映されます
+              </p>
+            </div>
+
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-line bg-card-subtle/60 py-3">
+              <VoxelAvatarPreview config={avatarDraft} size={108} />
+            </div>
+
+            <div className="space-y-3">
+              {/* 髪型 */}
+              <div>
+                <p className="m-0 text-[11px] font-bold text-muted mb-1.5">髪型</p>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {AVATAR_HAIR_STYLES.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setAvatarDraft((prev) => ({ ...prev, hairStyle: opt.value }))}
+                      className={`py-1.5 px-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer truncate ${
+                        avatarDraft.hairStyle === opt.value
+                          ? 'bg-primary text-white border-primary shadow-subtle'
+                          : 'bg-card border-line text-ink hover:border-primary/40'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 髪色 */}
+              <div>
+                <p className="m-0 text-[11px] font-bold text-muted mb-1.5">髪の色</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {AVATAR_HAIR_COLORS.map((c) => {
+                    const active = avatarDraft.hairColor.toUpperCase() === c.hex.toUpperCase();
+                    return (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        aria-label={`髪の色: ${c.label}`}
+                        onClick={() => setAvatarDraft((prev) => ({ ...prev, hairColor: c.hex }))}
+                        className={`size-8 rounded-full border-2 transition-transform cursor-pointer grid place-items-center ${
+                          active ? 'scale-110 border-primary ring-2 ring-primary/25' : 'border-white shadow-sm hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: c.hex }}
+                      >
+                        {active && <Check size={14} className="text-white drop-shadow" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 服装 */}
+              <div>
+                <p className="m-0 text-[11px] font-bold text-muted mb-1.5">服装</p>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {AVATAR_OUTFIT_STYLES.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => setAvatarDraft((prev) => ({ ...prev, outfitStyle: opt.value }))}
+                      className={`py-1.5 px-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer truncate ${
+                        avatarDraft.outfitStyle === opt.value
+                          ? 'bg-primary text-white border-primary shadow-subtle'
+                          : 'bg-card border-line text-ink hover:border-primary/40'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* 服の色 */}
+              <div>
+                <p className="m-0 text-[11px] font-bold text-muted mb-1.5">服の色</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {AVATAR_OUTFIT_COLORS.map((c) => {
+                    const active = avatarDraft.outfitColor.toUpperCase() === c.hex.toUpperCase();
+                    return (
+                      <button
+                        key={c.hex}
+                        type="button"
+                        aria-label={`服の色: ${c.label}`}
+                        onClick={() => setAvatarDraft((prev) => ({ ...prev, outfitColor: c.hex }))}
+                        className={`size-8 rounded-full border-2 transition-transform cursor-pointer grid place-items-center ${
+                          active ? 'scale-110 border-ink ring-2 ring-primary/25' : 'border-white shadow-sm hover:scale-105'
+                        }`}
+                        style={{ backgroundColor: c.hex }}
+                      >
+                        {active && <Check size={14} className="text-white drop-shadow" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 肌の色 & メガネ */}
+              <div className="flex items-center justify-between gap-3 pt-0.5">
+                <div>
+                  <p className="m-0 text-[11px] font-bold text-muted mb-1.5">肌の色</p>
+                  <div className="flex items-center gap-2">
+                    {AVATAR_SKIN_TONES.map((t) => {
+                      const active = avatarDraft.skinTone === t.value;
+                      return (
+                        <button
+                          key={t.value}
+                          type="button"
+                          aria-label={`肌の色: ${t.label}`}
+                          onClick={() => setAvatarDraft((prev) => ({ ...prev, skinTone: t.value }))}
+                          className={`size-8 rounded-full border-2 transition-transform cursor-pointer grid place-items-center ${
+                            active ? 'scale-110 border-primary ring-2 ring-primary/25' : 'border-line hover:scale-105'
+                          }`}
+                          style={{ backgroundColor: t.hex }}
+                        >
+                          {active && <Check size={14} className="text-slate-800" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="text-right">
+                  <p className="m-0 text-[11px] font-bold text-muted mb-1.5">メガネ</p>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={avatarDraft.glasses}
+                    onClick={() => setAvatarDraft((prev) => ({ ...prev, glasses: !prev.glasses }))}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                      avatarDraft.glasses
+                        ? 'bg-primary text-white border-primary'
+                        : 'bg-card border-line text-muted hover:text-ink'
+                    }`}
+                  >
+                    {avatarDraft.glasses ? 'あり' : 'なし'}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {error && (
+              <p className="text-xs font-semibold text-danger bg-danger/10 border border-danger/20 rounded-xl px-3 py-2">
+                {error}
+              </p>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-line/60">
+              <button
+                type="button"
+                disabled={savingAvatar}
+                onClick={() => void handleResetAvatarDefault()}
+                className="px-3 py-2 text-[11px] font-bold rounded-full border border-line text-muted hover:text-ink cursor-pointer disabled:opacity-50"
+              >
+                初期設定に戻す
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={resetEditDraft}
+                  disabled={savingAvatar}
+                  className="px-3.5 py-2 text-xs font-bold rounded-full border border-line text-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                >
+                  キャンセル
+                </button>
+                <button
+                  type="button"
+                  disabled={savingAvatar}
+                  onClick={() => void handleSaveAvatar()}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-full bg-primary text-white hover:bg-primary-hover active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
+                >
+                  {savingAvatar ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}
+                  <span>{savingAvatar ? '保存中…' : '保存する'}</span>
+                </button>
               </div>
             </div>
           </div>

@@ -1,3 +1,5 @@
+import type { VoxelAvatarConfig } from '../../lib/avatar-config';
+
 export type StudyRoomTimeMode =
   | 'dawn'     // 早朝 (05:00 - 06:59 / 日の出前後)
   | 'morning'  // 朝   (07:00 - 10:59)
@@ -168,12 +170,12 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     loungeLampBoost: 0.28,
     shelfWashBoost: 0.15,
     sunbeamColor: '#FFF6E0',
-    sunbeamOpacity: 0.14,
+    sunbeamOpacity: 0.11,
     particleColor: '#FFFFFF',
     particleOpacity: 0.48,
-    skyTop: '#5FA4E8',
-    skyMid: '#9CCAF5',
-    skyBottom: '#E0F2FF',
+    skyTop: '#4490DE',
+    skyMid: '#85C0F4',
+    skyBottom: '#CDE8FF',
     hasStars: false,
     hasMoon: false,
     hasSunDisc: true,
@@ -217,12 +219,12 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     loungeLampBoost: 0.25,
     shelfWashBoost: 0.12,
     sunbeamColor: '#FFF9EC',
-    sunbeamOpacity: 0.18,
+    sunbeamOpacity: 0.12,
     particleColor: '#FFFFFF',
     particleOpacity: 0.42,
-    skyTop: '#4A96DF',
-    skyMid: '#8CC4F5',
-    skyBottom: '#DCEEFF',
+    skyTop: '#347ED4',
+    skyMid: '#6FB4F2',
+    skyBottom: '#C2E2FF',
     hasStars: false,
     hasMoon: false,
     hasSunDisc: false,
@@ -395,6 +397,7 @@ export interface StudyRoomMember {
   color: string;
   icon: string;
   avatarUrl?: string;
+  avatarConfig?: VoxelAvatarConfig;
   isMe: boolean;
   status: 'idle' | 'running' | 'paused';
   liveElapsedSec: number;

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import StudentAvatar from '../StudentAvatar';
 import { formatTimerClock } from '../../hooks/useLiveTimer';
 import { formatDuration } from '../../lib/format-duration';
+import { serializeAvatarConfig } from '../../lib/avatar-config';
 import {
   buildArchitecturalTree,
   buildCantileverBalcony,
@@ -347,7 +348,10 @@ export default function StudyRoom3D({
   }, [enterTrigger]);
 
   const layoutKey = useMemo(
-    () => members.map((m) => `${m.studentId}:${m.isMe ? 1 : 0}`).join('|'),
+    () =>
+      members
+        .map((m) => `${m.studentId}:${m.isMe ? 1 : 0}:${serializeAvatarConfig(m.avatarConfig)}`)
+        .join('|'),
     [members]
   );
 
@@ -616,11 +620,13 @@ export default function StudyRoom3D({
       color: initPreset.sceneBg,
       roughness: 0.96,
       metalness: 0,
+      depthWrite: false,
     });
     const floorApron = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), apronMat);
     floorApron.rotation.x = -Math.PI / 2;
     floorApron.position.y = -0.44;
     floorApron.receiveShadow = false;
+    floorApron.renderOrder = -1;
     roomGroup.add(floorApron);
 
     // 細い建築グリッド線
@@ -981,6 +987,10 @@ export default function StudyRoom3D({
 
     const initExt = getExteriorColors(initPreset);
     const exteriorGroup = new THREE.Group();
+    const farSkyGroup = new THREE.Group();
+    const farTerrainGroup = new THREE.Group();
+    exteriorGroup.add(farSkyGroup);
+    exteriorGroup.add(farTerrainGroup);
     roomGroup.add(exteriorGroup);
 
     // 1) 空気感たっぷりの空シェーダー（3段グラデ＋地平線グロウ＋夜の淡い天の川）
@@ -1002,6 +1012,7 @@ export default function StudyRoom3D({
           uHorizonGlow: { value: new THREE.Color(getHorizonGlowHex(initPreset)) },
           uGlowPos: { value: new THREE.Vector2(0.48, 0.49) },
           uNightFactor: { value: initPreset.isDarkSurface ? 1.0 : 0.0 },
+          uElevationShift: { value: 0.0 },
           uOpacity: { value: 1.0 },
         },
         vertexShader: /* glsl */ `
@@ -1018,6 +1029,7 @@ export default function StudyRoom3D({
           uniform vec3 uHorizonGlow;
           uniform vec2 uGlowPos;
           uniform float uNightFactor;
+          uniform float uElevationShift;
           uniform float uOpacity;
           varying vec2 vUv;
 
@@ -1028,22 +1040,25 @@ export default function StudyRoom3D({
           }
 
           void main() {
-            // 窓開口の見える帯域（vUv.y = 0.44..0.58）にグラデーション・グロウ・天の川を最適化
-            vec3 col = vUv.y > 0.50
-              ? mix(uMid, uTop, smoothstep(0.50, 0.60, vUv.y))
-              : mix(uBottom, uMid, smoothstep(0.42, 0.50, vUv.y));
+            // カメラ仰角に応じた縦シフトで、俯瞰・目線どちらでも青空〜地平線を窓内に収める
+            float sy = clamp(vUv.y + uElevationShift, 0.0, 1.0);
+            vec3 col = sy > 0.50
+              ? mix(uMid, uTop, smoothstep(0.50, 0.60, sy))
+              : mix(uBottom, uMid, smoothstep(0.42, 0.50, sy));
 
             // 地平線付近の柔らかな大気グロウ
-            vec2 gDist = (vUv - uGlowPos) * vec2(1.4, 8.5);
+            vec2 gDist = (vec2(vUv.x, sy) - uGlowPos) * vec2(1.4, 8.5);
             float hGlow = exp(-dot(gDist, gDist) * 4.5);
-            col = mix(col, uHorizonGlow, hGlow * mix(0.42, 0.30, uNightFactor));
+            col = mix(col, uHorizonGlow, hGlow * mix(0.32, 0.28, uNightFactor));
 
             // 夜・深夜限定の淡く滑らかな斜めの天の川帯（ブロック状ノイズを完全除去）
-            float band = exp(-pow((vUv.y - (vUv.x * 0.12 + 0.47)) * 28.0, 2.0));
-            float wisp = 0.65 + 0.35 * sin(vUv.x * 34.0 + vUv.y * 42.0);
+            float band = exp(-pow((sy - (vUv.x * 0.12 + 0.47)) * 28.0, 2.0));
+            float wisp = 0.65 + 0.35 * sin(vUv.x * 34.0 + sy * 42.0);
             col += vec3(0.44, 0.58, 0.88) * band * wisp * uNightFactor * 0.24;
 
             gl_FragColor = vec4(col, uOpacity);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
           }
         `,
       })
@@ -1075,7 +1090,7 @@ export default function StudyRoom3D({
     );
     const extStars = new THREE.Points(starGeo, starMat);
     extStars.renderOrder = 12;
-    exteriorGroup.add(extStars);
+    farSkyGroup.add(extStars);
 
     const microStarCount = 150;
     const microStarPos = new Float32Array(microStarCount * 3);
@@ -1098,7 +1113,7 @@ export default function StudyRoom3D({
     );
     const extMicroStars = new THREE.Points(microStarGeo, microStarMat);
     extMicroStars.renderOrder = 12;
-    exteriorGroup.add(extMicroStars);
+    farSkyGroup.add(extMicroStars);
 
     // 静かな流れ星（約14秒に一度、晴れた夜空を斜めに横切る）
     const meteorPos = new Float32Array([0, 0, backWallZ - 3.8, -0.7, 0.35, backWallZ - 3.8]);
@@ -1115,7 +1130,7 @@ export default function StudyRoom3D({
     const extMeteor = new THREE.Line(meteorGeo, meteorMat);
     extMeteor.renderOrder = 12;
     extMeteor.visible = false;
-    exteriorGroup.add(extMeteor);
+    farSkyGroup.add(extMeteor);
 
     // 3) 本物の3D三日月＋2重ハロー（z = backWallZ - 3.5）
     const moonMat = makeStencilMat(
@@ -1159,7 +1174,7 @@ export default function StudyRoom3D({
     moonOuterHalo.position.z = -0.10;
     moonOuterHalo.renderOrder = 12;
     moonGroup.add(moonOuterHalo);
-    exteriorGroup.add(moonGroup);
+    farSkyGroup.add(moonGroup);
 
     // 4) 太陽ディスク＋ハロー（朝・夕方）
     const sunMat = makeStencilMat(
@@ -1189,7 +1204,7 @@ export default function StudyRoom3D({
     sunHalo.position.z = -0.05;
     sunHalo.renderOrder = 12;
     sunGroup.add(sunHalo);
-    exteriorGroup.add(sunGroup);
+    farSkyGroup.add(sunGroup);
 
     // 5) 上下に陰影を持つ立体ボリューム雲（2層6クラスター）
     const getCloudColors = (p: typeof initPreset) => {
@@ -1225,6 +1240,8 @@ export default function StudyRoom3D({
             float t = smoothstep(-0.65, 0.75, vNormalY.y);
             vec3 col = mix(uBottomColor, uTopColor, t);
             gl_FragColor = vec4(col, uOpacity);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
           }
         `,
       })
@@ -1255,7 +1272,7 @@ export default function StudyRoom3D({
         cg.add(puff);
       }
       cg.position.set(cs.x, cs.y, backWallZ + cs.z);
-      exteriorGroup.add(cg);
+      farSkyGroup.add(cg);
       cloudClusters.push({ group: cg, baseX: cs.x, speed: cs.spd });
     });
 
@@ -1303,6 +1320,8 @@ export default function StudyRoom3D({
               float rim = smoothstep(0.76, 1.0, hT);
               col = mix(col, uRimColor, rim * 0.62);
               gl_FragColor = vec4(col, uOpacity);
+              #include <tonemapping_fragment>
+              #include <colorspace_fragment>
             }
           `,
         })
@@ -1366,7 +1385,7 @@ export default function StudyRoom3D({
     ultraFarMountain.traverse((o) => {
       if (o instanceof THREE.Mesh) o.renderOrder = 13;
     });
-    exteriorGroup.add(ultraFarMountain);
+    farTerrainGroup.add(ultraFarMountain);
 
     const farMtnMat = createMountainShaderMat(initMtn.farBase, initMtn.farRim, initMtn.farMist, -0.55, 0.62, 1.0);
     const farMountain = buildMountainRidge(52, 0.02, 0.48, 1.4, farMtnMat);
@@ -1374,7 +1393,7 @@ export default function StudyRoom3D({
     farMountain.traverse((o) => {
       if (o instanceof THREE.Mesh) o.renderOrder = 14;
     });
-    exteriorGroup.add(farMountain);
+    farTerrainGroup.add(farMountain);
 
     const midMtnMat = createMountainShaderMat(initMtn.midBase, initMtn.midRim, initMtn.midMist, -0.75, 0.22, 1.0);
     const midMountain = buildMountainRidge(44, -0.22, 0.36, 4.1, midMtnMat);
@@ -1382,7 +1401,7 @@ export default function StudyRoom3D({
     midMountain.traverse((o) => {
       if (o instanceof THREE.Mesh) o.renderOrder = 15;
     });
-    exteriorGroup.add(midMountain);
+    farTerrainGroup.add(midMountain);
 
     // 7) 谷間をきらめく遠景の川・湖面
     const waterMat = makeStencilMat(
@@ -1413,6 +1432,8 @@ export default function StudyRoom3D({
             float glint = smoothstep(0.62, 0.95, ripple) * smoothstep(0.05, 0.5, vUv.y) * smoothstep(0.95, 0.5, vUv.y);
             vec3 col = mix(uWaterColor, uGlintColor, glint * 0.65);
             gl_FragColor = vec4(col, uOpacity);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
           }
         `,
       })
@@ -1549,16 +1570,13 @@ export default function StudyRoom3D({
     extSnow.renderOrder = 16;
     exteriorGroup.add(extSnow);
 
-    // 極薄ガラス反射パネル（ステンシル描画のあと renderOrder = 17）
-    const winGlassSheenMat = registerFadeMat(
-      backWallFadeMats,
-      new THREE.MeshBasicMaterial({
-        color: '#DCEBFA',
-        transparent: true,
-        opacity: 0.06,
-        depthWrite: false,
-      })
-    );
+    // 極薄ガラス反射パネル（ステンシル描画のあと renderOrder = 17・backWallFadeMats から除外して白化を防止）
+    const winGlassSheenMat = new THREE.MeshBasicMaterial({
+      color: '#DCEBFA',
+      transparent: true,
+      opacity: 0.05,
+      depthWrite: false,
+    });
     const winGlassSheen = new THREE.Mesh(new THREE.PlaneGeometry(winW, winH), winGlassSheenMat);
     winGlassSheen.position.set(winX, winY, 0.028);
     winGlassSheen.renderOrder = 17;
@@ -2283,32 +2301,7 @@ export default function StudyRoom3D({
     loungeGroup.add(loungeLampLight);
     loungeGroup.add(floorLampGroup);
 
-    // 6. 柔らかな円形グロー粒子（四角いピクセルゴミを解消）
-    const particleCount = 32;
-    const pPositions = new Float32Array(particleCount * 3);
-    const pSeeds = new Float32Array(particleCount);
-    for (let i = 0; i < particleCount; i += 1) {
-      pPositions[i * 3] = (Math.random() - 0.5) * (platformW - 1.4);
-      pPositions[i * 3 + 1] = 0.95 + Math.random() * 1.95;
-      pPositions[i * 3 + 2] = (Math.random() - 0.5) * (platformD - 1.4);
-      pSeeds[i] = Math.random() * Math.PI * 2;
-    }
-    const pGeo = new THREE.BufferGeometry();
-    pGeo.setAttribute('position', new THREE.BufferAttribute(pPositions, 3));
-    const pMat = new THREE.PointsMaterial({
-      color: initPreset.particleColor,
-      map: softParticleTex,
-      size: 0.11,
-      transparent: true,
-      opacity: initPreset.particleOpacity,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const dustPoints = new THREE.Points(pGeo, pMat);
-    dustPoints.renderOrder = 20;
-    roomGroup.add(dustPoints);
-
-    // 7. 各メンバーの席・個性小物・本の山・椅子・接地フィギュア
+    // 6. 各メンバーの席・個性小物・本の山・椅子・接地フィギュア（埃のように見える浮遊光点は撤去）
     const desks: DeskRuntime[] = [];
     const hitboxes: THREE.Mesh[] = [];
     const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
@@ -2467,7 +2460,13 @@ export default function StudyRoom3D({
       hitboxes.push(hitbox);
 
       // 関節可動式の建築ボクセルフィギュア（共有ジオメトリ＆ディテールマテリアル）
-      const rig = buildMiniatureAvatar(member.isMe, idx, skinCubeMat, sharedAvatarAssets);
+      const rig = buildMiniatureAvatar(
+        member.isMe,
+        idx,
+        skinCubeMat,
+        sharedAvatarAssets,
+        member.avatarConfig
+      );
       rig.group.visible = member.status !== 'idle';
       roomGroup.add(rig.group);
 
@@ -3066,6 +3065,8 @@ export default function StudyRoom3D({
       leftWallWasTrans = applyWallFade(leftWallFadeMats, leftWallOpacity, leftWallWasTrans);
       frontWallWasTrans = applyWallFade(frontWallFadeMats, frontWallOpacity, frontWallWasTrans);
       rightWallWasTrans = applyWallFade(rightWallFadeMats, rightWallOpacity, rightWallWasTrans);
+      winGlassSheenMat.opacity = 0.05 * backWallOpacity;
+      winGlassSheen.visible = backWallOpacity > 0.05;
       backWallGroup.visible = backWallOpacity > 0.04;
       leftWallGroup.visible = leftWallOpacity > 0.04;
       frontWallGroup.visible = frontWallOpacity > 0.04;
@@ -3078,8 +3079,16 @@ export default function StudyRoom3D({
 
       windowPortalMask.visible = backWallOpacity > 0.58;
       exteriorGroup.visible = extFade > 0.02;
-      // カメラ仰角に合わせて窓外の地平線高さを緩やかに補正し、俯瞰・接写のどちらでも街と月が映るようにする
-      exteriorGroup.position.y = clamp((elevation - 0.14) * -1.45, -0.78, 0.0);
+      // カメラ仰角・方位角に合わせて空・遠景山並み・街並みを層別にパララックス補正（俯瞰でも青空・山・街が見える）
+      const raySlopeY = clamp(
+        Math.tan(Math.max(0, elevation)) / Math.max(0.55, Math.abs(Math.cos(azimuth))),
+        0,
+        1.35
+      );
+      extSkyMat.uniforms.uElevationShift.value = clamp((raySlopeY * 4.4) / 32.0, 0, 0.22);
+      farSkyGroup.position.y = -clamp(raySlopeY * 2.1, 0, 2.5);
+      farTerrainGroup.position.y = -clamp(raySlopeY * 1.45, 0, 1.8);
+      exteriorGroup.position.y = -clamp(raySlopeY * 0.45, 0, 0.55);
       extSkyMat.uniforms.uTop.value.lerp(tmpColor.set(preset.skyTop), colorAlpha);
       extSkyMat.uniforms.uMid.value.lerp(tmpColor.set(preset.skyMid), colorAlpha);
       extSkyMat.uniforms.uBottom.value.lerp(tmpColor.set(preset.skyBottom), colorAlpha);
@@ -3364,18 +3373,6 @@ export default function StudyRoom3D({
       if (shelfWashLight) {
         shelfWashLight.intensity +=
           (preset.shelfWashBoost - shelfWashLight.intensity) * colorAlpha;
-      }
-
-      // 光の粒子
-      pMat.color.lerp(tmpColor.set(preset.particleColor), colorAlpha);
-      pMat.opacity += (preset.particleOpacity - pMat.opacity) * colorAlpha;
-      if (!prefersReducedMotion) {
-        const posAttr = pGeo.getAttribute('position') as THREE.BufferAttribute;
-        for (let i = 0; i < particleCount; i += 1) {
-          const y = posAttr.getY(i) + Math.sin(tSec * 0.7 + pSeeds[i]) * 0.0018;
-          posAttr.setY(i, y > 2.95 ? 0.92 : y < 0.88 ? 2.8 : y);
-        }
-        posAttr.needsUpdate = true;
       }
 
       // 休憩スペースの湯気（ビルボード状にカメラ方向へ向け、柔らかく上昇）

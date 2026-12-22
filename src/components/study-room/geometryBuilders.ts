@@ -1,4 +1,10 @@
 import * as THREE from 'three';
+import {
+  getOutfitAccentColor,
+  getSkinToneHex,
+  resolveAvatarConfig,
+  type VoxelAvatarConfig,
+} from '../../lib/avatar-config';
 
 function disposeObjectTreeLocal(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
@@ -350,16 +356,8 @@ export function buildVoxelPlant(
   return g;
 }
 
-const HAIR_COLORS = ['#2A303C', '#3E3028', '#4A3C31', '#232936', '#594436', '#332C2A'];
 const TROUSER_COLORS = ['#334155', '#475569', '#2E3A4D', '#3F4A59', '#3B4252'];
 const SHOE_COLORS = ['#1E293B', '#334155', '#3E342E', '#243044'];
-const CLASSMATE_TOP_COLORS = [
-  { main: '#059669', accent: '#047857' },
-  { main: '#0F766E', accent: '#115E59' },
-  { main: '#15803D', accent: '#166534' },
-  { main: '#0D9488', accent: '#0F766E' },
-  { main: '#3B6F63', accent: '#2D5950' },
-];
 
 export const STANDING_HIP_Y = 0.72;
 
@@ -442,20 +440,31 @@ function addVoxelBox(
 export function buildMiniatureAvatar(
   isMe: boolean,
   seedIndex: number,
-  skinMat: THREE.Material,
-  sharedAssets?: SharedAvatarAssets
+  defaultSkinMat: THREE.Material,
+  sharedAssets?: SharedAvatarAssets,
+  avatarConfig?: VoxelAvatarConfig
 ): VoxelAvatarRig {
   const assets = sharedAssets ?? createSharedAvatarAssets();
   const geo = assets.unitBoxGeo;
   const group = new THREE.Group();
 
-  const style = Math.abs(seedIndex) % 4;
-  const topPalette = isMe
-    ? { main: '#2563EB', accent: '#1D4ED8' }
-    : CLASSMATE_TOP_COLORS[Math.abs(seedIndex) % CLASSMATE_TOP_COLORS.length];
+  const resolved = resolveAvatarConfig(avatarConfig, isMe, seedIndex);
+  const outfitStyle = resolved.outfitStyle;
+  const hairStyle = resolved.hairStyle;
+  const skinMat =
+    resolved.skinTone === 'light'
+      ? defaultSkinMat
+      : new THREE.MeshStandardMaterial({
+          color: getSkinToneHex(resolved.skinTone),
+          roughness: 0.80,
+          metalness: 0.02,
+        });
 
-  const torsoMat = new THREE.MeshStandardMaterial({ color: topPalette.main, roughness: 0.72 });
-  const accentMat = new THREE.MeshStandardMaterial({ color: topPalette.accent, roughness: 0.64 });
+  const torsoMat = new THREE.MeshStandardMaterial({ color: resolved.outfitColor, roughness: 0.72 });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: getOutfitAccentColor(resolved.outfitColor),
+    roughness: 0.64,
+  });
   const trouserMat = new THREE.MeshStandardMaterial({
     color: TROUSER_COLORS[Math.abs(seedIndex) % TROUSER_COLORS.length],
     roughness: 0.84,
@@ -465,7 +474,7 @@ export function buildMiniatureAvatar(
     roughness: 0.66,
   });
   const hairMat = new THREE.MeshStandardMaterial({
-    color: HAIR_COLORS[Math.abs(seedIndex) % HAIR_COLORS.length],
+    color: resolved.hairColor,
     roughness: 0.78,
   });
 
@@ -511,18 +520,18 @@ export function buildMiniatureAvatar(
   addVoxelBox(torsoPivot, geo, torsoMat, 0.40, 0.07, 0.21, 0, 0.365, 0, false);
   addVoxelBox(torsoPivot, geo, assets.collarMat, 0.18, 0.05, 0.17, 0, 0.405, -0.005, false);
 
-  if (style === 0) {
+  if (outfitStyle === 0) {
     // パーカー（カンガルーポケット＋背面フード＋紐）
     addVoxelBox(torsoPivot, geo, accentMat, 0.22, 0.10, 0.024, 0, 0.10, -0.115, false);
     addVoxelBox(torsoPivot, geo, accentMat, 0.24, 0.10, 0.075, 0, 0.36, 0.12, false);
     addVoxelBox(torsoPivot, geo, assets.collarMat, 0.012, 0.09, 0.012, -0.042, 0.32, -0.116, false);
     addVoxelBox(torsoPivot, geo, assets.collarMat, 0.012, 0.09, 0.012, 0.042, 0.32, -0.116, false);
-  } else if (style === 1) {
+  } else if (outfitStyle === 1) {
     // カーディガン＋白シャツ前立て＋小ポケット
     addVoxelBox(torsoPivot, geo, assets.collarMat, 0.09, 0.34, 0.018, 0, 0.21, -0.108, false);
     addVoxelBox(torsoPivot, geo, accentMat, 0.075, 0.06, 0.016, -0.11, 0.11, -0.112, false);
     addVoxelBox(torsoPivot, geo, accentMat, 0.075, 0.06, 0.016, 0.11, 0.11, -0.112, false);
-  } else if (style === 2) {
+  } else if (outfitStyle === 2) {
     // クルーネックニット（胸ライン＋裾リブ）
     addVoxelBox(torsoPivot, geo, accentMat, 0.376, 0.065, 0.226, 0, 0.24, 0, false);
     addVoxelBox(torsoPivot, geo, accentMat, 0.376, 0.036, 0.226, 0, 0.038, 0, false);
@@ -553,8 +562,8 @@ export function buildMiniatureAvatar(
   addVoxelBox(headPivot, geo, assets.blushMat, 0.038, 0.020, 0.008, -0.084, 0.092, -0.134, false);
   addVoxelBox(headPivot, geo, assets.blushMat, 0.038, 0.020, 0.008, 0.084, 0.092, -0.134, false);
 
-  // style === 2 のメンバーはボクセル眼鏡
-  if (style === 2) {
+  // ボクセル眼鏡（髪型・服装と独立して ON/OFF 可能）
+  if (resolved.glasses) {
     for (const side of [-1, 1]) {
       const cx = side * 0.058;
       addVoxelBox(headPivot, geo, assets.glassesMat, 0.072, 0.012, 0.012, cx, 0.156, -0.142, false);
@@ -566,7 +575,7 @@ export function buildMiniatureAvatar(
   }
 
   let ponytailPivot: THREE.Group | null = null;
-  if (style === 0) {
+  if (hairStyle === 0) {
     // パート分けショート
     addVoxelBox(headPivot, geo, hairMat, 0.295, 0.075, 0.285, 0, 0.258, 0.008, true);
     addVoxelBox(headPivot, geo, hairMat, 0.175, 0.052, 0.036, -0.055, 0.222, -0.136, false);
@@ -574,14 +583,14 @@ export function buildMiniatureAvatar(
     addVoxelBox(headPivot, geo, hairMat, 0.292, 0.20, 0.075, 0, 0.148, 0.112, false);
     addVoxelBox(headPivot, geo, hairMat, 0.034, 0.12, 0.08, -0.138, 0.165, -0.055, false);
     addVoxelBox(headPivot, geo, hairMat, 0.034, 0.12, 0.08, 0.138, 0.165, -0.055, false);
-  } else if (style === 1) {
+  } else if (hairStyle === 1) {
     // ボブ／ミディアム
     addVoxelBox(headPivot, geo, hairMat, 0.302, 0.082, 0.295, 0, 0.256, 0.008, true);
     addVoxelBox(headPivot, geo, hairMat, 0.268, 0.048, 0.034, 0, 0.214, -0.136, false);
     addVoxelBox(headPivot, geo, hairMat, 0.296, 0.25, 0.085, 0, 0.125, 0.114, false);
     addVoxelBox(headPivot, geo, hairMat, 0.048, 0.23, 0.15, -0.142, 0.118, 0.015, false);
     addVoxelBox(headPivot, geo, hairMat, 0.048, 0.23, 0.15, 0.142, 0.118, 0.015, false);
-  } else if (style === 2) {
+  } else if (hairStyle === 2) {
     // ふんわりレイヤードショート
     addVoxelBox(headPivot, geo, hairMat, 0.298, 0.074, 0.288, 0, 0.254, 0.006, true);
     addVoxelBox(headPivot, geo, hairMat, 0.19, 0.042, 0.18, -0.025, 0.298, -0.01, false);

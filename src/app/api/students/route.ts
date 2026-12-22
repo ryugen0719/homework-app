@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import crypto from 'node:crypto';
+import { FieldValue } from 'firebase-admin/firestore';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
 import {
   authenticateOrQuota,
@@ -19,6 +20,7 @@ import {
 import { invalidateAuthCache, invalidateRankingCache } from '../../../lib/server-cache';
 import { syncBoardStudentMeta } from '../../../lib/board-server';
 import { isValidSchoolLevel } from '../../../lib/subject-classifier';
+import { sanitizeAvatarConfig } from '../../../lib/avatar-config';
 
 function respond(message: string, status: number) {
   return NextResponse.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -61,6 +63,7 @@ export async function GET(request: Request) {
       schoolLevel: isValidSchoolLevel(data.schoolLevel) ? data.schoolLevel : 'high_school',
       customSubjects: sanitizeCustomSubjects(data.customSubjects),
       pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
+      avatarConfig: sanitizeAvatarConfig(data.avatarConfig),
       createdAt: data.createdAt || '',
       updatedAt: data.updatedAt || '',
     };
@@ -165,6 +168,7 @@ export async function PUT(request: Request) {
       schoolLevel?: unknown;
       customSubjects?: unknown;
       pinnedSubjects?: unknown;
+      avatarConfig?: unknown;
       regenerateToken?: unknown;
     };
 
@@ -178,6 +182,19 @@ export async function PUT(request: Request) {
 
     const data = doc.data() || {};
     const updates: Partial<Student> = { updatedAt: new Date().toISOString() };
+    let clearAvatarConfig = false;
+
+    const handleAvatarConfigInput = () => {
+      if (body.avatarConfig === undefined) return true;
+      if (body.avatarConfig === null) {
+        clearAvatarConfig = true;
+        return true;
+      }
+      const sanitized = sanitizeAvatarConfig(body.avatarConfig);
+      if (!sanitized) return false;
+      updates.avatarConfig = sanitized;
+      return true;
+    };
 
     if (auth.role === 'teacher') {
       if (data.teacherId && data.teacherId !== auth.teacherId) return respond('権限がありません', 403);
@@ -198,6 +215,7 @@ export async function PUT(request: Request) {
       if (isValidSchoolLevel(body.schoolLevel)) updates.schoolLevel = body.schoolLevel;
       if (body.customSubjects !== undefined) updates.customSubjects = sanitizeCustomSubjects(body.customSubjects);
       if (body.pinnedSubjects !== undefined) updates.pinnedSubjects = sanitizePinnedSubjects(body.pinnedSubjects);
+      if (!handleAvatarConfigInput()) return respond('キャラクター設定が正しくありません', 400);
       if (body.regenerateToken === true) updates.token = crypto.randomBytes(32).toString('base64url');
     } else {
       // 生徒本人の場合: 自分の表示名・色・アイコン・アバター画像・オプトアウト・科目設定・パスワードを変更可能
@@ -212,6 +230,7 @@ export async function PUT(request: Request) {
       if (isValidSchoolLevel(body.schoolLevel)) updates.schoolLevel = body.schoolLevel;
       if (body.customSubjects !== undefined) updates.customSubjects = sanitizeCustomSubjects(body.customSubjects);
       if (body.pinnedSubjects !== undefined) updates.pinnedSubjects = sanitizePinnedSubjects(body.pinnedSubjects);
+      if (!handleAvatarConfigInput()) return respond('キャラクター設定が正しくありません', 400);
 
       if (typeof body.password === 'string' && body.password.trim()) {
         const nextPlain = body.password.trim();
@@ -242,7 +261,11 @@ export async function PUT(request: Request) {
       }
     }
 
-    await studentRef.set(updates, { merge: true });
+    const firestoreUpdates: Record<string, unknown> = { ...updates };
+    if (clearAvatarConfig) {
+      firestoreUpdates.avatarConfig = FieldValue.delete();
+    }
+    await studentRef.set(firestoreUpdates, { merge: true });
 
     if (updates.token !== undefined || updates.status === 'suspended') {
       invalidateAuthCache(targetStudentId);
@@ -300,7 +323,10 @@ export async function PUT(request: Request) {
       // ignore sync error
     }
 
-    const safeUpdates = { ...updates };
+    const safeUpdates: Record<string, unknown> = { ...updates };
+    if (clearAvatarConfig) {
+      safeUpdates.avatarConfig = null;
+    }
     delete safeUpdates.passwordHash;
     delete safeUpdates.passwordSalt;
     if (auth.role !== 'teacher') {
