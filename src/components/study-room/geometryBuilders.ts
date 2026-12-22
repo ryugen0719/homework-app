@@ -34,8 +34,53 @@ function disposeObjectTreeLocal(root: THREE.Object3D): void {
 }
 
 /**
- * 北欧アーキテクチャル・デスクランプ（全関節が隙間なく接続）
- * - 段付き円形ベース → ベースジョイント → 下アーム → 肘ジョイント → 上アーム → 手首ジョイント → ベルシェード → 電球
+ * 角に適度な丸み（面取り）を持つ軽量ソフトローポリ直方体ジオメトリ。
+ * - 中心原点 (0,0,0) 揃え
+ * - 薄い板でも反転しないようベベル半径を自動クランプ
+ */
+export function createSoftBoxGeometry(
+  w: number,
+  h: number,
+  d: number,
+  radius = 0.018
+): THREE.BufferGeometry {
+  const safeW = Math.max(0.01, w);
+  const safeH = Math.max(0.01, h);
+  const safeD = Math.max(0.01, d);
+  const bevel = Math.min(radius, safeW * 0.22, safeH * 0.22, safeD * 0.22);
+  const innerW = Math.max(0.002, safeW - bevel * 2);
+  const innerH = Math.max(0.002, safeH - bevel * 2);
+  const innerD = Math.max(0.002, safeD - bevel * 2);
+  const hw = innerW / 2;
+  const hh = innerH / 2;
+  const r = Math.min(bevel * 0.9, hw * 0.5, hh * 0.5);
+
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw + r, -hh);
+  shape.lineTo(hw - r, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  shape.lineTo(hw, hh - r);
+  shape.quadraticCurveTo(hw, hh, hw - r, hh);
+  shape.lineTo(-hw + r, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  shape.lineTo(-hw, -hh + r);
+  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: innerD,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelSegments: 2,
+    curveSegments: 2,
+  });
+  geo.center();
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * ソフトローポリ・デスクランプ（全関節が隙間なく接続・10〜12分割で造形統一）
  */
 export function buildDeskLamp(
   metalMat: THREE.Material,
@@ -44,109 +89,104 @@ export function buildDeskLamp(
 ): THREE.Group {
   const lamp = new THREE.Group();
 
-  // 段付き円形ベース
+  // 段付き円形ベース（ソフトローポリ）
   const baseBottom = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.105, 0.112, 0.022, 20),
+    new THREE.CylinderGeometry(0.102, 0.112, 0.026, 12),
     metalMat
   );
-  baseBottom.position.y = 0.011;
+  baseBottom.position.y = 0.013;
   baseBottom.castShadow = true;
   baseBottom.receiveShadow = true;
   lamp.add(baseBottom);
 
   const baseTop = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.068, 0.088, 0.016, 20),
+    new THREE.CylinderGeometry(0.062, 0.084, 0.018, 12),
     accentMat
   );
-  baseTop.position.y = 0.028;
+  baseTop.position.y = 0.032;
   baseTop.castShadow = true;
   lamp.add(baseTop);
 
   // 下部ピボット（ベース中央から少し奥へ傾ける）
   const basePivot = new THREE.Group();
-  basePivot.position.set(0, 0.036, 0);
-  basePivot.rotation.z = 0.22; // -X方向へ少し引く
+  basePivot.position.set(0, 0.04, 0);
+  basePivot.rotation.z = 0.22;
   lamp.add(basePivot);
 
   const lowerLen = 0.25;
   const lowerArm = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.013, 0.015, lowerLen, 10),
+    new THREE.CylinderGeometry(0.014, 0.016, lowerLen, 8),
     metalMat
   );
   lowerArm.position.y = lowerLen / 2;
   lowerArm.castShadow = true;
   basePivot.add(lowerArm);
 
-  // 肘ジョイント（精密な円盤＋軸）
+  // 肘ジョイント
   const elbowPivot = new THREE.Group();
   elbowPivot.position.set(0, lowerLen, 0);
-  elbowPivot.rotation.z = -1.04; // 手前・ノート方向へ自然に折り返す
+  elbowPivot.rotation.z = -1.04;
   elbowPivot.rotation.x = 0.28;
   basePivot.add(elbowPivot);
 
   const elbowJoint = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.026, 0.026, 0.026, 14),
+    new THREE.CylinderGeometry(0.026, 0.026, 0.028, 10),
     accentMat
   );
   elbowJoint.rotation.x = Math.PI / 2;
   elbowJoint.castShadow = true;
   elbowPivot.add(elbowJoint);
 
-  const upperLen = 0.27;
+  const upperLen = 0.26;
   const upperArm = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.011, 0.013, upperLen, 10),
+    new THREE.CylinderGeometry(0.012, 0.014, upperLen, 8),
     metalMat
   );
   upperArm.position.y = upperLen / 2;
   upperArm.castShadow = true;
   elbowPivot.add(upperArm);
 
-  // 手首ジョイント & ベル型シェード（ノート中央を向く）
+  // 手首ジョイント & 柔らかいベルシェード
   const headPivot = new THREE.Group();
   headPivot.position.set(0, upperLen, 0);
-  headPivot.rotation.z = 0.82; // 水平〜やや下向きに補正
+  headPivot.rotation.z = 0.82;
   headPivot.rotation.x = -0.14;
   elbowPivot.add(headPivot);
 
   const wristCap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.024, 0.032, 0.04, 14),
+    new THREE.CylinderGeometry(0.024, 0.034, 0.042, 10),
     accentMat
   );
-  wristCap.position.y = 0.0;
   wristCap.castShadow = true;
   headPivot.add(wristCap);
 
-  // ベルシェード本体
   const shadeOuter = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.034, 0.118, 0.115, 22, 1, false),
+    new THREE.CylinderGeometry(0.038, 0.12, 0.118, 12, 1, false),
     metalMat
   );
   shadeOuter.position.y = -0.068;
   shadeOuter.castShadow = true;
   headPivot.add(shadeOuter);
 
-  // シェード開口部の真鍮リム
   const shadeRim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.117, 0.0065, 8, 24),
+    new THREE.CylinderGeometry(0.118, 0.124, 0.014, 12),
     accentMat
   );
-  shadeRim.rotation.x = Math.PI / 2;
-  shadeRim.position.y = -0.125;
+  shadeRim.position.y = -0.124;
   headPivot.add(shadeRim);
 
-  // 内側のフロスト電球（シェードからほんのり覗く）
   const bulb = new THREE.Mesh(
-    new THREE.SphereGeometry(0.042, 14, 10),
+    new THREE.IcosahedronGeometry(0.04, 1),
     bulbMat
   );
-  bulb.position.y = -0.112;
+  bulb.position.y = -0.114;
   headPivot.add(bulb);
 
   return lamp;
 }
 
 /**
- * 北欧2層シェード・ペンダントライト（PH風・ビームにしっかり接続）
+ * 図書室ソフトローポリ・2層シェードペンダントライト（12分割・ビーム懸架）
  */
 export function buildPendantLamp(
   rodH: number,
@@ -157,68 +197,60 @@ export function buildPendantLamp(
 ): THREE.Group {
   const group = new THREE.Group();
 
-  // ビーム側の取り付けキャノピー
   const canopy = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.048, 0.036, 0.032, 14),
+    new THREE.CylinderGeometry(0.052, 0.038, 0.036, 10),
     metalMat
   );
-  canopy.position.y = rodH - 0.016;
+  canopy.position.y = rodH - 0.018;
   group.add(canopy);
 
-  // スリムな吊りコード/ロッド
   const rod = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.009, 0.009, rodH, 8),
+    new THREE.CylinderGeometry(0.01, 0.01, rodH, 8),
     metalMat
   );
   rod.position.y = rodH / 2;
   group.add(rod);
 
-  // ソケットキャップ＆真鍮リング
   const socketCap = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.034, 0.056, 0.075, 16),
+    new THREE.CylinderGeometry(0.036, 0.058, 0.075, 10),
     accentMat
   );
   socketCap.position.y = 0.095;
   group.add(socketCap);
 
-  // 上層ワイドシェード
   const upperShade = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.058, 0.28, 0.105, 24),
+    new THREE.CylinderGeometry(0.062, 0.275, 0.108, 12),
     shadeMat
   );
   upperShade.position.y = 0.025;
   group.add(upperShade);
 
-  // 下層リフレクターシェード（柔らかな2段シルエット）
   const lowerShade = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.11, 0.20, 0.055, 22),
+    new THREE.CylinderGeometry(0.115, 0.195, 0.054, 12),
     shadeMat
   );
-  lowerShade.position.y = -0.025;
+  lowerShade.position.y = -0.026;
   group.add(lowerShade);
 
-  // 上縁の控えめなトリムリング
   const rim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.278, 0.007, 8, 28),
+    new THREE.CylinderGeometry(0.276, 0.28, 0.014, 12),
     accentMat
   );
-  rim.rotation.x = Math.PI / 2;
-  rim.position.y = -0.027;
+  rim.position.y = -0.028;
   group.add(rim);
 
-  // 内側の温かいフロスト球
   const bulb = new THREE.Mesh(
-    new THREE.SphereGeometry(0.058, 14, 10),
+    new THREE.IcosahedronGeometry(0.055, 1),
     bulbMat
   );
-  bulb.position.y = -0.045;
+  bulb.position.y = -0.048;
   group.add(bulb);
 
   return group;
 }
 
 /**
- * 休憩スペース用・北欧フロアスタンドランプ（段付きベース＋真鍮リング＋ドラムシェード）
+ * 休憩スペース用・ソフトローポリフロアスタンドランプ（12分割・マット質感）
  */
 export function buildFloorLamp(
   metalMat: THREE.Material,
@@ -229,74 +261,67 @@ export function buildFloorLamp(
   const group = new THREE.Group();
 
   const baseBottom = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.18, 0.195, 0.032, 22),
+    new THREE.CylinderGeometry(0.175, 0.192, 0.036, 12),
     metalMat
   );
-  baseBottom.position.y = 0.016;
+  baseBottom.position.y = 0.018;
   baseBottom.castShadow = true;
   baseBottom.receiveShadow = true;
   group.add(baseBottom);
 
   const baseCollar = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.055, 0.08, 0.042, 16),
+    new THREE.CylinderGeometry(0.052, 0.078, 0.042, 10),
     accentMat
   );
-  baseCollar.position.y = 0.045;
+  baseCollar.position.y = 0.046;
   group.add(baseCollar);
 
   const pole = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.018, 0.021, 1.38, 12),
+    new THREE.CylinderGeometry(0.019, 0.022, 1.38, 8),
     metalMat
   );
   pole.position.y = 0.74;
   pole.castShadow = true;
   group.add(pole);
 
-  // 中間のアクセントリング
   const midRing = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.029, 0.029, 0.035, 14),
+    new THREE.CylinderGeometry(0.03, 0.03, 0.036, 10),
     accentMat
   );
   midRing.position.y = 1.06;
   group.add(midRing);
 
-  // シェード下部のソケットネック
   const neck = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.028, 0.028, 0.08, 12),
+    new THREE.CylinderGeometry(0.028, 0.028, 0.08, 10),
     accentMat
   );
   neck.position.y = 1.38;
   group.add(neck);
 
-  // ファブリック調ドラムシェード
   const shade = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.16, 0.23, 0.30, 24, 1, false),
+    new THREE.CylinderGeometry(0.16, 0.225, 0.29, 12, 1, false),
     shadeMat
   );
   shade.position.y = 1.52;
   shade.castShadow = true;
   group.add(shade);
 
-  // 上下の繊細なサテントリムリング
   const topRing = new THREE.Mesh(
-    new THREE.TorusGeometry(0.16, 0.008, 8, 24),
+    new THREE.CylinderGeometry(0.162, 0.166, 0.014, 12),
     accentMat
   );
-  topRing.rotation.x = Math.PI / 2;
-  topRing.position.y = 1.67;
+  topRing.position.y = 1.665;
   group.add(topRing);
 
   const botRing = new THREE.Mesh(
-    new THREE.TorusGeometry(0.23, 0.008, 8, 24),
+    new THREE.CylinderGeometry(0.224, 0.228, 0.014, 12),
     accentMat
   );
-  botRing.rotation.x = Math.PI / 2;
-  botRing.position.y = 1.37;
+  botRing.position.y = 1.375;
   group.add(botRing);
 
-  // 下から覗く温かい電球
   const bulb = new THREE.Mesh(
-    new THREE.SphereGeometry(0.055, 12, 10),
+    new THREE.IcosahedronGeometry(0.052, 1),
     bulbMat
   );
   bulb.position.y = 1.41;
@@ -306,7 +331,7 @@ export function buildFloorLamp(
 }
 
 /**
- * 葉を数段重ねたボクセル観葉植物
+ * ソフトローポリ観葉植物（硬い立方体を抑えた丸みある鉢＆多面体リーフ）
  */
 export function buildVoxelPlant(
   scale: number,
@@ -316,39 +341,40 @@ export function buildVoxelPlant(
   stemMat: THREE.Material
 ): THREE.Group {
   const g = new THREE.Group();
-  const pot = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.30, 0.36), potMat);
+  const pot = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.14, 0.30, 10), potMat);
   pot.position.y = 0.15;
   pot.castShadow = true;
   pot.receiveShadow = true;
   g.add(pot);
 
-  const rim = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.055, 0.42), potMat);
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.20, 0.055, 10), potMat);
   rim.position.y = 0.30;
   rim.castShadow = true;
   g.add(rim);
 
-  const soil = new THREE.Mesh(
-    new THREE.BoxGeometry(0.32, 0.03, 0.32),
-    stemMat
-  );
+  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.165, 0.024, 10), stemMat);
   soil.position.y = 0.315;
   g.add(soil);
 
-  const stem = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.38, 0.068), stemMat);
-  stem.position.y = 0.49;
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.036, 0.42, 7), stemMat);
+  stem.position.y = 0.50;
   stem.castShadow = true;
   g.add(stem);
 
-  const leafClusters: Array<[number, number, number, number, number, number, THREE.Material]> = [
-    [0, 0.64, 0, 0.36, 0.24, 0.36, leafMatA],
-    [-0.15, 0.58, 0.11, 0.21, 0.16, 0.21, leafMatB],
-    [0.15, 0.74, -0.07, 0.23, 0.19, 0.23, leafMatB],
-    [-0.06, 0.84, -0.10, 0.18, 0.17, 0.18, leafMatA],
-    [0.06, 0.90, 0.06, 0.19, 0.18, 0.19, leafMatA],
+  const leafGeoA = new THREE.DodecahedronGeometry(1, 0);
+  const leafGeoB = new THREE.IcosahedronGeometry(1, 0);
+  const leafClusters: Array<[number, number, number, number, number, number, number, THREE.Material, boolean]> = [
+    [0, 0.68, 0, 0.24, 0.19, 0.22, 0.2, leafMatA, true],
+    [-0.17, 0.60, 0.10, 0.15, 0.13, 0.15, -0.35, leafMatB, false],
+    [0.16, 0.74, -0.08, 0.17, 0.14, 0.16, 0.4, leafMatB, true],
+    [-0.08, 0.85, -0.09, 0.14, 0.13, 0.14, 0.15, leafMatA, false],
+    [0.08, 0.90, 0.07, 0.15, 0.13, 0.14, -0.25, leafMatA, true],
   ];
-  for (const [lx, ly, lz, lw, lh, ld, mat] of leafClusters) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(lw, lh, ld), mat);
+  for (const [lx, ly, lz, sx, sy, sz, rotY, mat, useDode] of leafClusters) {
+    const m = new THREE.Mesh(useDode ? leafGeoA : leafGeoB, mat);
     m.position.set(lx, ly, lz);
+    m.scale.set(sx, sy, sz);
+    m.rotation.set(rotY * 0.4, rotY, rotY * 0.25);
     m.castShadow = true;
     g.add(m);
   }
@@ -798,15 +824,15 @@ export function rebuildBookStack(
   if (count <= 0) return;
 
   const paperPalette = isDark
-    ? ['#E5ECF4', '#D7E0EC', '#EAEFF6']
-    : ['#FFFFFF', '#F8FAFC', '#F1F5F9'];
+    ? ['#EAE4D8', '#E2DACB', '#F0EBDD']
+    : ['#FAF6EE', '#F0EBDD', '#E8DFCE'];
   const bookPalette = isMe
     ? isDark
-      ? ['#4A8BFF', '#64748B', '#6086B8', '#94A3B8', '#3B6FD4']
-      : ['#2563EB', '#64748B', '#94A3B8', '#CBD5E1', '#3B82F6']
+      ? ['#6A8AA3', '#829E91', '#536C80', '#DCE8EF', '#9BB2C2']
+      : ['#536C80', '#7090A8', '#829E91', '#DCE8EF', '#9BB2C2']
     : isDark
-      ? ['#34D399', '#64748B', '#4F8A75', '#94A3B8', '#10B981']
-      : ['#008253', '#64748B', '#94A3B8', '#CBD5E1', '#10B981'];
+      ? ['#829E91', '#C48F65', '#6B8599', '#B87B6C', '#9BB2C2']
+      : ['#829E91', '#C48F65', '#536C80', '#B87B6C', '#DCE8EF'];
 
   // テーブル内側へしっかり収まる3つの山（中央寄りにゆったりレイアウト）
   const piles: Array<{ x: number; z: number; h: number }> = [
@@ -937,8 +963,8 @@ export function buildLowBookshelfDivider(
   const height = 0.86;
   const t = 0.038;
 
-  // 外枠（天板・底板・前後側板）
-  const top = new THREE.Mesh(new THREE.BoxGeometry(depthX, t, widthZ), woodMat);
+  // 外枠（ソフト面取り天板・底板・前後側板）
+  const top = new THREE.Mesh(createSoftBoxGeometry(depthX, t, widthZ, 0.014), woodMat);
   top.position.y = height - t / 2;
   top.castShadow = true;
   top.receiveShadow = true;
@@ -977,8 +1003,8 @@ export function buildLowBookshelfDivider(
   trimBar.position.y = 0.01;
   group.add(trimBar);
 
-  // 各グリッドにミニ洋書を配置（InstancedMesh で1ドローコール化）
-  const bookColors = ['#3B82F6', '#059669', '#64748B', '#D97706', '#94A3B8', '#CBD5E1'];
+  // 各グリッドにミニ洋書を配置（After School Library パレット・InstancedMesh で1ドローコール化）
+  const bookColors = ['#536C80', '#829E91', '#C48F65', '#DCE8EF', '#9BB2C2', '#B87B6C', '#E8DFCE'];
   const shelfYs = [t, height * 0.5 + t * 0.42];
   const cellCenters = [-widthZ / 3, 0, widthZ / 3];
   const bookEntries: Array<{ y: number; z: number; h: number; w: number; color: string }> = [];
@@ -1276,23 +1302,30 @@ export function buildSoloStudyBooths(
     group.add(div);
   }
 
-  // 通し天板デスク＋上部ミニ棚＋手元間接LEDライン
-  const deskTop = new THREE.Mesh(new THREE.BoxGeometry(totalW, 0.048, depth - 0.03), woodMat);
+  // 通し天板デスク（角丸面取り）＋上部ミニ棚＋手元間接LEDライン
+  const deskTop = new THREE.Mesh(createSoftBoxGeometry(totalW, 0.052, depth - 0.02, 0.014), woodMat);
   deskTop.position.set(0, deskY, -0.01);
   deskTop.castShadow = true;
   deskTop.receiveShadow = true;
   group.add(deskTop);
 
-  const upperShelf = new THREE.Mesh(new THREE.BoxGeometry(totalW, 0.034, 0.26), woodMat);
+  const upperShelf = new THREE.Mesh(createSoftBoxGeometry(totalW, 0.036, 0.26, 0.01), woodMat);
   upperShelf.position.set(0, shelfY, depth / 2 - 0.14);
   upperShelf.castShadow = true;
   group.add(upperShelf);
 
-  const notePageMat = registerMat(new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.9 }));
-  const stoolSeatMat = registerMat(new THREE.MeshStandardMaterial({ color: '#94A3B8', roughness: 0.85 }));
+  const notePageMat = registerMat(new THREE.MeshStandardMaterial({ color: '#FAF6EE', roughness: 0.92 }));
+  const pinboardMat = registerMat(new THREE.MeshStandardMaterial({ color: '#829E91', roughness: 0.92 }));
+  const stoolSeatMat = registerMat(new THREE.MeshStandardMaterial({ color: '#DCE8EF', roughness: 0.88 }));
+  const bookPalette = ['#536C80', '#829E91', '#C48F65'];
 
   for (let i = 0; i < count; i += 1) {
     const cx = -totalW / 2 + (i + 0.5) * unitW;
+
+    // 背面セージグリーン吸音ピンボード（集中ブースの図書室らしさ）
+    const pinboard = new THREE.Mesh(new THREE.BoxGeometry(unitW - 0.14, 0.34, 0.018), pinboardMat);
+    pinboard.position.set(cx, deskY + 0.22, depth / 2 - panelT - 0.008);
+    group.add(pinboard);
 
     // 棚下タスクLEDライン
     const led = new THREE.Mesh(new THREE.BoxGeometry(unitW - 0.22, 0.014, 0.028), ledMat);
@@ -1301,26 +1334,29 @@ export function buildSoloStudyBooths(
 
     // 控えめなノート＋ペン
     const nb = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.014, 0.22), notePageMat);
-    nb.position.set(cx - 0.04, deskY + 0.031, -0.02);
+    nb.position.set(cx - 0.04, deskY + 0.033, -0.02);
     group.add(nb);
 
-    // 棚上の小さな本スタック
-    const bookCol = i % 2 === 0 ? '#3B82F6' : '#059669';
-    const bMat = registerMat(new THREE.MeshStandardMaterial({ color: bookCol, roughness: 0.78 }));
+    // 棚上の小さな本スタック（統一パレット）
+    const bMat = registerMat(new THREE.MeshStandardMaterial({ color: bookPalette[i % bookPalette.length], roughness: 0.8 }));
     const sBook = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.16, 0.15), bMat);
-    sBook.position.set(cx - 0.30, shelfY + 0.097, depth / 2 - 0.14);
+    sBook.position.set(cx - 0.30, shelfY + 0.098, depth / 2 - 0.14);
     group.add(sBook);
 
-    // シンプルなスツール（室内側 -Z）
+    // メイン椅子とテイストを揃えた木製スツール（室内側 -Z）
     const stool = new THREE.Group();
     stool.position.set(cx + (i === 1 ? 0.08 : -0.04), 0, -0.46);
-    const sSeat = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.055, 16), stoolSeatMat);
-    sSeat.position.y = 0.46;
+    const sBase = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.038, 10), woodMat);
+    sBase.position.y = 0.445;
+    sBase.castShadow = true;
+    stool.add(sBase);
+    const sSeat = new THREE.Mesh(new THREE.CylinderGeometry(0.165, 0.168, 0.026, 10), stoolSeatMat);
+    sSeat.position.y = 0.474;
     sSeat.castShadow = true;
     stool.add(sSeat);
     for (let li = 0; li < 4; li += 1) {
       const ang = (li / 4) * Math.PI * 2 + Math.PI / 4;
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.013, 0.44, 6), frameMat);
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.013, 0.44, 6), frameMat);
       leg.position.set(Math.cos(ang) * 0.11, 0.22, Math.sin(ang) * 0.11);
       stool.add(leg);
     }
@@ -1330,8 +1366,13 @@ export function buildSoloStudyBooths(
   return group;
 }
 
+export interface EntranceDoorParts {
+  group: THREE.Group;
+  doorPivot: THREE.Group;
+}
+
 /**
- * 手前壁右寄りの「エントランスドア＋掲示板＋スリム木製ロッカー」
+ * 手前壁右寄りの「エントランスドア（開閉ピボット付き）＋掲示板＋スリム木製ロッカー」
  * - ローカル +Z が壁側、-Z が室内側
  */
 export function buildEntranceDoorCorner(
@@ -1340,7 +1381,7 @@ export function buildEntranceDoorCorner(
   glassMat: THREE.Material,
   trimMat: THREE.Material,
   registerMat: <T extends THREE.Material>(m: T) => T
-): THREE.Group {
+): EntranceDoorParts {
   const group = new THREE.Group();
   const doorW = 0.92;
   const doorH = 2.16;
@@ -1355,28 +1396,32 @@ export function buildEntranceDoorCorner(
     group.add(sideFrame);
   }
 
-  // 白木ドア本体＋縦長スリットすりガラス＋レバーハンドル
+  // 左蝶番基準の開閉ピボット（入退室時に室内側へスイング開閉）
+  const doorPivot = new THREE.Group();
+  doorPivot.position.set(-doorW / 2, 0, 0);
+  group.add(doorPivot);
+
   const doorLeaf = new THREE.Mesh(new THREE.BoxGeometry(doorW, doorH, 0.055), woodMat);
-  doorLeaf.position.set(0, doorH / 2, 0);
+  doorLeaf.position.set(doorW / 2, doorH / 2, 0);
   doorLeaf.castShadow = true;
   doorLeaf.receiveShadow = true;
-  group.add(doorLeaf);
+  doorPivot.add(doorLeaf);
 
   const glassSlit = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.32, 0.062), glassMat);
-  glassSlit.position.set(0.20, 1.24, 0);
-  group.add(glassSlit);
+  glassSlit.position.set(doorW / 2 + 0.20, 1.24, 0);
+  doorPivot.add(glassSlit);
 
   const handle = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.024, 0.055), frameMat);
-  handle.position.set(-0.30, 0.98, -0.04);
-  group.add(handle);
+  handle.position.set(doorW / 2 - 0.30, 0.98, -0.04);
+  doorPivot.add(handle);
 
-  // 左隣：ミニマル掲示板＋パステルメモカード3枚
-  const board = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.56, 0.032), trimMat);
+  // 左隣：ミニマル掲示板＋図書室パレットのメモカード3枚
+  const board = new THREE.Mesh(createSoftBoxGeometry(0.68, 0.56, 0.036, 0.012), trimMat);
   board.position.set(-0.92, 1.48, -0.015);
   group.add(board);
-  const memoColors = ['#FEF3C7', '#DBEAFE', '#D1FAE5'];
+  const memoColors = ['#F0EBDD', '#DCE8EF', '#D4E0DA'];
   memoColors.forEach((c, idx) => {
-    const memoMat = registerMat(new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 }));
+    const memoMat = registerMat(new THREE.MeshStandardMaterial({ color: c, roughness: 0.92 }));
     const memo = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.19, 0.012), memoMat);
     memo.position.set(-1.10 + idx * 0.18, 1.50 + (idx === 1 ? -0.04 : 0.03), -0.034);
     memo.rotation.z = (idx - 1) * 0.06;
@@ -1385,7 +1430,7 @@ export function buildEntranceDoorCorner(
 
   // 右隣：スリムな2段木製ロッカー
   const lockerX = 0.84;
-  const lockerBody = new THREE.Mesh(new THREE.BoxGeometry(0.46, 1.38, 0.36), woodMat);
+  const lockerBody = new THREE.Mesh(createSoftBoxGeometry(0.46, 1.38, 0.36, 0.016), woodMat);
   lockerBody.position.set(lockerX, 0.69, -0.18);
   lockerBody.castShadow = true;
   lockerBody.receiveShadow = true;
@@ -1399,7 +1444,7 @@ export function buildEntranceDoorCorner(
     group.add(knob);
   }
 
-  return group;
+  return { group, doorPivot };
 }
 
 /**

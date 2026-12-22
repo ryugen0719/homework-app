@@ -49,17 +49,17 @@ export function createBirchWoodTexture(): THREE.CanvasTexture {
   canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = '#F7F1E8';
+    ctx.fillStyle = '#FAF6EE';
     ctx.fillRect(0, 0, 512, 256);
 
-    // 淡い板剥ぎ（幅広の無垢集成材風）
+    // マットで柔らかな板剥ぎ（tableTop #E1D3B9 との乗算で上品な明るい木目を発色）
     const strips = 6;
     const stripH = 256 / strips;
     for (let i = 0; i < strips; i += 1) {
       const y = i * stripH;
-      const warm = 240 + ((i * 7) % 10);
-      const green = warm - 7 - ((i * 3) % 4);
-      const blue = green - 11 - ((i * 5) % 4);
+      const warm = 247 + ((i * 5) % 7);
+      const green = warm - 4 - ((i * 3) % 3);
+      const blue = green - 6 - ((i * 5) % 3);
       ctx.fillStyle = `rgb(${warm}, ${green}, ${blue})`;
       ctx.fillRect(0, y, 512, stripH);
 
@@ -281,6 +281,501 @@ export function createClockFaceTexture(): THREE.CanvasTexture {
     ctx.beginPath();
     ctx.arc(cx, cy, 3.5, 0, Math.PI * 2);
     ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export interface LibraryBulletinData {
+  groupName: string;
+  totalMinutes: number;
+  goalMinutes: number;
+  activeCount: number;
+  memberCount: number;
+}
+
+function formatBoardHours(totalMinutes: number): string {
+  const safe = Math.max(0, Math.floor(totalMinutes || 0));
+  const h = Math.floor(safe / 60);
+  const m = safe % 60;
+  if (h <= 0) return `${m}分`;
+  if (m === 0) return `${h}時間`;
+  return `${h}時間${m}分`;
+}
+
+function drawRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+export function drawLibraryBulletinCanvas(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  data: LibraryBulletinData
+): void {
+  // リネン・コルク下地
+  ctx.fillStyle = '#E8DEC8';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(83, 108, 128, 0.06)';
+  for (let y = 16; y < h; y += 16) {
+    for (let x = (y % 32 === 0 ? 8 : 16); x < w; x += 16) {
+      ctx.fillRect(x, y, 2, 2);
+    }
+  }
+
+  // 上部ヘッダー帯
+  ctx.fillStyle = '#536C80';
+  ctx.fillRect(0, 0, w, 56);
+  ctx.fillStyle = '#F0EBDD';
+  ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+  ctx.fillText('AFTER SCHOOL LIBRARY', 22, 25);
+  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+  const groupLabel = (data.groupName || 'クラス自習室').slice(0, 18);
+  ctx.fillText(groupLabel, 22, 46);
+
+  // 左メインカード：今週のクラス目標
+  ctx.save();
+  ctx.shadowColor = 'rgba(30, 41, 59, 0.12)';
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#FAF8F2';
+  drawRoundedRect(ctx, 20, 76, 304, 218, 14);
+  ctx.fill();
+  ctx.restore();
+
+  // ピン（左カード）
+  ctx.fillStyle = '#829E91';
+  ctx.beginPath();
+  ctx.arc(172, 92, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  const safeGoal = Math.max(60, Math.floor(data.goalMinutes || 120));
+  const safeTotal = Math.max(0, Math.floor(data.totalMinutes || 0));
+  const pct = Math.min(100, Math.round((safeTotal / safeGoal) * 100));
+
+  ctx.fillStyle = '#536C80';
+  ctx.font = 'bold 16px system-ui, -apple-system, sans-serif';
+  ctx.fillText('今週のクラス目標', 40, 128);
+
+  ctx.fillStyle = '#2C3E4D';
+  ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+  ctx.fillText(formatBoardHours(safeTotal), 40, 174);
+
+  ctx.fillStyle = '#6B7E8E';
+  ctx.font = '600 15px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`/ 目標 ${formatBoardHours(safeGoal)}`, 40, 202);
+
+  // 進捗バー
+  ctx.fillStyle = '#DCE8EF';
+  drawRoundedRect(ctx, 40, 224, 260, 22, 11);
+  ctx.fill();
+
+  if (pct > 0) {
+    ctx.fillStyle = '#829E91';
+    drawRoundedRect(ctx, 40, 224, Math.max(22, (260 * pct) / 100), 22, 11);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#536C80';
+  ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`達成率 ${pct}%`, 40, 272);
+
+  // 右メモカード：いま自習室（ペールブルー）
+  ctx.save();
+  ctx.shadowColor = 'rgba(30, 41, 59, 0.12)';
+  ctx.shadowBlur = 8;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = '#DCE8EF';
+  drawRoundedRect(ctx, 342, 86, 150, 198, 12);
+  ctx.fill();
+  ctx.restore();
+
+  // ピン（右カード）
+  ctx.fillStyle = '#536C80';
+  ctx.beginPath();
+  ctx.arc(417, 102, 7, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#536C80';
+  ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+  ctx.fillText('いま自習室', 360, 138);
+
+  ctx.fillStyle = '#2C3E4D';
+  ctx.font = 'bold 38px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`${data.activeCount}人`, 360, 188);
+
+  ctx.fillStyle = '#536C80';
+  ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+  ctx.fillText(`全${Math.max(1, data.memberCount)}人中`, 360, 214);
+
+  ctx.fillStyle = '#62798B';
+  ctx.font = '500 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('放課後みんなで', 360, 250);
+  ctx.fillText('コツコツ前進中', 360, 268);
+}
+
+export function createLibraryBulletinTexture(data: LibraryBulletinData): {
+  canvas: HTMLCanvasElement;
+  texture: THREE.CanvasTexture;
+} {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    drawLibraryBulletinCanvas(ctx, 512, 320, data);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return { canvas, texture };
+}
+
+export function updateLibraryBulletinTexture(
+  canvas: HTMLCanvasElement,
+  texture: THREE.CanvasTexture,
+  data: LibraryBulletinData
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  drawLibraryBulletinCanvas(ctx, canvas.width, canvas.height, data);
+  texture.needsUpdate = true;
+}
+
+/**
+ * シンプルな図書室ホワイトボード用テクスチャ（ドット方眼＋控えめなメモライン）
+ */
+export function createWhiteboardTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#FAF9F5';
+    ctx.fillRect(0, 0, 512, 320);
+
+    // 淡いドットグリッド
+    ctx.fillStyle = 'rgba(83, 108, 128, 0.14)';
+    for (let y = 24; y < 304; y += 22) {
+      for (let x = 24; x < 496; x += 22) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // タイトル見出し
+    ctx.fillStyle = '#536C80';
+    ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
+    ctx.fillText('今日の自習メモ', 28, 46);
+    ctx.strokeStyle = '#DCE8EF';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(28, 58);
+    ctx.lineTo(484, 58);
+    ctx.stroke();
+
+    // 左列：控えめなチェックリスト風ライン
+    for (let i = 0; i < 4; i += 1) {
+      const y = 92 + i * 48;
+      ctx.strokeStyle = i < 2 ? '#829E91' : '#9BB2C2';
+      ctx.lineWidth = 2.5;
+      drawRoundedRect(ctx, 32, y - 14, 18, 18, 4);
+      ctx.stroke();
+      if (i < 2) {
+        ctx.beginPath();
+        ctx.moveTo(36, y - 5);
+        ctx.lineTo(40, y - 1);
+        ctx.lineTo(47, y - 10);
+        ctx.stroke();
+      }
+      ctx.fillStyle = i < 2 ? 'rgba(83, 108, 128, 0.42)' : 'rgba(83, 108, 128, 0.25)';
+      drawRoundedRect(ctx, 64, y - 10, i % 2 === 0 ? 180 : 148, 9, 4);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(130, 158, 145, 0.22)';
+      drawRoundedRect(ctx, 64, y + 5, 92, 6, 3);
+      ctx.fill();
+    }
+
+    // 右列：淡いタイムスケジュールメモ
+    ctx.fillStyle = 'rgba(220, 232, 239, 0.55)';
+    drawRoundedRect(ctx, 294, 78, 190, 206, 12);
+    ctx.fill();
+    ctx.fillStyle = '#536C80';
+    ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText('リズムの目安', 314, 106);
+
+    const rows = ['50分 集中', '10分 休憩', '記録して終了'];
+    rows.forEach((label, idx) => {
+      const ry = 142 + idx * 44;
+      ctx.fillStyle = idx === 1 ? '#829E91' : '#536C80';
+      ctx.beginPath();
+      ctx.arc(320, ry - 4, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#405668';
+      ctx.font = '600 15px system-ui, -apple-system, sans-serif';
+      ctx.fillText(label, 336, ry);
+    });
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+export interface LibraryRaceBoardEntry {
+  studentId: string;
+  displayName: string;
+  color: string;
+  rank: number;
+  isTied?: boolean;
+  metricLabel: string;
+  progressRatio: number; // 0..1
+  isMe?: boolean;
+  status: 'idle' | 'running' | 'paused';
+  goalReached?: boolean;
+}
+
+export interface LibraryRaceBoardData {
+  title?: string;
+  periodLabel?: string;
+  goalLabel?: string;
+  goalRatio?: number; // 0..1
+  entries: LibraryRaceBoardEntry[];
+}
+
+export function drawRaceBoardCanvas(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  data: LibraryRaceBoardData
+): void {
+  // 下地（After School Library ホワイトボード調＋極薄ドット方眼）
+  ctx.fillStyle = '#FAF9F5';
+  ctx.fillRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(83, 108, 128, 0.11)';
+  for (let y = 68; y < h - 12; y += 22) {
+    for (let x = 20; x < w - 12; x += 22) {
+      ctx.beginPath();
+      ctx.arc(x, y, 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // 上部ヘッダー帯
+  ctx.fillStyle = '#536C80';
+  ctx.fillRect(0, 0, w, 54);
+  ctx.fillStyle = '#F0EBDD';
+  ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+  ctx.fillText('CLASS RACE', 20, 21);
+  ctx.font = 'bold 19px system-ui, -apple-system, sans-serif';
+  ctx.fillText((data.title || 'クラスレース').slice(0, 14), 20, 44);
+
+  // 右上：期間 / 目標ラベル
+  ctx.textAlign = 'right';
+  if (data.periodLabel) {
+    ctx.fillStyle = '#DCE8EF';
+    ctx.font = '600 12px system-ui, -apple-system, sans-serif';
+    ctx.fillText(data.periodLabel.slice(0, 16), w - 20, 22);
+  }
+  if (data.goalLabel) {
+    ctx.fillStyle = '#F0EBDD';
+    ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+    ctx.fillText(data.goalLabel.slice(0, 18), w - 20, 42);
+  }
+  ctx.textAlign = 'left';
+
+  const entries = data.entries.slice(0, 5);
+  if (entries.length === 0) {
+    ctx.fillStyle = '#6B7E8E';
+    ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('まだレース記録がありません', w / 2, h / 2 + 8);
+    ctx.font = '500 13px system-ui, -apple-system, sans-serif';
+    ctx.fillStyle = '#829E91';
+    ctx.fillText('勉強を記録するとここに順位が表示されます', w / 2, h / 2 + 34);
+    ctx.textAlign = 'left';
+    return;
+  }
+
+  const startY = 68;
+  const rowH = 44;
+  const rowGap = 5;
+  const padX = 16;
+  const trackX = 148;
+  const trackW = 266;
+
+  // ゴール縦破線
+  const goalRatio =
+    typeof data.goalRatio === 'number' && Number.isFinite(data.goalRatio)
+      ? Math.max(0.15, Math.min(1, data.goalRatio))
+      : 1;
+  const showGoalLine = goalRatio < 0.98;
+  if (showGoalLine) {
+    const gx = trackX + trackW * goalRatio;
+    ctx.save();
+    ctx.strokeStyle = '#C99A49';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(gx, startY - 2);
+    ctx.lineTo(gx, startY + entries.length * (rowH + rowGap) - rowGap + 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#B88635';
+    ctx.font = 'bold 10px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('GOAL', gx, startY - 5);
+    ctx.textAlign = 'left';
+    ctx.restore();
+  }
+
+  entries.forEach((entry, idx) => {
+    const y = startY + idx * (rowH + rowGap);
+    const cy = y + rowH / 2;
+
+    // レーン背景
+    ctx.fillStyle = entry.isMe ? 'rgba(220, 232, 239, 0.85)' : 'rgba(220, 232, 239, 0.36)';
+    drawRoundedRect(ctx, padX, y, w - padX * 2, rowH, 10);
+    ctx.fill();
+
+    if (entry.isMe) {
+      ctx.strokeStyle = '#536C80';
+      ctx.lineWidth = 2;
+      drawRoundedRect(ctx, padX, y, w - padX * 2, rowH, 10);
+      ctx.stroke();
+    }
+
+    // 順位バッジ
+    const badgeColor =
+      entry.rank === 1
+        ? '#D99B26'
+        : entry.rank === 2
+          ? '#6E8599'
+          : entry.rank === 3
+            ? '#B57B56'
+            : '#94A6B5';
+    ctx.fillStyle = badgeColor;
+    drawRoundedRect(ctx, padX + 8, cy - 13, 26, 26, 7);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(entry.rank), padX + 21, cy + 5);
+    ctx.textAlign = 'left';
+
+    // 名前＋アクティブ状態ドット
+    const nameMaxChars = 6;
+    const shortName = Array.from(entry.displayName || 'メンバー').slice(0, nameMaxChars).join('');
+    ctx.fillStyle = '#2C3E4D';
+    ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+    ctx.fillText(shortName, padX + 42, cy + 5);
+
+    if (entry.status === 'running' || entry.status === 'paused') {
+      ctx.fillStyle = entry.status === 'running' ? '#3E9B78' : '#D99B26';
+      ctx.beginPath();
+      ctx.arc(padX + 124, cy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // トラック溝
+    const barH = 12;
+    ctx.fillStyle = '#E6ECEF';
+    drawRoundedRect(ctx, trackX, cy - barH / 2, trackW, barH, barH / 2);
+    ctx.fill();
+
+    // 進捗バー
+    const ratio = Math.max(0, Math.min(1, Number.isFinite(entry.progressRatio) ? entry.progressRatio : 0));
+    const fillW = ratio > 0 ? Math.max(12, trackW * ratio) : 0;
+    const barColor = entry.goalReached ? '#829E91' : entry.isMe ? '#536C80' : entry.color || '#6E8EA8';
+    if (fillW > 0) {
+      ctx.fillStyle = barColor;
+      drawRoundedRect(ctx, trackX, cy - barH / 2, fillW, barH, barH / 2);
+      ctx.fill();
+
+      // ランナーマーカー
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(trackX + fillW, cy, 9.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = barColor;
+      ctx.beginPath();
+      ctx.arc(trackX + fillW, cy, 6.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 数値ラベル（右揃え）
+    ctx.fillStyle = entry.goalReached ? '#58786A' : '#2C3E4D';
+    ctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(entry.metricLabel.slice(0, 10), w - padX - 10, cy + 5);
+    ctx.textAlign = 'left';
+  });
+}
+
+export function createRaceBoardTexture(data: LibraryRaceBoardData): {
+  canvas: HTMLCanvasElement;
+  texture: THREE.CanvasTexture;
+} {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 320;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    drawRaceBoardCanvas(ctx, 512, 320, data);
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return { canvas, texture };
+}
+
+export function updateRaceBoardTexture(
+  canvas: HTMLCanvasElement,
+  texture: THREE.CanvasTexture,
+  data: LibraryRaceBoardData
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  drawRaceBoardCanvas(ctx, canvas.width, canvas.height, data);
+  texture.needsUpdate = true;
+}
+
+/**
+ * ジオラマ台座下の柔らかな接地シャドウテクスチャ（NormalBlending 用）
+ */
+export function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, size, size);
+    const grad = ctx.createRadialGradient(size / 2, size / 2, size * 0.14, size / 2, size / 2, size * 0.49);
+    grad.addColorStop(0, 'rgba(18, 28, 42, 0.46)');
+    grad.addColorStop(0.55, 'rgba(18, 28, 42, 0.22)');
+    grad.addColorStop(0.82, 'rgba(18, 28, 42, 0.06)');
+    grad.addColorStop(1, 'rgba(18, 28, 42, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

@@ -86,6 +86,7 @@ const RankingView = dynamic(() => import('./RankingView'), { ssr: false, loading
 const ChatView = dynamic(() => import('../components/ChatView'), { ssr: false, loading: TabLoadingFallback });
 const LoginView = dynamic(() => import('./LoginView'), { ssr: false, loading: TabLoadingFallback });
 const GoogleGateView = dynamic(() => import('../components/GoogleGateView'), { ssr: false, loading: TabLoadingFallback });
+const StudyRoomDemo = dynamic(() => import('../components/study-room/StudyRoomDemo'), { ssr: false, loading: TabLoadingFallback });
 const ProfileModal = dynamic(() => import('../components/ProfileModal'), { ssr: false });
 const ImageCropModal = dynamic(() => import('../components/ImageCropModal'), { ssr: false });
 const StudyComposerModal = dynamic(() => import('../components/StudyComposerModal'), { ssr: false });
@@ -1721,40 +1722,50 @@ export default function Home() {
           </button>
         </header>
 
-        <main className="py-6 sm:py-10">
+        <main className="py-6 sm:py-10 px-4">
           {gateState === 'checking' ? (
             <div className="min-h-[60vh] grid place-items-center">
               <LoaderCircle size={26} className="animate-spin text-primary" aria-label="読み込み中" />
             </div>
-          ) : gateState === 'locked' ? (
-            <GoogleGateView
-              onVerified={(email) => {
-                setGateEmail(email);
-                setGateState('open');
-              }}
-            />
           ) : (
-            <div className="space-y-4">
-              <LoginView
-                onLoginSuccess={handleLoginSuccess}
-                onGateRequired={() => {
-                  setGateEmail(null);
-                  setGateState('locked');
-                }}
-              />
-              {gateEmail && (
-                <p className="m-0 text-center text-xs text-muted">
-                  Google認証済み: <span className="font-mono">{gateEmail}</span>
-                  {' · '}
-                  <button
-                    type="button"
-                    onClick={() => void handleResetGoogleGate()}
-                    className="text-primary hover:underline font-semibold cursor-pointer"
-                  >
-                    アカウント切り替え
-                  </button>
-                </p>
-              )}
+            <div className="mx-auto grid w-full max-w-6xl grid-cols-1 lg:grid-cols-[minmax(0,440px)_minmax(0,1fr)] gap-6 lg:gap-8 items-start">
+              <div className="w-full min-w-0">
+                {gateState === 'locked' ? (
+                  <GoogleGateView
+                    onVerified={(email) => {
+                      setGateEmail(email);
+                      setGateState('open');
+                    }}
+                  />
+                ) : (
+                  <div className="space-y-4">
+                    <LoginView
+                      onLoginSuccess={handleLoginSuccess}
+                      onGateRequired={() => {
+                        setGateEmail(null);
+                        setGateState('locked');
+                      }}
+                    />
+                    {gateEmail && (
+                      <p className="m-0 text-center text-xs text-muted">
+                        Google認証済み: <span className="font-mono">{gateEmail}</span>
+                        {' · '}
+                        <button
+                          type="button"
+                          onClick={() => void handleResetGoogleGate()}
+                          className="text-primary hover:underline font-semibold cursor-pointer"
+                        >
+                          アカウント切り替え
+                        </button>
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div className="w-full min-w-0 lg:pt-8">
+                <StudyRoomDemo />
+              </div>
             </div>
           )}
         </main>

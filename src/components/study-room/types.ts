@@ -90,8 +90,8 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '早朝',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 84% 72% at 50% 42%, #DFD9E6 0%, #CCC5D8 58%, #B9B2C8 100%)',
-    sceneBg: '#D9D3E0',
+      'radial-gradient(ellipse 86% 74% at 50% 44%, #EAE4EC 0%, #D9D2E0 56%, #C5BDCE 100%)',
+    sceneBg: '#D9D2E0',
     hemiSky: '#FFF9F4',
     hemiGround: '#DFDCF0',
     hemiIntensity: 1.18,
@@ -99,27 +99,27 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     dirIntensity: 1.04,
     fillColor: '#D2E2F8',
     fillIntensity: 0.54,
-    floorTop: '#F8F4F0',
-    floorEdge: '#DAD3DE',
-    wallColor: '#FAF5F7',
-    wallTrim: '#E7DFE8',
-    studyRug: '#DFD9E6',
-    loungeRug: '#D8D1DF',
-    gridColor: '#C5BECE',
-    gridOpacity: 0.28,
-    tableTop: '#F7EFE3',
-    tableEdge: '#FFFFFF',
-    tableFrame: '#B8BFC9',
-    divider: '#DDD8E2',
-    sofa: '#AEB6C9',
-    cushion: '#D9DCE8',
-    coffeeTable: '#F4EFE8',
-    lampBoost: 1.15,
-    lampBulbBoost: 1.15,
-    lampPoolBoost: 0.34,
-    pendantGlow: 0.38,
-    loungeLampBoost: 0.72,
-    shelfWashBoost: 0.42,
+    floorTop: '#F3ECE0',
+    floorEdge: '#D2C8B6',
+    wallColor: '#F2EAE0',
+    wallTrim: '#E3DACB',
+    studyRug: '#D9E4EC',
+    loungeRug: '#D2DCD5',
+    gridColor: '#CCC2B2',
+    gridOpacity: 0.24,
+    tableTop: '#E4D5BB',
+    tableEdge: '#F0E7D7',
+    tableFrame: '#536C80',
+    divider: '#D8CEBC',
+    sofa: '#7D988C',
+    cushion: '#DCE8EF',
+    coffeeTable: '#E4D5BB',
+    lampBoost: 0.40,
+    lampBulbBoost: 0.68,
+    lampPoolBoost: 0.13,
+    pendantGlow: 0.28,
+    loungeLampBoost: 0.56,
+    shelfWashBoost: 0.34,
     sunbeamColor: '#FFD6B0',
     sunbeamOpacity: 0.16,
     particleColor: '#FFE8D2',
@@ -139,36 +139,36 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '朝',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 84% 72% at 50% 42%, #DEE8F2 0%, #C8D6E6 58%, #B4C5D9 100%)',
-    sceneBg: '#D8E3EC',
+      'radial-gradient(ellipse 86% 74% at 50% 44%, #E9EFF5 0%, #D5DFE9 56%, #BFCCDB 100%)',
+    sceneBg: '#D5DFE9',
     hemiSky: '#FFFFFF',
     hemiGround: '#C5D8EE',
-    hemiIntensity: 1.20,
+    hemiIntensity: 1.22,
     dirColor: '#FFF9EC',
-    dirIntensity: 1.08,
-    fillColor: '#C5DCF8',
-    fillIntensity: 0.46,
-    floorTop: '#EEF2F6',
-    floorEdge: '#C7D3E0',
-    wallColor: '#F3F7FB',
-    wallTrim: '#D0DCE8',
-    studyRug: '#DCE6F1',
-    loungeRug: '#D4E0EC',
-    gridColor: '#BDCAD8',
-    gridOpacity: 0.30,
-    tableTop: '#F6EDE0',
-    tableEdge: '#FFFFFF',
-    tableFrame: '#B4C0CE',
-    divider: '#D8E2EC',
-    sofa: '#AAB9CC',
-    cushion: '#D5E0EC',
-    coffeeTable: '#F4F2EE',
-    lampBoost: 0.62,
-    lampBulbBoost: 0.80,
-    lampPoolBoost: 0.18,
-    pendantGlow: 0.14,
-    loungeLampBoost: 0.28,
-    shelfWashBoost: 0.15,
+    dirIntensity: 1.06,
+    fillColor: '#CFE0F2',
+    fillIntensity: 0.48,
+    floorTop: '#EAE2D2',
+    floorEdge: '#C7BDA8',
+    wallColor: '#F0EBDD',
+    wallTrim: '#E2DAC6',
+    studyRug: '#DCE8EF',
+    loungeRug: '#D4E0DA',
+    gridColor: '#C9C0AF',
+    gridOpacity: 0.24,
+    tableTop: '#E1D3B9',
+    tableEdge: '#EFE6D5',
+    tableFrame: '#536C80',
+    divider: '#D6CCBA',
+    sofa: '#829E91',
+    cushion: '#DCE8EF',
+    coffeeTable: '#E1D3B9',
+    lampBoost: 0.22,
+    lampBulbBoost: 0.48,
+    lampPoolBoost: 0.08,
+    pendantGlow: 0.12,
+    loungeLampBoost: 0.24,
+    shelfWashBoost: 0.12,
     sunbeamColor: '#FFF6E0',
     sunbeamOpacity: 0.11,
     particleColor: '#FFFFFF',
@@ -188,36 +188,36 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '昼',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 84% 72% at 50% 42%, #DCE3EC 0%, #C6D1DF 58%, #B2C0D1 100%)',
-    sceneBg: '#D4DDE8',
+      'radial-gradient(ellipse 86% 74% at 50% 44%, #E8EEF3 0%, #D3DCE6 56%, #BCC9D6 100%)',
+    sceneBg: '#D3DCE6',
     hemiSky: '#FFFFFF',
     hemiGround: '#CBD8E6',
-    hemiIntensity: 1.24,
+    hemiIntensity: 1.22,
     dirColor: '#FFFDF7',
-    dirIntensity: 1.12,
-    fillColor: '#CEE0F6',
+    dirIntensity: 1.06,
+    fillColor: '#D2E2F2',
     fillIntensity: 0.48,
-    floorTop: '#F0F3F6',
-    floorEdge: '#C8D3DF',
-    wallColor: '#F5F7FA',
-    wallTrim: '#D2DCE6',
-    studyRug: '#DCE4EE',
-    loungeRug: '#D5DEE8',
-    gridColor: '#C0CCD9',
-    gridOpacity: 0.30,
-    tableTop: '#F5ECE0',
-    tableEdge: '#FFFFFF',
-    tableFrame: '#B5C1CE',
-    divider: '#DCE3EB',
-    sofa: '#B0BCCB',
-    cushion: '#D8E0E9',
-    coffeeTable: '#F4F2EF',
-    lampBoost: 0.55,
-    lampBulbBoost: 0.78,
-    lampPoolBoost: 0.16,
-    pendantGlow: 0.12,
-    loungeLampBoost: 0.25,
-    shelfWashBoost: 0.12,
+    floorTop: '#EAE2D2',
+    floorEdge: '#C7BDA8',
+    wallColor: '#F0EBDD',
+    wallTrim: '#E2DAC6',
+    studyRug: '#DCE8EF',
+    loungeRug: '#D4E0DA',
+    gridColor: '#C9C0AF',
+    gridOpacity: 0.24,
+    tableTop: '#E1D3B9',
+    tableEdge: '#EFE6D5',
+    tableFrame: '#536C80',
+    divider: '#D6CCBA',
+    sofa: '#829E91',
+    cushion: '#DCE8EF',
+    coffeeTable: '#E1D3B9',
+    lampBoost: 0.18,
+    lampBulbBoost: 0.44,
+    lampPoolBoost: 0.07,
+    pendantGlow: 0.10,
+    loungeLampBoost: 0.20,
+    shelfWashBoost: 0.10,
     sunbeamColor: '#FFF9EC',
     sunbeamOpacity: 0.12,
     particleColor: '#FFFFFF',
@@ -237,8 +237,8 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '夕方',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 84% 72% at 52% 40%, #E5D1C0 0%, #D3BBA9 58%, #C0A597 100%)',
-    sceneBg: '#DEC9B8',
+      'radial-gradient(ellipse 86% 74% at 52% 42%, #EDE0D2 0%, #DAC7B6 56%, #C6B0A0 100%)',
+    sceneBg: '#DAC7B6',
     hemiSky: '#FFEFDC',
     hemiGround: '#DECBC2',
     hemiIntensity: 1.18,
@@ -246,27 +246,27 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     dirIntensity: 1.14,
     fillColor: '#C8D4EC',
     fillIntensity: 0.52,
-    floorTop: '#F7EFE7',
-    floorEdge: '#DBCBC0',
-    wallColor: '#FAF2EA',
-    wallTrim: '#E4D8CC',
-    studyRug: '#E1D3C6',
-    loungeRug: '#D9CABB',
-    gridColor: '#C5B5A6',
-    gridOpacity: 0.26,
-    tableTop: '#F2E4D1',
-    tableEdge: '#FFFBF5',
-    tableFrame: '#B8B0AA',
-    divider: '#DECFC2',
-    sofa: '#B2B5C0',
-    cushion: '#DDD7D0',
-    coffeeTable: '#F2EAE2',
-    lampBoost: 1.55,
-    lampBulbBoost: 1.38,
-    lampPoolBoost: 0.40,
-    pendantGlow: 0.62,
-    loungeLampBoost: 1.15,
-    shelfWashBoost: 0.72,
+    floorTop: '#EDE3D3',
+    floorEdge: '#CEC1AC',
+    wallColor: '#F3E8D8',
+    wallTrim: '#E2D5C1',
+    studyRug: '#D8E0E6',
+    loungeRug: '#D2DCD5',
+    gridColor: '#CBBFA9',
+    gridOpacity: 0.22,
+    tableTop: '#E5D2B5',
+    tableEdge: '#F0E4CE',
+    tableFrame: '#536C80',
+    divider: '#D9CBB3',
+    sofa: '#7D9488',
+    cushion: '#DCE8EF',
+    coffeeTable: '#E5D2B5',
+    lampBoost: 0.54,
+    lampBulbBoost: 0.78,
+    lampPoolBoost: 0.15,
+    pendantGlow: 0.46,
+    loungeLampBoost: 0.85,
+    shelfWashBoost: 0.52,
     sunbeamColor: '#FFC27A',
     sunbeamOpacity: 0.30,
     particleColor: '#FFD6A0',
@@ -286,36 +286,36 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '夜',
     isDarkSurface: true,
     backdropGradient:
-      'radial-gradient(ellipse 84% 72% at 50% 42%, #3E547A 0%, #2C3D5B 58%, #1E2B42 100%)',
-    sceneBg: '#2C3D5B',
+      'radial-gradient(ellipse 86% 74% at 50% 44%, #4D6480 0%, #3A4E68 56%, #2B3B52 100%)',
+    sceneBg: '#3A4E68',
     hemiSky: '#FFF3E0',
     hemiGround: '#9E968E',
-    hemiIntensity: 1.24,
+    hemiIntensity: 1.22,
     dirColor: '#FFF1DC',
-    dirIntensity: 0.94,
+    dirIntensity: 0.90,
     fillColor: '#C8D7EC',
-    fillIntensity: 0.52,
-    floorTop: '#D8CFC2',
-    floorEdge: '#5D6B80',
-    wallColor: '#E2DBD0',
-    wallTrim: '#EDE7DE',
-    studyRug: '#AEBACB',
-    loungeRug: '#B5C0CF',
-    gridColor: '#C7C1B8',
-    gridOpacity: 0.24,
-    tableTop: '#FAF0E2',
-    tableEdge: '#FFFFFF',
-    tableFrame: '#76859C',
-    divider: '#B8BFC9',
-    sofa: '#98A6BA',
-    cushion: '#CFD6E2',
-    coffeeTable: '#F2E5D5',
-    lampBoost: 3.10,
-    lampBulbBoost: 2.05,
-    lampPoolBoost: 0.42,
-    pendantGlow: 1.48,
-    loungeLampBoost: 2.95,
-    shelfWashBoost: 1.90,
+    fillIntensity: 0.50,
+    floorTop: '#DDD3C0',
+    floorEdge: '#536C80',
+    wallColor: '#E5DEC9',
+    wallTrim: '#D7CEB8',
+    studyRug: '#C7D6E0',
+    loungeRug: '#C2D1C9',
+    gridColor: '#C0B7A4',
+    gridOpacity: 0.22,
+    tableTop: '#E4D4B8',
+    tableEdge: '#EFE6D5',
+    tableFrame: '#4B6376',
+    divider: '#CFC4AF',
+    sofa: '#749184',
+    cushion: '#CFDDE6',
+    coffeeTable: '#E2D2B6',
+    lampBoost: 0.92,
+    lampBulbBoost: 0.96,
+    lampPoolBoost: 0.22,
+    pendantGlow: 0.98,
+    loungeLampBoost: 1.62,
+    shelfWashBoost: 1.12,
     sunbeamColor: '#B8D0F5',
     sunbeamOpacity: 0.055,
     particleColor: '#FFE8C7',
@@ -335,36 +335,36 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '深夜',
     isDarkSurface: true,
     backdropGradient:
-      'radial-gradient(ellipse 80% 70% at 50% 42%, #24334C 0%, #162032 58%, #0E1522 100%)',
-    sceneBg: '#162032',
+      'radial-gradient(ellipse 84% 72% at 50% 44%, #384D66 0%, #293A50 56%, #1E2C3E 100%)',
+    sceneBg: '#293A50',
     hemiSky: '#FFEED6',
     hemiGround: '#8E8882',
-    hemiIntensity: 1.15,
+    hemiIntensity: 1.14,
     dirColor: '#FFE9CE',
-    dirIntensity: 0.86,
+    dirIntensity: 0.84,
     fillColor: '#B8CAE6',
-    fillIntensity: 0.48,
-    floorTop: '#CCC4B8',
-    floorEdge: '#4F5D73',
-    wallColor: '#D6CFC5',
-    wallTrim: '#E4DFD6',
-    studyRug: '#A1AEC0',
-    loungeRug: '#A8B5C7',
-    gridColor: '#BCB6AD',
-    gridOpacity: 0.22,
-    tableTop: '#F5E9D9',
-    tableEdge: '#F0F4F8',
-    tableFrame: '#6C7B91',
-    divider: '#ADB5C0',
-    sofa: '#8E9DB2',
-    cushion: '#C4CCD9',
-    coffeeTable: '#EADBC8',
-    lampBoost: 3.20,
-    lampBulbBoost: 2.00,
-    lampPoolBoost: 0.42,
-    pendantGlow: 1.42,
-    loungeLampBoost: 3.00,
-    shelfWashBoost: 1.85,
+    fillIntensity: 0.46,
+    floorTop: '#D1C7B4',
+    floorEdge: '#465D70',
+    wallColor: '#DAD2BF',
+    wallTrim: '#CCC3AE',
+    studyRug: '#BACAD6',
+    loungeRug: '#B5C5BD',
+    gridColor: '#B6AD9B',
+    gridOpacity: 0.20,
+    tableTop: '#DECDA8',
+    tableEdge: '#EAE1D0',
+    tableFrame: '#465D70',
+    divider: '#C4B9A5',
+    sofa: '#6D8A7D',
+    cushion: '#C4D3DD',
+    coffeeTable: '#D8C8AC',
+    lampBoost: 1.00,
+    lampBulbBoost: 1.00,
+    lampPoolBoost: 0.24,
+    pendantGlow: 0.96,
+    loungeLampBoost: 1.68,
+    shelfWashBoost: 1.08,
     sunbeamColor: '#B7D0F8',
     sunbeamOpacity: 0.07,
     particleColor: '#E8EEF8',
@@ -381,7 +381,7 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
   },
 };
 
-export type StudyRoomEventType = 'enter' | 'pause' | 'resume' | 'leave';
+export type StudyRoomEventType = 'enter' | 'pause' | 'resume' | 'leave' | 'milestone';
 
 export interface StudyRoomEvent {
   id: string;
@@ -389,6 +389,105 @@ export interface StudyRoomEvent {
   displayName: string;
   type: StudyRoomEventType;
   at: string;
+  note?: string;
+  durationMinutes?: number;
+  milestoneMinutes?: number;
+}
+
+export interface StudyRoomActivityLine {
+  time: string;
+  headline: string;
+  detail?: string;
+  kind: StudyRoomEventType;
+}
+
+export function parseStudyNoteHeadline(note?: string): { primary: string; detail?: string } {
+  if (!note) return { primary: '' };
+  const cleaned = note.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  if (!cleaned) return { primary: '' };
+
+  const parts = cleaned
+    .split(/\s*[・·/／]\s*|\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (parts.length <= 1) {
+    return { primary: cleaned };
+  }
+  return {
+    primary: parts[0],
+    detail: parts.slice(1).join(' · '),
+  };
+}
+
+export function formatStudyRoomActivityLine(event: StudyRoomEvent): StudyRoomActivityLine {
+  let time = '';
+  const d = new Date(event.at);
+  if (!Number.isNaN(d.getTime())) {
+    try {
+      time = new Intl.DateTimeFormat('ja-JP', {
+        timeZone: 'Asia/Tokyo',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false,
+      }).format(d);
+    } catch {
+      time = '';
+    }
+  }
+
+  const name = event.displayName || 'メンバー';
+  switch (event.type) {
+    case 'enter': {
+      const parsed = parseStudyNoteHeadline(event.note);
+      if (parsed.primary) {
+        return {
+          time,
+          headline: `${name}が${parsed.primary}を開始`,
+          detail: parsed.detail,
+          kind: 'enter',
+        };
+      }
+      return {
+        time,
+        headline: `${name}が勉強を開始`,
+        kind: 'enter',
+      };
+    }
+    case 'pause':
+      return {
+        time,
+        headline: `${name}が休憩に入りました`,
+        kind: 'pause',
+      };
+    case 'resume': {
+      const cleaned = event.note?.trim();
+      return {
+        time,
+        headline: `${name}が勉強を再開`,
+        detail: cleaned || undefined,
+        kind: 'resume',
+      };
+    }
+    case 'milestone': {
+      const mins = Math.max(1, Math.floor(event.milestoneMinutes ?? 30));
+      return {
+        time,
+        headline: `${name}が${mins}分連続学習を達成`,
+        kind: 'milestone',
+      };
+    }
+    case 'leave': {
+      const mins = event.durationMinutes && event.durationMinutes > 0
+        ? Math.floor(event.durationMinutes)
+        : 0;
+      return {
+        time,
+        headline: `${name}が退室しました`,
+        detail: mins > 0 ? `合計${mins}分` : undefined,
+        kind: 'leave',
+      };
+    }
+  }
 }
 
 export interface StudyRoomMember {
@@ -642,30 +741,9 @@ export function getJstClockParts(): { hour: number; minute: number; label: strin
 }
 
 export function formatStudyRoomEventLine(event: StudyRoomEvent): { time: string; text: string } {
-  let time = '';
-  const d = new Date(event.at);
-  if (!Number.isNaN(d.getTime())) {
-    try {
-      time = new Intl.DateTimeFormat('ja-JP', {
-        timeZone: 'Asia/Tokyo',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).format(d);
-    } catch {
-      time = '';
-    }
-  }
-
-  const name = event.displayName || 'メンバー';
-  switch (event.type) {
-    case 'enter':
-      return { time, text: `${name}さんが入室しました` };
-    case 'pause':
-      return { time, text: `${name}さんが休憩スペースへ移動しました` };
-    case 'resume':
-      return { time, text: `${name}さんが席に戻りました` };
-    case 'leave':
-      return { time, text: `${name}さんが退室しました` };
-  }
+  const line = formatStudyRoomActivityLine(event);
+  return {
+    time: line.time,
+    text: line.detail ? `${line.headline}（${line.detail}）` : line.headline,
+  };
 }

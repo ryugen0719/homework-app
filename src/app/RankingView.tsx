@@ -36,6 +36,7 @@ const RaceFullscreenOverlay = dynamic(() => import('../components/RaceFullscreen
   ssr: false,
 });
 import type { StudyRoomEvent, StudyRoomMember } from '../components/study-room/types';
+import type { LibraryRaceBoardData } from '../components/study-room/textures';
 import type { VoxelAvatarConfig } from '../lib/avatar-config';
 import { playAppSound } from '../components/sounds';
 import { formatDuration } from '../lib/format-duration';
@@ -1013,6 +1014,28 @@ function RankingView({
     ? recentWeeks
     : recentWeeks.slice(0, INITIAL_HISTORY_COUNT);
 
+  const raceBoardData: LibraryRaceBoardData = {
+    title: 'クラスレース',
+    periodLabel: periodRangeText,
+    goalLabel: `目標 ${formatMetric(goalValue)}`,
+    goalRatio: scaleValue > 0 ? Math.min(1, goalValue / scaleValue) : 1,
+    entries: standings.slice(0, 5).map((m) => {
+      const live = liveByStudentId.get(m.studentId);
+      return {
+        studentId: m.studentId,
+        displayName: m.displayName,
+        color: m.color || '#6E8EA8',
+        rank: m.computedRank,
+        isTied: m.isTied,
+        metricLabel: formatMetric(m.metricValue),
+        progressRatio: scaleValue > 0 ? Math.min(1, m.metricValue / scaleValue) : 0,
+        isMe: Boolean(m.isMe),
+        status: live ? live.status : 'idle',
+        goalReached: m.hasScore && m.metricValue >= goalValue,
+      };
+    }),
+  };
+
   return (
     <div className="relative h-full w-full overflow-hidden">
       {/* メイン主役：画面全体の3Dボクセル自習室（2D軽量切替対応） */}
@@ -1032,6 +1055,12 @@ function RankingView({
             : null
         }
         serverEvents={studyRoomEvents}
+        weeklyGoalMinutes={
+          weeklySourceData?.group?.weeklyGoalMinutes ??
+          weeklySourceData?.currentUser?.weeklyGoalMinutes ??
+          120
+        }
+        raceBoardData={raceBoardData}
         showControls={showStudyRoomControls}
         paused={raceSheetOpen || fullscreenOpen}
         myTimer={myTimer}

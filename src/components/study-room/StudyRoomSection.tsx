@@ -40,9 +40,10 @@ import {
   type LiveTimerState,
 } from '../../hooks/useLiveTimer';
 import type { CameraPresetId, ZoomCommand } from './StudyRoom3D';
+import type { LibraryRaceBoardData } from './textures';
 import {
   computeBookStackCount,
-  formatStudyRoomEventLine,
+  formatStudyRoomActivityLine,
   getCurrentTimeModeJst,
   getJstClockParts,
   MAX_STUDY_NOTE_CHARS,
@@ -82,6 +83,8 @@ const StudyRoom2D = dynamic(() => import('./StudyRoom2D'), {
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string }> = [
   { id: 'overview', label: '俯瞰' },
+  { id: 'race', label: 'レース板' },
+  { id: 'board', label: '掲示板' },
   { id: 'table', label: '大机' },
   { id: 'lounge', label: 'ラウンジ' },
   { id: 'window', label: '窓辺' },
@@ -167,6 +170,11 @@ interface StudyRoomSectionProps {
     totalCount: number;
   } | null;
   serverEvents: StudyRoomEvent[];
+  weeklyGoalMinutes?: number;
+  raceBoardData?: LibraryRaceBoardData;
+  overrideTimeMode?: StudyRoomTimeMode;
+  isDemo?: boolean;
+  compact?: boolean;
   showControls: boolean;
   paused?: boolean;
   myTimer: LiveTimerState | null;
@@ -186,6 +194,11 @@ function StudyRoomSection({
   members,
   myStanding,
   serverEvents,
+  weeklyGoalMinutes = 120,
+  raceBoardData,
+  overrideTimeMode,
+  isDemo = false,
+  compact = false,
   showControls,
   paused = false,
   myTimer,
@@ -231,6 +244,7 @@ function StudyRoomSection({
   const [clockLabel, setClockLabel] = useState<string>(() => getJstClockParts().label);
 
   useEffect(() => {
+    if (isDemo) return;
     let active = true;
     const fetchWeather = async (force = false) => {
       if (!force && typeof document !== 'undefined' && document.visibilityState !== 'visible') {
@@ -266,7 +280,7 @@ function StudyRoomSection({
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [isDemo]);
 
   useEffect(() => {
     const syncClock = () => {
@@ -294,9 +308,31 @@ function StudyRoomSection({
   const [entryNoteDraft, setEntryNoteDraft] = useState('');
   const [activeNoteDraft, setActiveNoteDraft] = useState('');
   const [notePopoverOpen, setNotePopoverOpen] = useState(false);
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
   const [showAllLogs, setShowAllLogs] = useState(false);
   const dockContainerRef = useRef<HTMLDivElement | null>(null);
+  const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const bubblePresets = ['集中中🔥', 'あと少し！', '英単語', '数学', 'テスト対策', 'ひと休み☕'];
+
+  useEffect(() => {
+    if (!presetMenuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (presetMenuRef.current && !presetMenuRef.current.contains(e.target as Node)) {
+        setPresetMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPresetMenuOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [presetMenuOpen]);
 
   useEffect(() => {
     if (!notePopoverOpen) return;
@@ -391,31 +427,43 @@ function StudyRoomSection({
     };
   }, [immersiveMode, isMyRunning]);
 
-  // クライアント側で検知した入退室遷移を即時ログ反映
+  // クライアント側で検知した入退室遷移を付箋・計測時間付きで即時ログ反映
   const [localEvents, setLocalEvents] = useState<StudyRoomEvent[]>([]);
-  const prevStatusMapRef = useRef<Map<string, 'idle' | 'running' | 'paused'>>(new Map());
+  const prevSnapshotMapRef = useRef<
+    Map<string, { status: 'idle' | 'running' | 'paused'; studyNote: string; liveElapsedSec: number }>
+  >(new Map());
   const initializedStatusRef = useRef(false);
 
   useEffect(() => {
-    const prevMap = prevStatusMapRef.current;
-    const nextMap = new Map<string, 'idle' | 'running' | 'paused'>();
+    const prevMap = prevSnapshotMapRef.current;
+    const nextMap = new Map<
+      string,
+      { status: 'idle' | 'running' | 'paused'; studyNote: string; liveElapsedSec: number }
+    >();
     const detected: StudyRoomEvent[] = [];
     const nowIso = new Date().toISOString();
 
     for (const m of members) {
-      nextMap.set(m.studentId, m.status);
+      const note = m.studyNote || '';
+      nextMap.set(m.studentId, {
+        status: m.status,
+        studyNote: note,
+        liveElapsedSec: m.liveElapsedSec || 0,
+      });
       if (!initializedStatusRef.current) continue;
-      const prev = prevMap.get(m.studentId) ?? 'idle';
-      if (prev === m.status) continue;
-      if (prev === 'idle' && m.status === 'running') {
+      const prev = prevMap.get(m.studentId);
+      const prevStatus = prev?.status ?? 'idle';
+      if (prevStatus === m.status) continue;
+      if (prevStatus === 'idle' && m.status === 'running') {
         detected.push({
           id: `local-${m.studentId}-enter-${nowIso}`,
           studentId: m.studentId,
           displayName: m.displayName,
           type: 'enter',
           at: nowIso,
+          ...(note ? { note } : {}),
         });
-      } else if (prev === 'running' && m.status === 'paused') {
+      } else if (prevStatus === 'running' && m.status === 'paused') {
         detected.push({
           id: `local-${m.studentId}-pause-${nowIso}`,
           studentId: m.studentId,
@@ -423,31 +471,34 @@ function StudyRoomSection({
           type: 'pause',
           at: nowIso,
         });
-      } else if (prev === 'paused' && m.status === 'running') {
+      } else if (prevStatus === 'paused' && m.status === 'running') {
         detected.push({
           id: `local-${m.studentId}-resume-${nowIso}`,
           studentId: m.studentId,
           displayName: m.displayName,
           type: 'resume',
           at: nowIso,
+          ...(note ? { note } : {}),
         });
-      } else if (prev !== 'idle' && m.status === 'idle') {
+      } else if (prevStatus !== 'idle' && m.status === 'idle') {
+        const durMin = Math.floor((prev?.liveElapsedSec || 0) / 60);
         detected.push({
           id: `local-${m.studentId}-leave-${nowIso}`,
           studentId: m.studentId,
           displayName: m.displayName,
           type: 'leave',
           at: nowIso,
+          ...(durMin > 0 ? { durationMinutes: durMin } : {}),
         });
       }
     }
 
-    prevStatusMapRef.current = nextMap;
+    prevSnapshotMapRef.current = nextMap;
     initializedStatusRef.current = true;
 
     if (detected.length > 0) {
       const id = window.setTimeout(() => {
-        setLocalEvents((prev) => [...detected, ...prev].slice(0, 8));
+        setLocalEvents((prev) => [...detected, ...prev].slice(0, 10));
       }, 0);
       return () => window.clearTimeout(id);
     }
@@ -466,13 +517,19 @@ function StudyRoomSection({
     });
   };
 
+  const selectCameraPreset = (presetId: CameraPresetId) => {
+    const idx = CAMERA_PRESETS.findIndex((p) => p.id === presetId);
+    setActivePresetIdx(idx >= 0 ? idx : 0);
+    setFocusedStudentId(null);
+    setPresetMenuOpen(false);
+    setZoomCommand((prev) => ({ seq: prev.seq + 1, action: 'preset', preset: presetId }));
+  };
+
   const sendZoom = (action: 'in' | 'out' | 'reset') => {
     if (action === 'reset') {
       const nextIdx = (activePresetIdx + 1) % CAMERA_PRESETS.length;
       const nextPreset = CAMERA_PRESETS[nextIdx];
-      setActivePresetIdx(nextIdx);
-      setFocusedStudentId(null);
-      setZoomCommand((prev) => ({ seq: prev.seq + 1, action: 'preset', preset: nextPreset.id }));
+      selectCameraPreset(nextPreset.id);
       return;
     }
     setZoomCommand((prev) => ({ seq: prev.seq + 1, action }));
@@ -481,59 +538,141 @@ function StudyRoomSection({
   const runningCount = members.filter((m) => m.status === 'running').length;
   const pausedCount = members.filter((m) => m.status === 'paused').length;
   const effective3D = !webglUnsupported && !prefer2D;
-  const preset = TIME_PRESETS[timeMode];
+  const effectiveTimeMode = overrideTimeMode ?? timeMode;
+  const preset = TIME_PRESETS[effectiveTimeMode];
   const isDark = preset.isDarkSurface;
 
   const focusedMember = focusedStudentId
     ? members.find((m) => m.studentId === focusedStudentId) ?? null
     : null;
 
-  const activeMembersEventSig = members
-    .filter((m) => (m.status === 'running' || m.status === 'paused') && m.startedAt)
-    .map((m) => `${m.studentId}:${m.displayName}:${m.startedAt}`)
+  const boardSummary = useMemo(
+    () => ({
+      groupName,
+      totalMinutes: members.reduce((sum, m) => sum + (m.studyMinutes || 0), 0),
+      goalMinutes: Math.max(120, Math.round(weeklyGoalMinutes || 120) * Math.max(1, members.length)),
+      activeCount: runningCount + pausedCount,
+      memberCount: members.length,
+    }),
+    [groupName, members, weeklyGoalMinutes, runningCount, pausedCount]
+  );
+
+  const computedRaceBoard = useMemo<LibraryRaceBoardData>(() => {
+    if (raceBoardData) return raceBoardData;
+    const goalMin = Math.max(60, Math.round(weeklyGoalMinutes || 120));
+    const sorted = [...members].sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        b.studyPoints - a.studyPoints ||
+        b.studyMinutes - a.studyMinutes
+    );
+    const maxMin = Math.max(goalMin, ...sorted.map((m) => m.studyMinutes || 0));
+    return {
+      title: 'クラスレース',
+      periodLabel: periodLabel || '今週',
+      goalLabel: `目標 ${formatDuration(goalMin)}`,
+      goalRatio: Math.min(1, goalMin / maxMin),
+      entries: sorted.slice(0, 5).map((m) => ({
+        studentId: m.studentId,
+        displayName: m.displayName,
+        color: m.color || '#6E8EA8',
+        rank: m.rank,
+        isTied: m.isTied,
+        metricLabel: formatDuration(m.studyMinutes),
+        progressRatio: Math.min(1, (m.studyMinutes || 0) / maxMin),
+        isMe: m.isMe,
+        status: m.status,
+        goalReached: m.goalReached,
+      })),
+    };
+  }, [raceBoardData, members, weeklyGoalMinutes, periodLabel]);
+
+  const memberNotesSig = members
+    .map(
+      (m) =>
+        `${m.studentId}:${m.status}:${m.displayName}:${m.startedAt || ''}:${Math.floor(
+          (m.liveElapsedSec || 0) / 1800
+        )}:${m.studyNote || ''}`
+    )
     .join('|');
 
   const mergedEvents = useMemo(() => {
-    const all: StudyRoomEvent[] = [...localEvents, ...serverEvents];
-    if (activeMembersEventSig) {
-      for (const entry of activeMembersEventSig.split('|')) {
-        const firstColon = entry.indexOf(':');
-        const secondColon = entry.indexOf(':', firstColon + 1);
-        if (firstColon > 0 && secondColon > firstColon) {
-          const studentId = entry.slice(0, firstColon);
-          const displayName = entry.slice(firstColon + 1, secondColon);
-          const at = entry.slice(secondColon + 1);
-          all.push({
-            id: `active-${studentId}-${at}`,
-            studentId,
-            displayName,
-            type: 'enter',
-            at,
-          });
+    const memberById = new Map<string, StudyRoomMember>();
+    for (const m of members) memberById.set(m.studentId, m);
+
+    // サーバーイベントへ現在の付箋メモを補完（Firestore 構造変更なし）
+    const enrichedServer: StudyRoomEvent[] = serverEvents.map((ev) => {
+      if (ev.note || (ev.type !== 'enter' && ev.type !== 'resume')) return ev;
+      const m = memberById.get(ev.studentId);
+      if (!m || m.status === 'idle' || !m.studyNote) return ev;
+      return { ...ev, note: m.studyNote };
+    });
+
+    const all: StudyRoomEvent[] = [...enrichedServer, ...localEvents];
+
+    // 現在入室中メンバーの開始イベント＆30分刻み連続学習マイルストーンを合成
+    const milestones = [30, 60, 90, 120];
+    for (const m of members) {
+      if (m.status === 'idle' || !m.startedAt) continue;
+      const startedMs = Date.parse(m.startedAt);
+      all.push({
+        id: `active-${m.studentId}-${m.startedAt}`,
+        studentId: m.studentId,
+        displayName: m.displayName,
+        type: 'enter',
+        at: m.startedAt,
+        ...(m.studyNote ? { note: m.studyNote } : {}),
+      });
+      if (!Number.isNaN(startedMs) && m.liveElapsedSec >= 1800) {
+        for (const minMark of milestones) {
+          if (m.liveElapsedSec >= minMark * 60) {
+            const atMs = startedMs + minMark * 60_000;
+            all.push({
+              id: `milestone-${m.studentId}-${m.startedAt}-${minMark}`,
+              studentId: m.studentId,
+              displayName: m.displayName,
+              type: 'milestone',
+              at: new Date(atMs).toISOString(),
+              milestoneMinutes: minMark,
+            });
+          }
         }
       }
     }
+
     const deduped: StudyRoomEvent[] = [];
     for (const ev of all) {
       const evMs = Date.parse(ev.at);
+      const evTimeLabel = formatStudyRoomActivityLine(ev).time;
       const isDuplicate = deduped.some((existing) => {
         if (existing.id === ev.id) return true;
         if (existing.studentId !== ev.studentId || existing.type !== ev.type) return false;
+        if (ev.type === 'milestone') {
+          return existing.milestoneMinutes === ev.milestoneMinutes;
+        }
+        if (evTimeLabel && evTimeLabel === formatStudyRoomActivityLine(existing).time) {
+          const exMs = Date.parse(existing.at);
+          if (!Number.isNaN(evMs) && !Number.isNaN(exMs) && Math.abs(evMs - exMs) <= 120_000) {
+            return true;
+          }
+        }
         const exMs = Date.parse(existing.at);
         if (Number.isNaN(evMs) || Number.isNaN(exMs)) return false;
-        return Math.abs(evMs - exMs) <= 15_000;
+        return Math.abs(evMs - exMs) <= 90_000;
       });
       if (!isDuplicate) deduped.push(ev);
     }
+
     deduped.sort((a, b) => {
       const ta = Date.parse(a.at);
       const tb = Date.parse(b.at);
       return (Number.isNaN(tb) ? 0 : tb) - (Number.isNaN(ta) ? 0 : ta);
     });
-    return deduped.slice(0, 6);
-  }, [localEvents, serverEvents, activeMembersEventSig]);
+    return deduped.slice(0, 8);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [localEvents, serverEvents, memberNotesSig]);
 
-  const visibleEvents = showAllLogs ? mergedEvents : mergedEvents.slice(0, 2);
+  const visibleEvents = showAllLogs ? mergedEvents : mergedEvents.slice(0, 3);
 
   const handleEnter = () => {
     const note = entryNoteDraft.trim();
@@ -584,7 +723,7 @@ function StudyRoomSection({
       {effective3D ? (
         <StudyRoom3D
           members={members}
-          timeMode={timeMode}
+          timeMode={effectiveTimeMode}
           autoRotate={false}
           enterTrigger={enterTrigger}
           focusedStudentId={focusedStudentId}
@@ -593,7 +732,11 @@ function StudyRoomSection({
           enableDof={dofEnabled}
           dofLite={!isPc}
           paused={paused}
-          weather={weather}
+          compact={compact}
+          weather={isDemo ? null : weather}
+          boardSummary={boardSummary}
+          raceBoardData={computedRaceBoard}
+          onClickRaceBoard={onOpenRaceSheet}
           onClickMyBubble={
             showControls && myTimer && onUpdateLiveNote
               ? () => {
@@ -609,7 +752,7 @@ function StudyRoomSection({
       ) : (
         <StudyRoom2D
           members={members}
-          timeMode={timeMode}
+          timeMode={effectiveTimeMode}
           enterTrigger={enterTrigger}
           focusedStudentId={focusedStudentId}
           onSelectStudent={setFocusedStudentId}
@@ -618,13 +761,17 @@ function StudyRoomSection({
 
       {/* 上部フローティング HUD */}
       <div
-        className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 p-3 sm:p-4 transition-opacity duration-500 ${
+        className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 ${
+          compact ? 'p-2' : 'p-3 sm:p-4'
+        } transition-opacity duration-500 ${
           hudQuiet ? 'opacity-35 hover:opacity-100' : 'opacity-100'
         }`}
       >
         {/* 左上：ステータス・グループ名・読み取り専用時間帯 */}
         <div
-          className={`pointer-events-auto inline-flex flex-wrap items-center gap-2 rounded-2xl px-3 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}
+          className={`pointer-events-auto inline-flex flex-wrap items-center gap-1.5 sm:gap-2 rounded-2xl ${
+            compact ? 'px-2.5 py-1' : 'px-3 py-1.5'
+          } sm:backdrop-blur-md ${surfaceClass}`}
         >
           <span
             className={`size-2 rounded-full shrink-0 ${
@@ -633,17 +780,17 @@ function StudyRoomSection({
             style={runningCount > 0 ? { boxShadow: '0 0 8px rgba(245,158,11,0.65)' } : undefined}
             aria-hidden="true"
           />
-          <span className="text-xs sm:text-sm font-extrabold tracking-tight truncate max-w-[140px] sm:max-w-none">
+          <span className={`${compact ? 'text-[11px] max-w-[120px]' : 'text-xs sm:text-sm max-w-[140px] sm:max-w-none'} font-extrabold tracking-tight truncate`}>
             {groupName}
           </span>
-          <span className={`text-[11px] font-semibold font-numbers ${mutedTextClass}`}>
+          <span className={`${compact ? 'hidden sm:inline text-[10px]' : 'text-[11px]'} font-semibold font-numbers ${mutedTextClass}`}>
             {runningCount > 0
               ? `${runningCount}人が勉強中${pausedCount > 0 ? ` · 休憩${pausedCount}` : ''}`
               : pausedCount > 0
                 ? `${pausedCount}人が休憩中`
                 : '静かな時間'}
           </span>
-          {periodLabel && (
+          {!compact && periodLabel && (
             <span
               className={`hidden md:inline text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
                 isDark ? 'bg-white/12 text-slate-200' : 'bg-slate-100 text-slate-700'
@@ -673,12 +820,16 @@ function StudyRoomSection({
                 title={tooltip}
                 aria-label={tooltip}
               >
-                {weather ? renderWeatherIcon(weather.condition, timeMode) : renderTimeIcon(timeMode)}
+                {weather && !isDemo
+                  ? renderWeatherIcon(weather.condition, effectiveTimeMode)
+                  : renderTimeIcon(effectiveTimeMode)}
                 <span>{preset.label}</span>
-                {weather && (
+                {weather && !isDemo && (
                   <span className={`font-semibold ${mutedTextClass}`}>{weather.tempC}°</span>
                 )}
-                <span className={`hidden sm:inline font-semibold ${mutedTextClass}`}>{clockLabel}</span>
+                {!isDemo && (
+                  <span className={`hidden sm:inline font-semibold ${mutedTextClass}`}>{clockLabel}</span>
+                )}
               </div>
             );
           })()}
@@ -725,7 +876,7 @@ function StudyRoomSection({
             </button>
           </div>
 
-          {effective3D && (
+          {effective3D && !compact && (
             <button
               type="button"
               aria-pressed={dofEnabled}
@@ -742,6 +893,7 @@ function StudyRoomSection({
             </button>
           )}
 
+          {!compact && (
           <button
             type="button"
             onClick={() => setImmersiveMode((v) => !v)}
@@ -756,6 +908,7 @@ function StudyRoomSection({
             {immersiveMode ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
             <span className="hidden sm:inline">{immersiveMode ? '戻る' : '没入'}</span>
           </button>
+          )}
         </div>
       </div>
 
@@ -868,24 +1021,60 @@ function StudyRoomSection({
           >
             <ZoomOut size={16} />
           </button>
-          <button
-            type="button"
-            onClick={() => sendZoom('reset')}
-            className={`flex flex-col items-center justify-center w-10 sm:w-9 min-h-[42px] sm:min-h-[38px] py-1 gap-0.5 rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
-            title={`視点を切り替え（次: ${CAMERA_PRESETS[(activePresetIdx + 1) % CAMERA_PRESETS.length].label} / Rキー・ダブルタップで全体）`}
-            aria-label={`視点を切り替え（現在: ${CAMERA_PRESETS[activePresetIdx].label}）`}
-          >
-            <RotateCcw size={13} />
-            <span className="text-[9px] font-bold leading-none">
-              {CAMERA_PRESETS[activePresetIdx].label}
-            </span>
-          </button>
+          <div ref={presetMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setPresetMenuOpen((v) => !v)}
+              aria-expanded={presetMenuOpen}
+              aria-haspopup="menu"
+              className={`flex flex-col items-center justify-center w-10 sm:w-9 min-h-[42px] sm:min-h-[38px] py-1 gap-0.5 rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${
+                presetMenuOpen ? 'bg-[#536C80] text-white shadow-sm' : surfaceClass
+              }`}
+              title={`視点を選択（現在: ${CAMERA_PRESETS[activePresetIdx].label} / Rキー・ダブルタップで全体）`}
+              aria-label={`視点を選択（現在: ${CAMERA_PRESETS[activePresetIdx].label}）`}
+            >
+              <RotateCcw size={13} />
+              <span className="text-[8.5px] font-bold leading-none whitespace-nowrap">
+                {CAMERA_PRESETS[activePresetIdx].label.slice(0, 3)}
+              </span>
+            </button>
+
+            {presetMenuOpen && (
+              <div
+                role="menu"
+                aria-label="カメラ視点プリセット"
+                className={`absolute right-full top-1/2 -translate-y-1/2 mr-2 flex flex-col gap-0.5 rounded-2xl p-1.5 min-w-[104px] sm:backdrop-blur-md z-30 ${surfaceClass}`}
+              >
+                {CAMERA_PRESETS.map((p, idx) => {
+                  const isActive = idx === activePresetIdx;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={() => selectCameraPreset(p.id)}
+                      className={`w-full text-left px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                        isActive
+                          ? 'bg-[#536C80] text-white'
+                          : isDark
+                            ? 'text-slate-100 hover:bg-white/12'
+                            : 'text-slate-700 hover:bg-slate-900/8'
+                      }`}
+                    >
+                      {p.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
-      {/* 左下：控えめな入退室ログ（デスクトップのみ・付箋ポップオーバー表示中は自動で退避） */}
+      {/* 左下：最近の活動カード（デスクトップのみ・コンパクトプレビューとポップオーバー表示中は自動で退避） */}
+      {!compact && (
       <div
-        className={`hidden md:block absolute left-4 bottom-24 z-20 max-w-[270px] transition-opacity duration-300 ${
+        className={`hidden md:block absolute left-4 bottom-24 z-20 w-[252px] transition-opacity duration-300 ${
           notePopoverOpen
             ? 'opacity-0 pointer-events-none'
             : hudQuiet
@@ -893,37 +1082,68 @@ function StudyRoomSection({
               : 'opacity-100'
         }`}
       >
-        <div className={`rounded-2xl px-3 py-2 sm:backdrop-blur-md ${surfaceClass}`}>
+        <div className={`rounded-2xl px-3.5 py-2.5 sm:backdrop-blur-md ${surfaceClass}`}>
           {mergedEvents.length === 0 ? (
             <p className={`m-0 text-[11px] font-medium ${mutedTextClass}`}>
               ドラッグ回転 · 右ドラッグ/2本指/WASD移動 · R/ダブルタップ全体
             </p>
           ) : (
-            <div className="space-y-0.5">
-              {visibleEvents.map((ev) => {
-                const line = formatStudyRoomEventLine(ev);
-                return (
-                  <p
-                    key={ev.id}
-                    className={`m-0 text-[11px] font-medium font-numbers tabular-nums flex items-center gap-1.5 ${
-                      isDark ? 'text-slate-200' : 'text-slate-700'
-                    }`}
-                  >
-                    {line.time && (
-                      <span className={`font-semibold shrink-0 ${mutedTextClass}`}>
-                        {line.time}
-                      </span>
-                    )}
-                    <span className="truncate">{line.text}</span>
-                  </p>
-                );
-              })}
-              {mergedEvents.length > 2 && (
+            <div>
+              <div className="flex items-center gap-1.5 mb-2">
+                <span
+                  className={`size-1.5 rounded-full shrink-0 ${
+                    runningCount > 0 ? 'bg-[#829E91]' : 'bg-slate-400'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className={`text-[10px] font-extrabold tracking-wide ${mutedTextClass}`}>
+                  最近の活動
+                </span>
+              </div>
+              <div className="space-y-2">
+                {visibleEvents.map((ev) => {
+                  const line = formatStudyRoomActivityLine(ev);
+                  const dotColor =
+                    line.kind === 'milestone'
+                      ? 'bg-amber-400'
+                      : line.kind === 'enter'
+                        ? 'bg-[#829E91]'
+                        : line.kind === 'resume'
+                          ? 'bg-[#536C80]'
+                          : line.kind === 'pause'
+                            ? 'bg-amber-300'
+                            : 'bg-slate-400';
+                  return (
+                    <div key={ev.id} className="flex items-start gap-2">
+                      <span
+                        className={`mt-1.5 size-1.5 rounded-full shrink-0 ${dotColor}`}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p
+                          className={`m-0 text-[11px] font-bold leading-snug truncate ${
+                            isDark ? 'text-slate-100' : 'text-slate-800'
+                          }`}
+                        >
+                          {line.headline}
+                        </p>
+                        <p
+                          className={`m-0 mt-0.5 text-[10px] font-medium font-numbers tabular-nums truncate ${mutedTextClass}`}
+                        >
+                          {line.time}
+                          {line.detail ? ` · ${line.detail}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {mergedEvents.length > 3 && (
                 <button
                   type="button"
                   onClick={() => setShowAllLogs((v) => !v)}
-                  className={`inline-flex items-center gap-0.5 pt-0.5 text-[10px] font-bold cursor-pointer ${
-                    isDark ? 'text-blue-300 hover:text-blue-200' : 'text-blue-700 hover:text-blue-800'
+                  className={`inline-flex items-center gap-0.5 mt-2 text-[10px] font-bold cursor-pointer ${
+                    isDark ? 'text-[#DCE8EF] hover:text-white' : 'text-[#536C80] hover:text-slate-900'
                   }`}
                 >
                   {showAllLogs ? (
@@ -934,7 +1154,7 @@ function StudyRoomSection({
                   ) : (
                     <>
                       <ChevronDown size={11} />
-                      <span>ほか {mergedEvents.length - 2}件</span>
+                      <span>ほか {mergedEvents.length - 3}件</span>
                     </>
                   )}
                 </button>
@@ -943,6 +1163,7 @@ function StudyRoomSection({
           )}
         </div>
       </div>
+      )}
 
       {/* 下部中央：スリム固定高の操作ドック ＋ 分離された付箋ポップオーバー */}
       <div

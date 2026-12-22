@@ -23,6 +23,7 @@ import {
   buildSoloStudyBooths,
   buildVoxelPlant,
   createSharedAvatarAssets,
+  createSoftBoxGeometry,
   rebuildBookStack,
   STANDING_HIP_Y,
   type VoxelAvatarRig,
@@ -30,12 +31,19 @@ import {
 import {
   createBirchWoodTexture,
   createClockFaceTexture,
+  createContactShadowTexture,
   createFloorTexture,
+  createLibraryBulletinTexture,
   createNotebookPageTexture,
+  createRaceBoardTexture,
   createRadialGlowTexture,
   createRugTexture,
   createSoftParticleTexture,
   createSunbeamTexture,
+  updateLibraryBulletinTexture,
+  updateRaceBoardTexture,
+  type LibraryBulletinData,
+  type LibraryRaceBoardData,
 } from './textures';
 import {
   computeBookStackCount,
@@ -48,7 +56,7 @@ import {
   type StudyRoomWeatherData,
 } from './types';
 
-export type CameraPresetId = 'overview' | 'table' | 'lounge' | 'window' | 'booths';
+export type CameraPresetId = 'overview' | 'race' | 'board' | 'table' | 'lounge' | 'window' | 'booths';
 
 export interface ZoomCommand {
   seq: number;
@@ -67,12 +75,23 @@ interface StudyRoom3DProps {
   enableDof?: boolean;
   dofLite?: boolean;
   paused?: boolean;
+  compact?: boolean;
   weather?: StudyRoomWeatherData | null;
+  boardSummary?: LibraryBulletinData;
+  raceBoardData?: LibraryRaceBoardData;
+  onClickRaceBoard?: () => void;
   onClickMyBubble?: () => void;
   onWebGLUnsupported?: () => void;
 }
 
-type AvatarActivity = 'seated-desk' | 'seated-lounge' | 'standing-up' | 'walking' | 'sitting-down';
+type AvatarActivity =
+  | 'seated-desk'
+  | 'seated-lounge'
+  | 'standing-up'
+  | 'walking'
+  | 'sitting-down'
+  | 'leaving-stand'
+  | 'leaving-walk';
 
 interface WalkWaypoint {
   x: number;
@@ -106,6 +125,7 @@ interface DeskRuntime {
   currentAvatarRotY: number;
   currentGroundY: number;
   avatarInitialized: boolean;
+  leaving: boolean;
   activity: AvatarActivity;
   targetZone: 'desk' | 'lounge';
   waypoints: WalkWaypoint[];
@@ -178,6 +198,75 @@ function buildWalkPath(
   }
 
   return [toZone === 'lounge' ? standLounge : standDesk];
+}
+
+function buildDoorWalkPath(
+  direction: 'enter' | 'leave',
+  zone: 'desk' | 'lounge',
+  seat: CommunalSeatPosition,
+  slot: { x: number; z: number; rotationY: number; seatY: number },
+  table: { centerX: number; centerZ: number; width: number; depth: number },
+  lounge: { centerX: number; centerZ: number; elevation: number },
+  loungeDeckLeft: number,
+  stepCenterZ: number,
+  doorX: number,
+  doorInnerZ: number,
+  doorThresholdZ: number
+): WalkWaypoint[] {
+  const aisleX = (table.centerX + table.width / 2 + loungeDeckLeft) * 0.5;
+  const frontCorridorZ = Math.min(
+    doorInnerZ - 0.14,
+    table.centerZ + table.depth / 2 + 1.02
+  );
+  const deckH = lounge.elevation;
+  const standDesk: WalkWaypoint = {
+    x: seat.x + Math.sin(seat.rotationY) * 0.54,
+    y: 0,
+    z: seat.z + Math.cos(seat.rotationY) * 0.54,
+  };
+  const seatAisleZ = seat.side === 'front' ? frontCorridorZ : seat.z - 0.56;
+  const seatAisleTurn: WalkWaypoint = { x: aisleX, y: 0, z: seatAisleZ };
+  const frontAisle: WalkWaypoint = { x: aisleX, y: 0, z: frontCorridorZ };
+  const doorInner: WalkWaypoint = { x: doorX, y: 0, z: doorInnerZ };
+  const doorExit: WalkWaypoint = { x: doorX, y: 0, z: doorThresholdZ };
+
+  if (direction === 'enter') {
+    const path: WalkWaypoint[] = [doorInner, frontAisle];
+    if (seat.side === 'back') {
+      path.push(seatAisleTurn);
+    }
+    path.push(standDesk);
+    return path;
+  }
+
+  // direction === 'leave'
+  if (zone === 'lounge') {
+    const standLounge: WalkWaypoint = {
+      x: slot.x - Math.sin(slot.rotationY) * 0.36,
+      y: deckH,
+      z: slot.z - Math.cos(slot.rotationY) * 0.36,
+    };
+    const stairBottom: WalkWaypoint = { x: loungeDeckLeft - 0.72, y: 0, z: stepCenterZ };
+    const stairMid1: WalkWaypoint = { x: loungeDeckLeft - 0.42, y: 0.12, z: stepCenterZ, onStairs: true };
+    const stairMid2: WalkWaypoint = { x: loungeDeckLeft - 0.14, y: 0.24, z: stepCenterZ, onStairs: true };
+    const stairTop: WalkWaypoint = { x: loungeDeckLeft + 0.24, y: deckH, z: stepCenterZ, onStairs: true };
+    const path: WalkWaypoint[] = [];
+    if (standLounge.z < lounge.centerZ - 0.42) {
+      path.push(
+        { x: lounge.centerX + 0.30, y: deckH, z: lounge.centerZ - 0.56 },
+        { x: lounge.centerX + 0.30, y: deckH, z: lounge.centerZ + 0.54 }
+      );
+    }
+    path.push(stairTop, stairMid2, stairMid1, stairBottom, frontAisle, doorInner, doorExit);
+    return path;
+  }
+
+  const leavePath: WalkWaypoint[] = [];
+  if (seat.side === 'back') {
+    leavePath.push(seatAisleTurn);
+  }
+  leavePath.push(frontAisle, doorInner, doorExit);
+  return leavePath;
 }
 
 function getDeskSeatWorldPos(seat: CommunalSeatPosition): { x: number; z: number } {
@@ -258,7 +347,11 @@ export default function StudyRoom3D({
   enableDof = false,
   dofLite = false,
   paused = false,
+  compact = false,
   weather = null,
+  boardSummary,
+  raceBoardData,
+  onClickRaceBoard,
   onClickMyBubble,
   onWebGLUnsupported,
 }: StudyRoom3DProps) {
@@ -274,6 +367,11 @@ export default function StudyRoom3D({
   const pausedRef = useRef<boolean>(paused);
   const syncLoopRef = useRef<(() => void) | null>(null);
   const weatherRef = useRef<StudyRoomWeatherData | null>(weather);
+  const boardSummaryRef = useRef<LibraryBulletinData | undefined>(boardSummary);
+  const updateBulletinRef = useRef<((data: LibraryBulletinData) => void) | null>(null);
+  const raceBoardDataRef = useRef<LibraryRaceBoardData | undefined>(raceBoardData);
+  const updateRaceBoardRef = useRef<((data: LibraryRaceBoardData) => void) | null>(null);
+  const onClickRaceBoardRef = useRef(onClickRaceBoard);
   const focusedIdRef = useRef<string | null>(focusedStudentId);
   const onSelectStudentRef = useRef(onSelectStudent);
   const onWebGLUnsupportedRef = useRef(onWebGLUnsupported);
@@ -286,6 +384,24 @@ export default function StudyRoom3D({
   useEffect(() => {
     weatherRef.current = weather;
   }, [weather]);
+
+  useEffect(() => {
+    boardSummaryRef.current = boardSummary;
+    if (boardSummary) {
+      updateBulletinRef.current?.(boardSummary);
+    }
+  }, [boardSummary]);
+
+  useEffect(() => {
+    raceBoardDataRef.current = raceBoardData;
+    if (raceBoardData) {
+      updateRaceBoardRef.current?.(raceBoardData);
+    }
+  }, [raceBoardData]);
+
+  useEffect(() => {
+    onClickRaceBoardRef.current = onClickRaceBoard;
+  }, [onClickRaceBoard]);
 
   useEffect(() => {
     enableDofRef.current = enableDof;
@@ -382,7 +498,7 @@ export default function StudyRoom3D({
     }
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(initPreset.sceneBg, 26, 56);
+    scene.fog = new THREE.Fog(initPreset.sceneBg, 72, 160);
     renderer.setClearColor(0x000000, 0);
     renderer.setPixelRatio(Math.min(dpr, isLite ? 1.4 : 2));
     renderer.shadowMap.enabled = true;
@@ -410,6 +526,46 @@ export default function StudyRoom3D({
     const glowPoolTex = createRadialGlowTexture();
     const softParticleTex = createSoftParticleTexture();
     const sunbeamTex = createSunbeamTexture();
+    const initialBulletin: LibraryBulletinData = boardSummaryRef.current ?? {
+      groupName: 'クラス自習室',
+      totalMinutes: currentMembers.reduce((sum, m) => sum + (m.studyMinutes || 0), 0),
+      goalMinutes: Math.max(120, currentMembers.length * 120),
+      activeCount: currentMembers.filter((m) => m.status !== 'idle').length,
+      memberCount: currentMembers.length,
+    };
+    const { canvas: bulletinCanvas, texture: bulletinTex } = createLibraryBulletinTexture(initialBulletin);
+    const initialRaceBoard: LibraryRaceBoardData = raceBoardDataRef.current ?? {
+      title: 'クラスレース',
+      periodLabel: '今週',
+      goalLabel: '',
+      goalRatio: 1,
+      entries: [...currentMembers]
+        .sort((a, b) => a.rank - b.rank || b.studyPoints - a.studyPoints || b.studyMinutes - a.studyMinutes)
+        .slice(0, 5)
+        .map((m) => {
+          const maxMin = Math.max(60, ...currentMembers.map((x) => x.studyMinutes || 0));
+          return {
+            studentId: m.studentId,
+            displayName: m.displayName,
+            color: m.color || '#6E8EA8',
+            rank: m.rank,
+            isTied: m.isTied,
+            metricLabel: `${m.studyMinutes}分`,
+            progressRatio: Math.min(1, (m.studyMinutes || 0) / maxMin),
+            isMe: m.isMe,
+            status: m.status,
+            goalReached: m.goalReached,
+          };
+        }),
+    };
+    const { canvas: raceBoardCanvas, texture: raceBoardTex } = createRaceBoardTexture(initialRaceBoard);
+    const contactShadowTex = createContactShadowTexture();
+    updateBulletinRef.current = (data: LibraryBulletinData) => {
+      updateLibraryBulletinTexture(bulletinCanvas, bulletinTex, data);
+    };
+    updateRaceBoardRef.current = (data: LibraryRaceBoardData) => {
+      updateRaceBoardTexture(raceBoardCanvas, raceBoardTex, data);
+    };
 
     const texturesToDispose = [
       floorTex,
@@ -420,11 +576,14 @@ export default function StudyRoom3D({
       glowPoolTex,
       softParticleTex,
       sunbeamTex,
+      bulletinTex,
+      raceBoardTex,
+      contactShadowTex,
     ];
 
     const { platformW, platformD, table, lounge } = layout;
-    const CAMERA_FOV = 36;
-    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.2, 120);
+    const CAMERA_FOV = 30;
+    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.2, 200);
 
     // 3点ライティング（環境光は澄んだ陰影を保ち、夜は多灯ウォーム照明で明るく演出）
     const hemiLight = new THREE.HemisphereLight(
@@ -519,54 +678,54 @@ export default function StudyRoom3D({
       map: rugTex,
       roughness: 0.96,
     });
-    // 北欧バーチ材の大きな共有テーブル天板（白on白を打破しつつ清潔感を向上）
+    // After School Library マット・ソフトローポリ統一マテリアル
     const tableTopMat = new THREE.MeshStandardMaterial({
       color: initPreset.tableTop,
       map: birchTex,
-      roughness: 0.62,
-      metalness: 0.02,
+      roughness: 0.76,
+      metalness: 0.0,
     });
     const tableEdgeMat = new THREE.MeshStandardMaterial({
       color: initPreset.tableEdge,
-      roughness: 0.55,
-      metalness: 0.04,
+      roughness: 0.72,
+      metalness: 0.02,
     });
     const tableFrameMat = new THREE.MeshStandardMaterial({
       color: initPreset.tableFrame,
-      roughness: 0.52,
-      metalness: 0.18,
+      roughness: 0.62,
+      metalness: 0.14,
     });
     const dividerMat = new THREE.MeshStandardMaterial({
       color: initPreset.divider,
-      roughness: 0.8,
+      roughness: 0.86,
     });
     const lampMetalMat = new THREE.MeshStandardMaterial({
-      color: '#9BA8BC',
-      roughness: 0.36,
-      metalness: 0.45,
+      color: '#536C80',
+      roughness: 0.56,
+      metalness: 0.16,
     });
     const lampBrassMat = new THREE.MeshStandardMaterial({
-      color: '#C9B38C',
-      roughness: 0.34,
-      metalness: 0.58,
+      color: '#C7AE86',
+      roughness: 0.44,
+      metalness: 0.36,
     });
     const beamMetalMat = new THREE.MeshStandardMaterial({
-      color: '#CBD5E1',
-      roughness: 0.48,
-      metalness: 0.25,
+      color: '#536C80',
+      roughness: 0.62,
+      metalness: 0.14,
     });
     const paperMat = new THREE.MeshStandardMaterial({
-      color: '#FFFFFF',
+      color: '#FAF8F2',
       map: notebookTex,
-      roughness: 0.9,
+      roughness: 0.92,
     });
     const skinCubeMat = new THREE.MeshStandardMaterial({
       color: '#FAF6F2',
-      roughness: 0.72,
+      roughness: 0.74,
     });
     const sofaMat = new THREE.MeshStandardMaterial({
       color: initPreset.sofa,
-      roughness: 0.9,
+      roughness: 0.92,
     });
     const sofaCushionMat = new THREE.MeshStandardMaterial({
       color: initPreset.cushion,
@@ -575,28 +734,29 @@ export default function StudyRoom3D({
     const coffeeTableMat = new THREE.MeshStandardMaterial({
       color: initPreset.coffeeTable,
       map: birchTex,
-      roughness: 0.66,
+      roughness: 0.76,
+      metalness: 0.0,
     });
     const planterPotMat = new THREE.MeshStandardMaterial({
-      color: '#CFD7E2',
-      roughness: 0.78,
+      color: '#E6DFD1',
+      roughness: 0.84,
     });
     const plantLeafMatA = new THREE.MeshStandardMaterial({
-      color: '#3F9471',
-      roughness: 0.78,
+      color: '#829E91',
+      roughness: 0.84,
     });
     const plantLeafMatB = new THREE.MeshStandardMaterial({
-      color: '#5DAE8A',
-      roughness: 0.82,
+      color: '#678276',
+      roughness: 0.86,
     });
     const stemMat = new THREE.MeshStandardMaterial({
-      color: '#8A7058',
-      roughness: 0.9,
+      color: '#8F755B',
+      roughness: 0.92,
     });
     const mugMat = new THREE.MeshStandardMaterial({
-      color: '#FFFFFF',
-      roughness: 0.36,
-      metalness: 0.04,
+      color: '#FAF8F2',
+      roughness: 0.46,
+      metalness: 0.02,
     });
 
     // 1. ベース床台座（建築模型らしい2段エッジ＋控えめなシャドウベース）
@@ -615,19 +775,78 @@ export default function StudyRoom3D({
     floorLip.position.set(0, -0.355, 0);
     roomGroup.add(floorLip);
 
-    // 周囲の真っ白な虚無感を抑える広大な建築グラウンドエプロン
-    const apronMat = new THREE.MeshStandardMaterial({
-      color: initPreset.sceneBg,
-      roughness: 0.96,
-      metalness: 0,
+    // 建築模型らしい角丸プリンス台座 ＋ 柔らかな接地シャドウ ＋ 境界のないシームレススタジオフロア
+    const plinthMat = new THREE.MeshStandardMaterial({
+      color: initPreset.isDarkSurface ? '#4C6275' : '#D6CEBE',
+      roughness: 0.90,
+      metalness: 0.0,
+    });
+    const dioramaPlinth = new THREE.Mesh(
+      createSoftBoxGeometry(platformW + 0.48, 0.14, platformD + 0.48, 0.04),
+      plinthMat
+    );
+    dioramaPlinth.position.set(0, -0.44, 0);
+    dioramaPlinth.receiveShadow = true;
+    roomGroup.add(dioramaPlinth);
+
+    const doorstep = new THREE.Mesh(
+      createSoftBoxGeometry(1.18, 0.10, 0.42, 0.02),
+      plinthMat
+    );
+    doorstep.position.set(lounge.centerX + 0.12, -0.34, platformD / 2 + 0.16);
+    doorstep.receiveShadow = true;
+    roomGroup.add(doorstep);
+
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      opacity: initPreset.isDarkSurface ? 0.56 : 0.34,
       depthWrite: false,
     });
-    const floorApron = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), apronMat);
-    floorApron.rotation.x = -Math.PI / 2;
-    floorApron.position.y = -0.44;
-    floorApron.receiveShadow = false;
-    floorApron.renderOrder = -1;
-    roomGroup.add(floorApron);
+    const contactShadowPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(platformW + 3.8, platformD + 3.8),
+      contactShadowMat
+    );
+    contactShadowPlane.rotation.x = -Math.PI / 2;
+    contactShadowPlane.position.y = -0.515;
+    contactShadowPlane.renderOrder = -2;
+    roomGroup.add(contactShadowPlane);
+
+    const studioFloorMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      uniforms: {
+        uCenterColor: { value: new THREE.Color(initPreset.isDarkSurface ? '#425870' : '#E2E7EC') },
+        uEdgeColor: { value: new THREE.Color(initPreset.sceneBg) },
+        uOpacity: { value: initPreset.isDarkSurface ? 0.42 : 0.55 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uCenterColor;
+        uniform vec3 uEdgeColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        void main() {
+          float d = length((vUv - 0.5) * 2.0);
+          float alpha = (1.0 - smoothstep(0.18, 0.96, d)) * uOpacity;
+          vec3 col = mix(uCenterColor, uEdgeColor, smoothstep(0.15, 0.85, d));
+          gl_FragColor = vec4(col, alpha);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+    });
+    const studioFloorDisc = new THREE.Mesh(new THREE.CircleGeometry(18, 48), studioFloorMat);
+    studioFloorDisc.rotation.x = -Math.PI / 2;
+    studioFloorDisc.position.y = -0.52;
+    studioFloorDisc.renderOrder = -3;
+    roomGroup.add(studioFloorDisc);
 
     // 細い建築グリッド線
     const gridPoints: number[] = [];
@@ -1132,20 +1351,20 @@ export default function StudyRoom3D({
     extMeteor.visible = false;
     farSkyGroup.add(extMeteor);
 
-    // 3) 本物の3D三日月＋2重ハロー（z = backWallZ - 3.5）
+    // 3) 本物の3D三日月＋2重ハロー（exteriorGroup直下に配置しカメラ視線レイで窓上部に正確配置）
     const moonMat = makeStencilMat(
       new THREE.MeshBasicMaterial({
         color: '#FFF4C8',
         opacity: initExt.moonOp,
         depthTest: true,
-        depthWrite: true,
+        depthWrite: false,
       })
     );
     const moonHaloMat = makeStencilMat(
       new THREE.MeshBasicMaterial({
         color: '#FFE9A8',
         map: glowPoolTex,
-        opacity: initExt.moonOp * 0.48,
+        opacity: initExt.moonOp * 0.42,
         depthTest: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
@@ -1155,28 +1374,28 @@ export default function StudyRoom3D({
       new THREE.MeshBasicMaterial({
         color: '#B8D4FF',
         map: glowPoolTex,
-        opacity: initExt.moonOp * 0.24,
+        opacity: initExt.moonOp * 0.20,
         depthTest: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
     );
     const moonGroup = new THREE.Group();
-    moonGroup.position.set(winX + 0.65, 1.84, backWallZ - 2.65);
-    const moonMesh = buildCrescentMoon3D(0.32, moonMat);
+    moonGroup.position.set(winX + winW * 0.33, winY + 0.39, backWallZ - 3.55);
+    const moonMesh = buildCrescentMoon3D(0.16, moonMat);
     moonMesh.renderOrder = 12;
     moonGroup.add(moonMesh);
-    const moonHalo = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 1.25), moonHaloMat);
-    moonHalo.position.z = -0.06;
+    const moonHalo = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), moonHaloMat);
+    moonHalo.position.z = -0.05;
     moonHalo.renderOrder = 12;
     moonGroup.add(moonHalo);
-    const moonOuterHalo = new THREE.Mesh(new THREE.PlaneGeometry(3.1, 3.1), moonOuterHaloMat);
-    moonOuterHalo.position.z = -0.10;
+    const moonOuterHalo = new THREE.Mesh(new THREE.PlaneGeometry(1.50, 1.50), moonOuterHaloMat);
+    moonOuterHalo.position.z = -0.08;
     moonOuterHalo.renderOrder = 12;
     moonGroup.add(moonOuterHalo);
-    farSkyGroup.add(moonGroup);
+    exteriorGroup.add(moonGroup);
 
-    // 4) 太陽ディスク＋ハロー（朝・夕方）
+    // 4) 太陽ディスク＋ハロー（朝・夕方：exteriorGroup直下）
     const sunMat = makeStencilMat(
       new THREE.MeshBasicMaterial({
         color: '#FFF6D6',
@@ -1189,22 +1408,22 @@ export default function StudyRoom3D({
       new THREE.MeshBasicMaterial({
         color: '#FFD08A',
         map: glowPoolTex,
-        opacity: initExt.sunOp * 0.58,
+        opacity: initExt.sunOp * 0.50,
         depthTest: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       })
     );
     const sunGroup = new THREE.Group();
-    sunGroup.position.set(winX - 0.55, 1.60, backWallZ - 2.7);
-    const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(0.28, 24), sunMat);
+    sunGroup.position.set(winX - winW * 0.32, winY + 0.34, backWallZ - 3.55);
+    const sunDisc = new THREE.Mesh(new THREE.CircleGeometry(0.18, 24), sunMat);
     sunDisc.renderOrder = 12;
     sunGroup.add(sunDisc);
-    const sunHalo = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 2.6), sunHaloMat);
+    const sunHalo = new THREE.Mesh(new THREE.PlaneGeometry(1.75, 1.75), sunHaloMat);
     sunHalo.position.z = -0.05;
     sunHalo.renderOrder = 12;
     sunGroup.add(sunHalo);
-    farSkyGroup.add(sunGroup);
+    exteriorGroup.add(sunGroup);
 
     // 5) 上下に陰影を持つ立体ボリューム雲（2層6クラスター）
     const getCloudColors = (p: typeof initPreset) => {
@@ -1621,8 +1840,8 @@ export default function StudyRoom3D({
       side.castShadow = true;
       shelfGroup.add(side);
     }
-    const shelfBookColors = ['#3B82F6', '#059669', '#64748B', '#D97706', '#94A3B8', '#4F46E5', '#CBD5E1'];
-    const shelfBookRecords: Array<{ x: number; y: number; bw: number; bh: number; color: string }> = [];
+    const shelfBookColors = ['#536C80', '#829E91', '#C48F65', '#DCE8EF', '#9BB2C2', '#B87B6C', '#E8DFCE'];
+    const shelfBookRecords: Array<{ x: number; y: number; bw: number; bh: number; color: string; tilt?: number }> = [];
     for (let row = 0; row < 4; row += 1) {
       const py = 0.08 + row * 0.43;
       const plank = new THREE.Mesh(new THREE.BoxGeometry(shelfW, 0.05, 0.30), backTrimMat);
@@ -1634,15 +1853,17 @@ export default function StudyRoom3D({
         let bx = -shelfW / 2 + 0.16;
         let bIdx = row * 7;
         while (bx < shelfW / 2 - 0.22) {
-          if (bIdx % 5 === 4) bx += 0.15;
-          const bw = 0.072 + ((bIdx * 3) % 3) * 0.014;
-          const bh = 0.24 + ((bIdx * 5) % 4) * 0.028;
+          if (bIdx % 5 === 4) bx += 0.16;
+          const bw = 0.068 + ((bIdx * 3) % 3) * 0.015;
+          const bh = 0.23 + ((bIdx * 5) % 4) * 0.032;
+          const tilt = bIdx % 7 === 3 ? 0.12 : bIdx % 9 === 5 ? -0.09 : 0;
           shelfBookRecords.push({
             x: bx,
             y: py + 0.025 + bh / 2,
             bw,
             bh,
             color: shelfBookColors[bIdx % shelfBookColors.length],
+            tilt,
           });
           bx += bw + 0.018;
           bIdx += 1;
@@ -1652,7 +1873,7 @@ export default function StudyRoom3D({
     if (shelfBookRecords.length > 0) {
       const shelfBooksMat = registerFadeMat(
         backWallFadeMats,
-        new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.78 })
+        new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.84 })
       );
       const shelfBooksInst = new THREE.InstancedMesh(
         new THREE.BoxGeometry(1, 1, 1),
@@ -1663,7 +1884,7 @@ export default function StudyRoom3D({
       const sColor = new THREE.Color();
       shelfBookRecords.forEach((rec, i) => {
         sDummy.position.set(rec.x, rec.y, 0.01);
-        sDummy.rotation.set(0, 0, 0);
+        sDummy.rotation.set(0, 0, rec.tilt || 0);
         sDummy.scale.set(rec.bw, rec.bh, 0.2);
         sDummy.updateMatrix();
         shelfBooksInst.setMatrixAt(i, sDummy.matrix);
@@ -1692,20 +1913,20 @@ export default function StudyRoom3D({
     clockGroup.position.set(clockX, 1.98, wallThick / 2 + 0.04);
     backWallGroup.add(clockGroup);
 
-    const clockRim = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.05, 24), backTrimMat);
+    const clockRim = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.055, 16), winSillMat);
     clockRim.rotation.x = Math.PI / 2;
     clockGroup.add(clockRim);
     // 背面壁の時計（目盛り付きテクスチャ＋環境光で自然に馴染む StandardMaterial）
     const clockFaceMat = registerFadeMat(
       backWallFadeMats,
       new THREE.MeshStandardMaterial({
-        color: '#FFFFFF',
+        color: '#FAF8F2',
         map: clockFaceTex,
-        roughness: 0.85,
+        roughness: 0.88,
       })
     );
     const clockFace = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.22, 0.055, 24),
+      new THREE.CylinderGeometry(0.22, 0.22, 0.06, 16),
       clockFaceMat
     );
     clockFace.rotation.x = Math.PI / 2;
@@ -1713,7 +1934,7 @@ export default function StudyRoom3D({
     clockGroup.add(clockFace);
     const clockHandMat = registerFadeMat(
       backWallFadeMats,
-      new THREE.MeshStandardMaterial({ color: '#1E293B', roughness: 0.7 })
+      new THREE.MeshStandardMaterial({ color: '#536C80', roughness: 0.72 })
     );
     const hourHandPivot = new THREE.Group();
     hourHandPivot.position.z = 0.032;
@@ -1748,71 +1969,83 @@ export default function StudyRoom3D({
     leftCap.position.set(0, wallH + 0.03, 0);
     leftWallGroup.add(leftCap);
 
-    const artGroup = new THREE.Group();
-    artGroup.position.set(wallThick / 2 + 0.025, 1.64, 0.35);
-    leftWallGroup.add(artGroup);
-    const artFrame = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.92, 0.72), leftTrimMat);
-    artGroup.add(artFrame);
-    const artCanvasMat = registerFadeMat(
-      leftWallFadeMats,
-      new THREE.MeshStandardMaterial({ color: '#F1F5F9', roughness: 0.88 })
-    );
-    artGroup.add(new THREE.Mesh(new THREE.BoxGeometry(0.048, 0.80, 0.60), artCanvasMat));
-    const artBlueMat = registerFadeMat(
-      leftWallFadeMats,
-      new THREE.MeshStandardMaterial({ color: '#3B82F6', roughness: 0.82 })
-    );
-    const artBlockBlue = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.34, 0.28), artBlueMat);
-    artBlockBlue.position.set(0, 0.12, -0.10);
-    artGroup.add(artBlockBlue);
-    const artGreenMat = registerFadeMat(
-      leftWallFadeMats,
-      new THREE.MeshStandardMaterial({ color: '#10B981', roughness: 0.82 })
-    );
-    const artBlockGreen = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.24, 0.26), artGreenMat);
-    artBlockGreen.position.set(0, -0.16, 0.12);
-    artGroup.add(artBlockGreen);
-
-    // 左壁ギャラリー：縦リブアクセント＋フローティング飾り棚（協調フェード）
+    // 左壁ギャラリー：クラス週間目標掲示板 ＋ シンプルな木枠ホワイトボード（余白を重視）
     const leftWoodMat = registerFadeMat(
       leftWallFadeMats,
-      new THREE.MeshStandardMaterial({ color: initPreset.tableTop, map: birchTex, roughness: 0.64 })
+      new THREE.MeshStandardMaterial({ color: initPreset.tableTop, map: birchTex, roughness: 0.76 })
     );
-    for (let r = 0; r < 4; r += 1) {
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.032, wallH - 0.18, 0.042), leftWoodMat);
-      rib.position.set(wallThick / 2 + 0.016, wallH / 2 - 0.04, -1.9 + r * 0.24);
-      rib.castShadow = true;
-      leftWallGroup.add(rib);
-    }
-    const wallShelf = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.045, 1.16), leftWoodMat);
-    wallShelf.position.set(wallThick / 2 + 0.12, 1.24, -1.55);
-    wallShelf.castShadow = true;
-    wallShelf.receiveShadow = true;
-    leftWallGroup.add(wallShelf);
-    for (const [sz, sh, col] of [
-      [-1.88, 0.22, '#3B82F6'],
-      [-1.80, 0.26, '#CBD5E1'],
-      [-1.72, 0.20, '#059669'],
-    ] as const) {
-      const sb = new THREE.Mesh(
-        new THREE.BoxGeometry(0.16, sh, 0.052),
-        registerFadeMat(leftWallFadeMats, new THREE.MeshStandardMaterial({ color: col, roughness: 0.78 }))
-      );
-      sb.position.set(wallThick / 2 + 0.11, 1.262 + sh / 2, sz);
-      leftWallGroup.add(sb);
-    }
-    const miniVase = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.048, 0.058, 0.16, 12),
-      leftTrimMat
+    const leftMarkerBlueMat = registerFadeMat(
+      leftWallFadeMats,
+      new THREE.MeshStandardMaterial({ color: '#536C80', roughness: 0.65 })
     );
-    miniVase.position.set(wallThick / 2 + 0.12, 1.345, -1.24);
-    leftWallGroup.add(miniVase);
-    const vaseLeaf = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(0.072, 0),
-      registerFadeMat(leftWallFadeMats, new THREE.MeshStandardMaterial({ color: '#3F9471', roughness: 0.8 }))
+    const leftMarkerSageMat = registerFadeMat(
+      leftWallFadeMats,
+      new THREE.MeshStandardMaterial({ color: '#829E91', roughness: 0.65 })
     );
-    vaseLeaf.position.set(wallThick / 2 + 0.12, 1.46, -1.24);
-    leftWallGroup.add(vaseLeaf);
+
+    // 1) クラス週間目標掲示板（実データ反映 CanvasTexture）
+    const bulletinGroup = new THREE.Group();
+    bulletinGroup.position.set(wallThick / 2 + 0.025, 1.58, 0.78);
+    leftWallGroup.add(bulletinGroup);
+    const bulletinFrame = new THREE.Mesh(
+      createSoftBoxGeometry(0.055, 0.90, 1.38, 0.014),
+      leftWoodMat
+    );
+    bulletinFrame.castShadow = true;
+    bulletinGroup.add(bulletinFrame);
+    const bulletinFaceMat = registerFadeMat(
+      leftWallFadeMats,
+      new THREE.MeshStandardMaterial({
+        color: '#FFFFFF',
+        map: bulletinTex,
+        roughness: 0.88,
+      })
+    );
+    const bulletinFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.26, 0.78),
+      bulletinFaceMat
+    );
+    bulletinFace.rotation.y = Math.PI / 2;
+    bulletinFace.position.x = 0.032;
+    bulletinGroup.add(bulletinFace);
+
+    // 2) クラスレース状況ボード（ライブ CanvasTexture・タップでレースシートを開く）
+    const wbGroup = new THREE.Group();
+    wbGroup.position.set(wallThick / 2 + 0.025, 1.58, -1.16);
+    leftWallGroup.add(wbGroup);
+    const wbFrame = new THREE.Mesh(
+      createSoftBoxGeometry(0.055, 0.90, 1.42, 0.014),
+      leftWoodMat
+    );
+    wbFrame.castShadow = true;
+    wbGroup.add(wbFrame);
+    const wbFaceMat = registerFadeMat(
+      leftWallFadeMats,
+      new THREE.MeshStandardMaterial({
+        color: '#FFFFFF',
+        map: raceBoardTex,
+        roughness: 0.72,
+      })
+    );
+    const wbFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(1.30, 0.78),
+      wbFaceMat
+    );
+    wbFace.rotation.y = Math.PI / 2;
+    wbFace.position.x = 0.032;
+    wbGroup.add(wbFace);
+    const wbTray = new THREE.Mesh(
+      createSoftBoxGeometry(0.08, 0.026, 0.68, 0.006),
+      leftWoodMat
+    );
+    wbTray.position.set(0.05, -0.45, 0);
+    wbGroup.add(wbTray);
+    const marker1 = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, 0.14), leftMarkerBlueMat);
+    marker1.position.set(0.06, -0.43, -0.10);
+    wbGroup.add(marker1);
+    const marker2 = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.018, 0.14), leftMarkerSageMat);
+    marker2.position.set(0.06, -0.43, 0.08);
+    wbGroup.add(marker2);
 
     // 手前壁（+Z）：集中ソロブース × 3席 ＋ エントランスドア＆掲示板＆木製ロッカー
     const frontWallMat = registerFadeMat(
@@ -1886,15 +2119,19 @@ export default function StudyRoom3D({
     soloBooths.position.set(table.centerX - 0.18, 0, -wallThick / 2 - 0.31);
     frontWallGroup.add(soloBooths);
 
-    const entranceCorner = buildEntranceDoorCorner(
+    const doorWorldX = lounge.centerX + 0.12;
+    const doorThresholdZ = platformD / 2 - wallThick - 0.06;
+    const doorInnerZ = doorThresholdZ - 0.56;
+    const entranceParts = buildEntranceDoorCorner(
       frontWoodMat,
       frontFrameMat,
       doorGlassMat,
       frontTrimMat,
       (m) => registerFadeMat(frontWallFadeMats, m)
     );
-    entranceCorner.position.set(lounge.centerX + 0.12, 0, -wallThick / 2 - 0.03);
-    frontWallGroup.add(entranceCorner);
+    entranceParts.group.position.set(doorWorldX, 0, -wallThick / 2 - 0.03);
+    frontWallGroup.add(entranceParts.group);
+    const doorPivot = entranceParts.doorPivot;
 
     // 右壁（+X）：小上がり背面のブラケットライト2灯＆ポスター ＋ 手前のセルフ・カフェカウンター
     const rightWallMat = registerFadeMat(
@@ -1968,16 +2205,22 @@ export default function StudyRoom3D({
     rightWallGroup.add(rPosterFrame);
     const rPosterBg = new THREE.Mesh(
       new THREE.BoxGeometry(0.042, 0.74, 0.50),
-      registerFadeMat(rightWallFadeMats, new THREE.MeshStandardMaterial({ color: '#F1F5F9', roughness: 0.9 }))
+      registerFadeMat(rightWallFadeMats, new THREE.MeshStandardMaterial({ color: '#FAF8F2', roughness: 0.92 }))
     );
     rPosterBg.position.set(-wallThick / 2 - 0.022, deckH + 1.48, lounge.centerZ);
     rightWallGroup.add(rPosterBg);
     const rPosterAccent = new THREE.Mesh(
-      new THREE.BoxGeometry(0.048, 0.28, 0.28),
-      registerFadeMat(rightWallFadeMats, new THREE.MeshStandardMaterial({ color: '#0F766E', roughness: 0.82 }))
+      new THREE.BoxGeometry(0.048, 0.26, 0.28),
+      registerFadeMat(rightWallFadeMats, new THREE.MeshStandardMaterial({ color: '#829E91', roughness: 0.88 }))
     );
-    rPosterAccent.position.set(-wallThick / 2 - 0.025, deckH + 1.54, lounge.centerZ);
+    rPosterAccent.position.set(-wallThick / 2 - 0.025, deckH + 1.56, lounge.centerZ - 0.04);
     rightWallGroup.add(rPosterAccent);
+    const rPosterAccentB = new THREE.Mesh(
+      new THREE.BoxGeometry(0.048, 0.16, 0.22),
+      registerFadeMat(rightWallFadeMats, new THREE.MeshStandardMaterial({ color: '#DCE8EF', roughness: 0.9 }))
+    );
+    rPosterAccentB.position.set(-wallThick / 2 - 0.025, deckH + 1.34, lounge.centerZ + 0.06);
+    rightWallGroup.add(rPosterAccentB);
 
     // セルフ・カフェカウンター（小上がりの手前脇に配置）
     const cafeCounter = buildSelfCafeCounter(
@@ -1999,7 +2242,7 @@ export default function StudyRoom3D({
     const tabletopSurfaceY = table.topY + tabletopThickness / 2;
 
     const mainTop = new THREE.Mesh(
-      new THREE.BoxGeometry(table.width, tabletopThickness, table.depth),
+      createSoftBoxGeometry(table.width, tabletopThickness, table.depth, 0.024),
       tableTopMat
     );
     mainTop.position.set(0, table.topY, 0);
@@ -2007,56 +2250,103 @@ export default function StudyRoom3D({
     mainTop.receiveShadow = true;
     tableGroup.add(mainTop);
 
-    // 縁のシャープな建築トリム（輪郭をくっきり見せる）
+    // 縁のシャープな4面建築トリム（輪郭をくっきり見せる）
     const edgeLipFront = new THREE.Mesh(
-      new THREE.BoxGeometry(table.width + 0.02, 0.022, 0.025),
+      new THREE.BoxGeometry(table.width + 0.024, 0.024, 0.026),
       tableEdgeMat
     );
-    edgeLipFront.position.set(0, table.topY - tabletopThickness / 2 + 0.011, table.depth / 2 + 0.005);
+    edgeLipFront.position.set(0, table.topY - tabletopThickness / 2 + 0.012, table.depth / 2 + 0.006);
     tableGroup.add(edgeLipFront);
     const edgeLipBack = edgeLipFront.clone();
-    edgeLipBack.position.z = -table.depth / 2 - 0.005;
+    edgeLipBack.position.z = -table.depth / 2 - 0.006;
     tableGroup.add(edgeLipBack);
+    const edgeLipSideGeo = new THREE.BoxGeometry(0.026, 0.024, table.depth + 0.024);
+    const edgeLipLeft = new THREE.Mesh(edgeLipSideGeo, tableEdgeMat);
+    edgeLipLeft.position.set(-table.width / 2 - 0.006, table.topY - tabletopThickness / 2 + 0.012, 0);
+    tableGroup.add(edgeLipLeft);
+    const edgeLipRight = edgeLipLeft.clone();
+    edgeLipRight.position.x = table.width / 2 + 0.006;
+    tableGroup.add(edgeLipRight);
 
+    // テーパー脚＋真鍮アジャスター＋幕板アンダーフレーム（北欧建築テーブル風）
     const legH = table.topY - tabletopThickness / 2;
-    const legGeo = new THREE.BoxGeometry(0.11, legH, 0.11);
-    const lxOff = table.width / 2 - 0.24;
-    const lzOff = table.depth / 2 - 0.20;
+    const legFootH = 0.04;
+    const legBodyH = legH - legFootH;
+    const legBodyGeo = new THREE.CylinderGeometry(0.046, 0.032, legBodyH, 8);
+    const legFootGeo = new THREE.CylinderGeometry(0.033, 0.036, legFootH, 10);
+    const lxOff = table.width / 2 - 0.28;
+    const lzOff = table.depth / 2 - 0.22;
     for (const [lx, lz] of [
       [-lxOff, -lzOff],
       [lxOff, -lzOff],
       [-lxOff, lzOff],
       [lxOff, lzOff],
     ]) {
-      const leg = new THREE.Mesh(legGeo, tableFrameMat);
-      leg.position.set(lx, legH / 2, lz);
+      const leg = new THREE.Mesh(legBodyGeo, tableFrameMat);
+      leg.position.set(lx, legFootH + legBodyH / 2, lz);
+      // 外側へわずかに踏ん張る北欧スタイル
+      leg.rotation.z = lx < 0 ? -0.04 : 0.04;
+      leg.rotation.x = lz < 0 ? 0.03 : -0.03;
       leg.castShadow = true;
       tableGroup.add(leg);
+
+      const foot = new THREE.Mesh(legFootGeo, lampBrassMat);
+      foot.position.set(lx, legFootH / 2, lz);
+      tableGroup.add(foot);
     }
 
-    const railX = new THREE.Mesh(
-      new THREE.BoxGeometry(table.width - 0.56, 0.08, 0.06),
-      tableFrameMat
-    );
-    railX.position.set(0, table.topY - 0.08, 0);
-    tableGroup.add(railX);
+    // 幕板フレーム（天板直下をすっきり連結）
+    const apronH = 0.055;
+    const apronY = table.topY - tabletopThickness / 2 - apronH / 2;
+    const railLongGeo = new THREE.BoxGeometry(table.width - 0.56, apronH, 0.042);
+    for (const rz of [-lzOff + 0.02, 0, lzOff - 0.02]) {
+      const rail = new THREE.Mesh(railLongGeo, tableFrameMat);
+      rail.position.set(0, apronY, rz);
+      tableGroup.add(rail);
+    }
+    const railShortGeo = new THREE.BoxGeometry(0.042, apronH, table.depth - 0.44);
+    for (const rx of [-lxOff, lxOff]) {
+      const sideRail = new THREE.Mesh(railShortGeo, tableFrameMat);
+      sideRail.position.set(rx, apronY, 0);
+      tableGroup.add(sideRail);
+    }
 
-    // 中央の低い仕切り＋スリムな電源レール
+    // 中央の低い仕切り＋木製トップキャップ＋スリム電源バー
+    const dividerW = table.width - 0.28;
     const centerDivider = new THREE.Mesh(
-      new THREE.BoxGeometry(table.width - 0.28, 0.15, 0.055),
+      new THREE.BoxGeometry(dividerW, 0.145, 0.052),
       dividerMat
     );
-    centerDivider.position.set(0, tabletopSurfaceY + 0.075, 0);
+    centerDivider.position.set(0, tabletopSurfaceY + 0.0725, 0);
     centerDivider.castShadow = true;
     centerDivider.receiveShadow = true;
     tableGroup.add(centerDivider);
 
     const dividerCap = new THREE.Mesh(
-      new THREE.BoxGeometry(table.width - 0.26, 0.016, 0.068),
-      lampMetalMat
+      new THREE.BoxGeometry(dividerW + 0.03, 0.022, 0.082),
+      tableTopMat
     );
     dividerCap.position.set(0, tabletopSurfaceY + 0.156, 0);
+    dividerCap.castShadow = true;
     tableGroup.add(dividerCap);
+
+    // 仕切り両面のスリムな金属電源レール（カフェ自習室ディテール）
+    const powerRailGeo = new THREE.BoxGeometry(dividerW - 0.24, 0.024, 0.012);
+    for (const pz of [-0.030, 0.030]) {
+      const pRail = new THREE.Mesh(powerRailGeo, lampMetalMat);
+      pRail.position.set(0, tabletopSurfaceY + 0.032, pz);
+      tableGroup.add(pRail);
+    }
+    const outletGeo = new THREE.BoxGeometry(0.055, 0.014, 0.014);
+    const outletCount = Math.max(2, Math.floor(dividerW / 1.4));
+    for (let oi = 0; oi < outletCount; oi += 1) {
+      const ox = -dividerW / 2 + 0.6 + (oi / Math.max(1, outletCount - 1)) * (dividerW - 1.2);
+      for (const pz of [-0.033, 0.033]) {
+        const outlet = new THREE.Mesh(outletGeo, lampBrassMat);
+        outlet.position.set(ox, tabletopSurfaceY + 0.032, pz);
+        tableGroup.add(outlet);
+      }
+    }
 
     // 4. 左壁から小上がりロー本棚コーナー柱へ渡した白木ルーバー建築梁
     const beamY = 2.86;
@@ -2139,7 +2429,7 @@ export default function StudyRoom3D({
       pGroup.add(pendantMesh);
 
       if (!isLite) {
-        const pLight = new THREE.PointLight('#FFD7A0', initPreset.pendantGlow * 1.35, 5.4, 2);
+        const pLight = new THREE.PointLight('#FFD7A0', initPreset.pendantGlow * 0.82, 5.0, 1.8);
         pLight.position.set(0, -0.22, 0);
         pLight.castShadow = false;
         pendantLights.push(pLight);
@@ -2147,7 +2437,7 @@ export default function StudyRoom3D({
       }
     }
     if (isLite) {
-      const centerTableLight = new THREE.PointLight('#FFD7A0', initPreset.pendantGlow * 1.8, 8.2, 2);
+      const centerTableLight = new THREE.PointLight('#FFD7A0', initPreset.pendantGlow * 1.15, 7.6, 1.8);
       centerTableLight.position.set(table.centerX, 2.12, table.centerZ);
       centerTableLight.castShadow = false;
       pendantLights.push(centerTableLight);
@@ -2173,90 +2463,96 @@ export default function StudyRoom3D({
     cornerPlant.position.set(-platformW / 2 + 0.58, 0, -platformD / 2 + 0.58);
     roomGroup.add(cornerPlant);
 
-    // L字カウチソファ＋差し色クッション
+    // L字カウチソファ（サイズをややコンパクトに整え、面取りクッション＋統一パレット）
     const sofaGroup = new THREE.Group();
     sofaGroup.position.set(0.76, 0, 0);
-    const sofaBase = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.26, 2.48), sofaMat);
+    const sofaBase = new THREE.Mesh(createSoftBoxGeometry(0.68, 0.26, 2.34, 0.028), sofaMat);
     sofaBase.position.set(0, 0.18, 0);
     sofaBase.castShadow = true;
     sofaBase.receiveShadow = true;
     sofaGroup.add(sofaBase);
-    const sofaBack = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 2.48), sofaMat);
-    sofaBack.position.set(0.29, 0.46, 0);
+    const sofaBack = new THREE.Mesh(createSoftBoxGeometry(0.16, 0.54, 2.34, 0.028), sofaMat);
+    sofaBack.position.set(0.26, 0.45, 0);
     sofaBack.castShadow = true;
     sofaGroup.add(sofaBack);
     for (const side of [-1, 1]) {
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.42, 0.14), sofaMat);
-      arm.position.set(0, 0.34, side * 1.18);
+      const arm = new THREE.Mesh(createSoftBoxGeometry(0.68, 0.40, 0.14, 0.026), sofaMat);
+      arm.position.set(0, 0.33, side * 1.11);
       arm.castShadow = true;
       sofaGroup.add(arm);
     }
-    for (const cz of [-0.74, 0, 0.74]) {
-      const cushion = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.12, 0.68), sofaCushionMat);
+    const cushionGeo = createSoftBoxGeometry(0.52, 0.12, 0.64, 0.032);
+    for (const cz of [-0.70, 0, 0.70]) {
+      const cushion = new THREE.Mesh(cushionGeo, sofaCushionMat);
       cushion.position.set(-0.04, 0.36, cz);
       cushion.castShadow = true;
       sofaGroup.add(cushion);
     }
     // L字リターン（奥側カウチ）
-    const lBase = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.26, 0.72), sofaMat);
-    lBase.position.set(-0.88, 0.18, -1.24);
+    const lBase = new THREE.Mesh(createSoftBoxGeometry(1.08, 0.26, 0.66, 0.028), sofaMat);
+    lBase.position.set(-0.84, 0.18, -1.20);
     lBase.castShadow = true;
     lBase.receiveShadow = true;
     sofaGroup.add(lBase);
-    const lBack = new THREE.Mesh(new THREE.BoxGeometry(1.18, 0.56, 0.16), sofaMat);
-    lBack.position.set(-0.88, 0.46, -1.52);
+    const lBack = new THREE.Mesh(createSoftBoxGeometry(1.08, 0.54, 0.16, 0.028), sofaMat);
+    lBack.position.set(-0.84, 0.45, -1.46);
     lBack.castShadow = true;
     sofaGroup.add(lBack);
-    const lCushion = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.12, 0.54), sofaCushionMat);
-    lCushion.position.set(-0.88, 0.36, -1.20);
+    const lCushion = new THREE.Mesh(createSoftBoxGeometry(0.96, 0.12, 0.50, 0.032), sofaCushionMat);
+    lCushion.position.set(-0.84, 0.36, -1.16);
     lCushion.castShadow = true;
     sofaGroup.add(lCushion);
 
+    const pillowGeo = createSoftBoxGeometry(0.12, 0.24, 0.28, 0.032);
     const pillow1 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.24, 0.28),
-      new THREE.MeshStandardMaterial({ color: '#60A5FA', roughness: 0.9 })
+      pillowGeo,
+      new THREE.MeshStandardMaterial({ color: '#DCE8EF', roughness: 0.92 })
     );
-    pillow1.position.set(0.14, 0.52, -0.86);
+    pillow1.position.set(0.12, 0.51, -0.82);
     pillow1.rotation.z = 0.22;
     sofaGroup.add(pillow1);
     const pillow2 = new THREE.Mesh(
-      new THREE.BoxGeometry(0.12, 0.24, 0.28),
-      new THREE.MeshStandardMaterial({ color: '#34D399', roughness: 0.9 })
+      pillowGeo,
+      new THREE.MeshStandardMaterial({ color: '#E1D3B9', roughness: 0.92 })
     );
-    pillow2.position.set(0.14, 0.52, 0.88);
+    pillow2.position.set(0.12, 0.51, 0.84);
     pillow2.rotation.z = 0.22;
     sofaGroup.add(pillow2);
     loungeGroup.add(sofaGroup);
 
-    // 手前側ローベンチ
-    const bench = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.30, 0.46), sofaCushionMat);
+    // 手前側ローベンチ（面取りクッション）
+    const bench = new THREE.Mesh(createSoftBoxGeometry(0.80, 0.28, 0.44, 0.032), sofaCushionMat);
     bench.position.set(-0.26, 0.18, 1.32);
     bench.castShadow = true;
     bench.receiveShadow = true;
     loungeGroup.add(bench);
 
-    // 丸型バーチ・ローテーブル＆トレー＆マグカップ＋柔らかな丸い湯気
+    // 木目角丸ローテーブル（メイン机とデザイン統一）＆トレー＆マグカップ＋柔らかな丸い湯気
     const coffee = new THREE.Group();
     coffee.position.set(-0.22, 0, 0.06);
-    const cTop = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.055, 28), coffeeTableMat);
+    const cTop = new THREE.Mesh(createSoftBoxGeometry(0.86, 0.056, 0.64, 0.022), coffeeTableMat);
     cTop.position.y = 0.38;
     cTop.castShadow = true;
     cTop.receiveShadow = true;
     coffee.add(cTop);
-    for (let li = 0; li < 3; li += 1) {
-      const ang = (li / 3) * Math.PI * 2 + 0.4;
-      const cLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.018, 0.36, 10), tableFrameMat);
-      cLeg.position.set(Math.cos(ang) * 0.28, 0.18, Math.sin(ang) * 0.28);
+    for (const [lx, lz] of [
+      [-0.31, -0.21],
+      [0.31, -0.21],
+      [-0.31, 0.21],
+      [0.31, 0.21],
+    ]) {
+      const cLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.017, 0.36, 8), tableFrameMat);
+      cLeg.position.set(lx, 0.18, lz);
       cLeg.castShadow = true;
       coffee.add(cLeg);
     }
-    const tray = new THREE.Mesh(new THREE.CylinderGeometry(0.19, 0.19, 0.018, 20), dividerMat);
+    const tray = new THREE.Mesh(createSoftBoxGeometry(0.32, 0.018, 0.26, 0.008), dividerMat);
     tray.position.set(0, 0.417, 0);
     coffee.add(tray);
-    const cup1 = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.042, 0.095, 12), mugMat);
+    const cup1 = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.040, 0.092, 10), mugMat);
     cup1.position.set(-0.06, 0.47, -0.04);
     coffee.add(cup1);
-    const cup2 = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.042, 0.095, 12), mugMat);
+    const cup2 = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.040, 0.092, 10), mugMat);
     cup2.position.set(0.07, 0.47, 0.06);
     coffee.add(cup2);
 
@@ -2305,23 +2601,31 @@ export default function StudyRoom3D({
     const desks: DeskRuntime[] = [];
     const hitboxes: THREE.Mesh[] = [];
     const hitboxMat = new THREE.MeshBasicMaterial({ visible: false });
-    const sharedDeskMatGeo = new THREE.BoxGeometry(0.94, 0.01, 0.56);
+    const raceBoardHitbox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.94, 1.46),
+      hitboxMat
+    );
+    raceBoardHitbox.position.set(0.06, 0, 0);
+    raceBoardHitbox.userData.openRaceSheet = true;
+    wbGroup.add(raceBoardHitbox);
+    hitboxes.push(raceBoardHitbox);
+    const sharedDeskMatGeo = createSoftBoxGeometry(0.94, 0.012, 0.56, 0.006);
     const sharedStripGeo = new THREE.BoxGeometry(1.42, 0.016, 0.048);
     const sharedNbCoverGeo = new THREE.BoxGeometry(0.46, 0.02, 0.32);
     const sharedPageGeo = new THREE.BoxGeometry(0.20, 0.012, 0.28);
     const sharedPoolGeo = new THREE.PlaneGeometry(1.24, 1.24);
-    const sharedChairSeatGeo = new THREE.BoxGeometry(0.50, 0.055, 0.46);
-    const sharedChairBackGeo = new THREE.BoxGeometry(0.50, 0.32, 0.052);
-    const sharedChairLegGeo = new THREE.BoxGeometry(0.045, 0.43, 0.045);
+    const sharedChairSeatGeo = createSoftBoxGeometry(0.50, 0.056, 0.46, 0.018);
+    const sharedChairBackGeo = createSoftBoxGeometry(0.50, 0.31, 0.054, 0.016);
+    const sharedChairLegGeo = new THREE.CylinderGeometry(0.022, 0.016, 0.43, 8);
     const sharedHitboxGeo = new THREE.BoxGeometry(1.62, 1.55, 1.55);
     const sharedAvatarAssets = createSharedAvatarAssets();
 
-    // デスクランプ用 PointLight プール（デスクトップは最大4灯、モバイルは0灯でフラグメントシェーダー負荷を一定化）
+    // デスクランプ用 PointLight プール（デスクトップは最大4灯、柔らかく広げて白飛びを防止）
     const deskLampLightPool: THREE.PointLight[] = [];
     if (!isLite) {
       const poolSize = Math.min(4, Math.max(1, currentMembers.length));
       for (let lp = 0; lp < poolSize; lp += 1) {
-        const pl = new THREE.PointLight('#FFD399', 0, 4.0, 2);
+        const pl = new THREE.PointLight('#FFD7A4', 0, 2.8, 1.6);
         pl.castShadow = false;
         roomGroup.add(pl);
         deskLampLightPool.push(pl);
@@ -2337,24 +2641,24 @@ export default function StudyRoom3D({
       seatGroup.rotation.y = seat.rotationY;
       roomGroup.add(seatGroup);
 
-      // デスクマット（座った腕とペンが自然に届く距離へ微調整）
+      // デスクマット（ペールブルー / セージグリーン系で個人席を明確化）
       const deskMatMeshMat = new THREE.MeshStandardMaterial({
-        color: member.isMe ? '#DBEAFE' : '#D1FAE5',
-        roughness: 0.92,
+        color: member.isMe ? '#DCE8EF' : '#D4E0DA',
+        roughness: 0.94,
         transparent: true,
-        opacity: member.status === 'running' ? 0.85 : 0.44,
+        opacity: member.status === 'running' ? 0.92 : 0.52,
       });
       const deskMat = new THREE.Mesh(sharedDeskMatGeo, deskMatMeshMat);
-      deskMat.position.set(-0.10, tabletopSurfaceY + 0.005, -0.74);
+      deskMat.position.set(-0.10, tabletopSurfaceY + 0.006, -0.74);
       deskMat.receiveShadow = true;
       seatGroup.add(deskMat);
 
-      // 席前のアクセントライン（自分=青 / 仲間=緑）
+      // 席前のアクセントライン（自分=ブルーグレー / 仲間=セージグリーン）
       const accentStripMat = new THREE.MeshStandardMaterial({
-        color: member.isMe ? '#0057FF' : '#008253',
-        roughness: 0.52,
+        color: member.isMe ? '#536C80' : '#829E91',
+        roughness: 0.68,
         transparent: true,
-        opacity: member.status === 'running' ? 0.92 : 0.34,
+        opacity: member.status === 'running' ? 0.92 : 0.38,
       });
       const strip = new THREE.Mesh(sharedStripGeo, accentStripMat);
       strip.position.set(0, tabletopSurfaceY + 0.008, -0.50);
@@ -2362,8 +2666,8 @@ export default function StudyRoom3D({
 
       // 開いたノート（座った姿勢のペン先にぴったり合う位置）
       const notebookCoverMat = new THREE.MeshStandardMaterial({
-        color: member.isMe ? '#2563EB' : '#008253',
-        roughness: 0.82,
+        color: member.isMe ? '#536C80' : '#829E91',
+        roughness: 0.86,
       });
       const nbCover = new THREE.Mesh(sharedNbCoverGeo, notebookCoverMat);
       nbCover.position.set(-0.04, tabletopSurfaceY + 0.016, -0.70);
@@ -2406,7 +2710,7 @@ export default function StudyRoom3D({
       pool.renderOrder = 20;
       seatGroup.add(pool);
 
-      const localLampPos = new THREE.Vector3(lampX + 0.22, tabletopSurfaceY + 0.36, lampZ + 0.16);
+      const localLampPos = new THREE.Vector3(lampX + 0.24, tabletopSurfaceY + 0.44, lampZ + 0.18);
       const lampWorldPos = localLampPos
         .clone()
         .applyAxisAngle(new THREE.Vector3(0, 1, 0), seat.rotationY)
@@ -2425,19 +2729,28 @@ export default function StudyRoom3D({
         tabletopSurfaceY
       );
 
-      // 椅子
+      // 北欧チェア（木製座面＋ファブリッククッション＋傾斜背もたれ＋テーパー脚）
       const chairGroup = new THREE.Group();
       chairGroup.position.set(0, 0, member.status === 'running' ? -0.10 : -0.18);
       seatGroup.add(chairGroup);
 
-      const cSeat = new THREE.Mesh(sharedChairSeatGeo, tableFrameMat);
-      cSeat.position.set(0, 0.44, 0);
+      const cSeat = new THREE.Mesh(sharedChairSeatGeo, tableTopMat);
+      cSeat.position.set(0, 0.435, 0);
       cSeat.castShadow = true;
       cSeat.receiveShadow = true;
       chairGroup.add(cSeat);
 
-      const cBack = new THREE.Mesh(sharedChairBackGeo, tableFrameMat);
-      cBack.position.set(0, 0.62, 0.20);
+      const cCushion = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.026, 0.41),
+        tableFrameMat
+      );
+      cCushion.position.set(0, 0.462, -0.005);
+      cCushion.receiveShadow = true;
+      chairGroup.add(cCushion);
+
+      const cBack = new THREE.Mesh(sharedChairBackGeo, tableTopMat);
+      cBack.position.set(0, 0.65, 0.21);
+      cBack.rotation.x = 0.09;
       cBack.castShadow = true;
       chairGroup.add(cBack);
 
@@ -2448,7 +2761,7 @@ export default function StudyRoom3D({
         [0.19, 0.17],
       ]) {
         const cLeg = new THREE.Mesh(sharedChairLegGeo, lampMetalMat);
-        cLeg.position.set(cx, 0.215, cz);
+        cLeg.position.set(cx, 0.212, cz);
         chairGroup.add(cLeg);
       }
 
@@ -2471,6 +2784,17 @@ export default function StudyRoom3D({
       roomGroup.add(rig.group);
 
       const initSeatPos = getDeskSeatWorldPos(seat);
+      const initSlot = layout.lounge.slots[idx % layout.lounge.slots.length];
+      const initIsLounge = member.status === 'paused';
+      const initPosX = initIsLounge ? initSlot.x : initSeatPos.x;
+      const initPosZ = initIsLounge ? initSlot.z : initSeatPos.z;
+      const initRotY = initIsLounge ? initSlot.rotationY : seat.rotationY;
+      const initGroundY = initIsLounge ? deckH : 0;
+      const initSeatY = initIsLounge ? initSlot.seatY : 0.468;
+      if (member.status !== 'idle') {
+        rig.group.position.set(initPosX, initGroundY, initPosZ);
+        rig.group.rotation.y = initRotY;
+      }
       desks.push({
         studentId: member.studentId,
         isMe: member.isMe,
@@ -2490,21 +2814,22 @@ export default function StudyRoom3D({
         lastBookCount: initBookCount,
         lastGoalReached: member.goalReached,
         lastIsDark: initPreset.isDarkSurface,
-        currentAvatarX: initSeatPos.x,
-        currentAvatarY: 0,
-        currentAvatarZ: initSeatPos.z,
-        currentAvatarRotY: seat.rotationY,
-        currentGroundY: 0,
-        avatarInitialized: false,
-        activity: member.status === 'paused' ? 'seated-lounge' : 'seated-desk',
-        targetZone: member.status === 'paused' ? 'lounge' : 'desk',
+        currentAvatarX: initPosX,
+        currentAvatarY: initGroundY,
+        currentAvatarZ: initPosZ,
+        currentAvatarRotY: initRotY,
+        currentGroundY: initGroundY,
+        avatarInitialized: member.status !== 'idle',
+        leaving: false,
+        activity: initIsLounge ? 'seated-lounge' : 'seated-desk',
+        targetZone: initIsLounge ? 'lounge' : 'desk',
         waypoints: [],
         waypointIdx: 0,
-        finalGoalX: initSeatPos.x,
-        finalGoalZ: initSeatPos.z,
-        finalGoalRotY: seat.rotationY,
-        finalSeatY: 0.468,
-        targetSlotIdx: 0,
+        finalGoalX: initPosX,
+        finalGoalZ: initPosZ,
+        finalGoalRotY: initRotY,
+        finalSeatY: initSeatY,
+        targetSlotIdx: idx % layout.lounge.slots.length,
         sitBlend: 1,
         walkPhase: idx * 1.4,
         lastTransform: '',
@@ -2513,11 +2838,11 @@ export default function StudyRoom3D({
       });
     });
 
-    // カメラ・回転・ズーム（没入寄りのフレーミング＋深ズーム＋目線高さチルト）
-    const ISO_AZIMUTH = Math.PI / 4;
-    const ISO_ELEVATION = Math.atan(1 / Math.SQRT2);
-    const MIN_ZOOM = 0.92;
-    const MAX_ZOOM = 5.4;
+    // カメラ・回転・ズーム（望遠寄りFOV=30・洗練された建築ジオラマ画角）
+    const ISO_AZIMUTH = 0.62;
+    const ISO_ELEVATION = 0.49;
+    const MIN_ZOOM = 0.72;
+    const MAX_ZOOM = 4.2;
     const MIN_ELEVATION = 0.08;
     let azimuth = ISO_AZIMUTH;
     let elevation = ISO_ELEVATION;
@@ -2530,7 +2855,7 @@ export default function StudyRoom3D({
     let baseCamDist = 14;
     let currentWidth = Math.max(1, container.clientWidth);
     let currentHeight = Math.max(1, container.clientHeight);
-    const baseTarget = new THREE.Vector3(0, 0.78, table.centerZ * 0.45);
+    const baseTarget = new THREE.Vector3(0.22, 0.86, table.centerZ * 0.28);
     const currentTarget = baseTarget.clone();
     const desiredTarget = new THREE.Vector3();
     const panOffset = new THREE.Vector3();
@@ -2555,8 +2880,8 @@ export default function StudyRoom3D({
         uNear: { value: camera.near },
         uFar: { value: camera.far },
         uFocus: { value: 14.0 },
-        uAperture: { value: 0.0020 },
-        uMaxBlur: { value: 0.0072 },
+        uAperture: { value: 0.0009 },
+        uMaxBlur: { value: 0.0032 },
         uTapCount: { value: 24 },
       },
       vertexShader: /* glsl */ `
@@ -2584,7 +2909,7 @@ export default function StudyRoom3D({
 
         void main() {
           float centerDepth = linearDepth(texture2D(tDepth, vUv).r);
-          float centerBlur = clamp(max(0.0, abs(centerDepth - uFocus) - 1.35) * uAperture, 0.0, uMaxBlur);
+          float centerBlur = clamp(max(0.0, abs(centerDepth - uFocus) - 2.6) * uAperture, 0.0, uMaxBlur);
 
           vec4 centerCol = texture2D(tColor, vUv);
           if (centerBlur < 0.0004) {
@@ -2658,10 +2983,29 @@ export default function StudyRoom3D({
       const aspect = currentWidth / currentHeight;
       renderer.setSize(currentWidth, currentHeight, false);
 
-      const neededHalfHForHeight = platformD * 0.44 + 0.95;
-      const neededHalfHForWidth = (platformW * 0.44) / Math.max(0.75, aspect);
-      baseFrustumHalfH = clamp(Math.max(neededHalfHForHeight, neededHalfHForWidth, 3.0), 3.0, 7.2);
+      // 回転角（ISO_AZIMUTH）を考慮した実際の投影幅・高さからPC/スマホ両対応の余白付き画角を算出
+      const cosA = Math.abs(Math.cos(ISO_AZIMUTH));
+      const sinA = Math.abs(Math.sin(ISO_AZIMUTH));
+      const projW = platformW * cosA + platformD * sinA + 1.15;
+      const projH = (platformW * sinA + platformD * cosA) * Math.sin(ISO_ELEVATION) + 2.85;
+
+      const isPortrait = aspect < 0.9;
+      const widthPad = isPortrait ? 0.53 : 0.56;
+      const heightPad = isPortrait ? 0.56 : 0.56;
+
+      const neededHalfHForHeight = projH * heightPad;
+      const neededHalfHForWidth = (projW * widthPad) / Math.max(0.36, aspect);
+      baseFrustumHalfH = clamp(
+        Math.max(neededHalfHForHeight, neededHalfHForWidth, 3.0),
+        3.0,
+        isPortrait ? 19.0 : 8.8
+      );
       baseCamDist = baseFrustumHalfH / Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2));
+
+      if (scene.fog instanceof THREE.Fog) {
+        scene.fog.near = Math.max(40, baseCamDist * 1.9);
+        scene.fog.far = Math.max(90, baseCamDist * 4.2);
+      }
 
       camera.aspect = aspect;
       camera.updateProjectionMatrix();
@@ -2705,6 +3049,7 @@ export default function StudyRoom3D({
       const worldDx = (-screenDx * rightX + screenDy * forwardX) * panScale;
       const worldDz = (-screenDx * rightZ + screenDy * forwardZ) * panScale;
       targetPanOffset.x = clamp(baseX + worldDx, -maxPanX, maxPanX);
+      targetPanOffset.y = 0;
       targetPanOffset.z = clamp(baseZ + worldDz, -maxPanZ, maxPanZ);
     };
 
@@ -2823,9 +3168,13 @@ export default function StudyRoom3D({
         raycaster.setFromCamera(pointerNdc, camera);
         const hits = raycaster.intersectObjects(hitboxes, false);
         if (hits.length > 0) {
-          const hitId = hits[0].object.userData.studentId as string | undefined;
-          if (hitId) {
-            onSelectStudentRef.current(focusedIdRef.current === hitId ? null : hitId);
+          const hitData = hits[0].object.userData as { studentId?: string; openRaceSheet?: boolean };
+          if (hitData.openRaceSheet && leftWallOpacity > 0.35) {
+            onClickRaceBoardRef.current?.();
+          } else if (hitData.studentId) {
+            onSelectStudentRef.current(
+              focusedIdRef.current === hitData.studentId ? null : hitData.studentId
+            );
           }
           lastTapMs = 0;
         } else {
@@ -2956,26 +3305,44 @@ export default function StudyRoom3D({
             targetAzimuth = ISO_AZIMUTH;
             targetElevation = ISO_ELEVATION;
             targetPanOffset.set(0, 0, 0);
+          } else if (cmd.preset === 'race') {
+            targetZoom = 3.25;
+            targetAzimuth = 1.22;
+            targetElevation = 0.04;
+            targetPanOffset.set(
+              -platformW / 2 + 0.35 - baseTarget.x,
+              1.58 - baseTarget.y,
+              -1.16 - baseTarget.z
+            );
+          } else if (cmd.preset === 'board') {
+            targetZoom = 2.08;
+            targetAzimuth = 1.26;
+            targetElevation = 0.04;
+            targetPanOffset.set(
+              -platformW / 2 + 0.55 - baseTarget.x,
+              1.58 - baseTarget.y,
+              -0.18 - baseTarget.z
+            );
           } else if (cmd.preset === 'table') {
-            targetZoom = 3.2;
-            targetAzimuth = 0.58;
-            targetElevation = 0.14;
-            targetPanOffset.set(table.centerX * 0.65, 0, table.centerZ * 0.35);
-          } else if (cmd.preset === 'lounge') {
             targetZoom = 2.05;
-            targetAzimuth = -0.36;
+            targetAzimuth = 0.72;
+            targetElevation = 0.28;
+            targetPanOffset.set(table.centerX * 0.72, 0, table.centerZ * 0.35);
+          } else if (cmd.preset === 'lounge') {
+            targetZoom = 1.85;
+            targetAzimuth = -0.34;
             targetElevation = 0.42;
             targetPanOffset.set(lounge.centerX * 0.85, 0, lounge.centerZ * 0.55);
           } else if (cmd.preset === 'window') {
-            targetZoom = 2.95;
-            targetAzimuth = 0.06;
-            targetElevation = 0.09;
-            targetPanOffset.set(table.centerX - 0.15, 0, -platformD * 0.24);
+            targetZoom = 2.15;
+            targetAzimuth = 0.08;
+            targetElevation = 0.14;
+            targetPanOffset.set(table.centerX - 0.12, 0, -platformD * 0.20);
           } else if (cmd.preset === 'booths') {
-            targetZoom = 1.45;
-            targetAzimuth = Math.PI + 0.38;
+            targetZoom = 1.55;
+            targetAzimuth = Math.PI + 0.42;
             targetElevation = 0.38;
-            targetPanOffset.set(0, 0, 0.45);
+            targetPanOffset.set(0, 0, 0.38);
           }
         }
       }
@@ -3064,6 +3431,7 @@ export default function StudyRoom3D({
             -maxPanX,
             maxPanX
           );
+          targetPanOffset.y = 0;
           targetPanOffset.z = clamp(
             targetPanOffset.z + (kx * rightZ + kz * forwardZ) * moveSpeed,
             -maxPanZ,
@@ -3145,16 +3513,56 @@ export default function StudyRoom3D({
 
       windowPortalMask.visible = backWallOpacity > 0.58;
       exteriorGroup.visible = extFade > 0.02;
-      // カメラ仰角・方位角に合わせて空・遠景山並み・街並みを層別にパララックス補正（俯瞰でも青空・山・街が見える）
+      // カメラ仰角・方位角に合わせて空・遠景山並み・街並みを層別にパララックス補正（山が上空を覆わないよう控えめに）
       const raySlopeY = clamp(
         Math.tan(Math.max(0, elevation)) / Math.max(0.55, Math.abs(Math.cos(azimuth))),
         0,
-        1.35
+        1.15
       );
       extSkyMat.uniforms.uElevationShift.value = clamp((raySlopeY * 4.4) / 32.0, 0, 0.22);
-      farSkyGroup.position.y = -clamp(raySlopeY * 2.1, 0, 2.5);
-      farTerrainGroup.position.y = -clamp(raySlopeY * 1.45, 0, 1.8);
-      exteriorGroup.position.y = -clamp(raySlopeY * 0.45, 0, 0.55);
+      farSkyGroup.position.y = -clamp(raySlopeY * 1.45, 0, 1.85);
+      farTerrainGroup.position.y = -clamp(raySlopeY * 1.85, 0, 2.35);
+      exteriorGroup.position.y = -clamp(raySlopeY * 0.28, 0, 0.36);
+
+      // 窓面のアンカー(ax, ay, backWallZ)を通る視線レイをそのままzObj平面まで延長する正確な光学投影
+      // （ワールド座標をクランプしないため、俯瞰・大机・窓辺・自由回転すべてで窓の上空ペインに正確に収まる）
+      if (camera.position.z > backWallZ + 0.25) {
+        const zObj = backWallZ - 3.55;
+        const tRay = (zObj - camera.position.z) / (backWallZ - camera.position.z);
+        const skyScale = clamp(tRay, 1.0, 2.2);
+
+        const moonAx = clamp(
+          winX + winW * 0.33 + Math.sin(azimuth) * 0.22,
+          winX + winW * 0.25,
+          winX + winW * 0.42
+        );
+        const moonAy = clamp(
+          winY + 0.44 + Math.sin(Math.max(0, elevation)) * 0.08,
+          winY + 0.36,
+          winTop - 0.16
+        );
+        const moonWorldX = camera.position.x + (moonAx - camera.position.x) * tRay;
+        const moonWorldY = camera.position.y + (moonAy - camera.position.y) * tRay;
+        moonGroup.position.set(moonWorldX, moonWorldY - exteriorGroup.position.y, zObj);
+        moonGroup.rotation.set(0, 0, 0);
+        moonGroup.scale.setScalar(skyScale);
+
+        const sunAx = clamp(
+          winX - winW * 0.32 + Math.sin(azimuth) * 0.20,
+          winX - winW * 0.42,
+          winX - winW * 0.24
+        );
+        const sunAy = clamp(
+          winY + 0.38 + Math.sin(Math.max(0, elevation)) * 0.08,
+          winY + 0.30,
+          winTop - 0.18
+        );
+        const sunWorldX = camera.position.x + (sunAx - camera.position.x) * tRay;
+        const sunWorldY = camera.position.y + (sunAy - camera.position.y) * tRay;
+        sunGroup.position.set(sunWorldX, sunWorldY - exteriorGroup.position.y, zObj);
+        sunGroup.rotation.set(0, 0, 0);
+        sunGroup.scale.setScalar(skyScale);
+      }
       extSkyMat.uniforms.uTop.value.lerp(tmpColor.set(preset.skyTop), colorAlpha);
       extSkyMat.uniforms.uMid.value.lerp(tmpColor.set(preset.skyMid), colorAlpha);
       extSkyMat.uniforms.uBottom.value.lerp(tmpColor.set(preset.skyBottom), colorAlpha);
@@ -3380,7 +3788,15 @@ export default function StudyRoom3D({
         (Math.max(0.18, preset.pendantGlow * 1.15) - boothLedMat.emissiveIntensity) * colorAlpha;
       sconceBulbMat.emissiveIntensity +=
         (Math.max(0.22, preset.pendantGlow * 1.3) - sconceBulbMat.emissiveIntensity) * colorAlpha;
-      apronMat.color.lerp(tmpColor.set(preset.sceneBg), colorAlpha);
+      plinthMat.color.lerp(tmpColor.set(preset.isDarkSurface ? '#4C6275' : '#D6CEBE'), colorAlpha);
+      contactShadowMat.opacity += ((preset.isDarkSurface ? 0.56 : 0.34) - contactShadowMat.opacity) * colorAlpha;
+      studioFloorMat.uniforms.uCenterColor.value.lerp(
+        tmpColor.set(preset.isDarkSurface ? '#425870' : '#E2E7EC'),
+        colorAlpha
+      );
+      studioFloorMat.uniforms.uEdgeColor.value.lerp(tmpColor.set(preset.sceneBg), colorAlpha);
+      studioFloorMat.uniforms.uOpacity.value +=
+        ((preset.isDarkSurface ? 0.42 : 0.55) - studioFloorMat.uniforms.uOpacity.value) * colorAlpha;
       if (scene.fog instanceof THREE.Fog) {
         scene.fog.color.lerp(tmpColor.set(preset.sceneBg), colorAlpha);
       }
@@ -3422,7 +3838,7 @@ export default function StudyRoom3D({
           colorAlpha;
       }
       for (let p = 0; p < pendantLights.length; p += 1) {
-        const targetInt = isLite ? preset.pendantGlow * 1.8 : preset.pendantGlow * 1.35;
+        const targetInt = isLite ? preset.pendantGlow * 1.15 : preset.pendantGlow * 0.82;
         pendantLights[p].intensity += (targetInt - pendantLights[p].intensity) * colorAlpha;
       }
       const anyPaused = pIdx > 0;
@@ -3520,9 +3936,38 @@ export default function StudyRoom3D({
         }
         d.chairGroup.position.z += (targetChairLocalZ - d.chairGroup.position.z) * (1 - Math.exp(-7.5 * dt));
 
-        d.avatarGroup.visible = isOccupied;
-        if (isOccupied) {
-          const desiredZone: 'desk' | 'lounge' = isPaused ? 'lounge' : 'desk';
+        if (!isOccupied && d.avatarInitialized && !d.leaving) {
+          const slotIdx = (pausedOrder.get(d.studentId) ?? 0) % lounge.slots.length;
+          const slot = lounge.slots[slotIdx];
+          if (prefersReducedMotion) {
+            d.avatarInitialized = false;
+            d.avatarGroup.visible = false;
+            d.activity = 'seated-desk';
+            d.waypoints = [];
+            d.waypointIdx = 0;
+          } else {
+            d.leaving = true;
+            d.waypoints = buildDoorWalkPath(
+              'leave',
+              d.targetZone,
+              d.seat,
+              slot,
+              table,
+              lounge,
+              loungeDeckLeft,
+              stepCenterZ,
+              doorWorldX,
+              doorInnerZ,
+              doorThresholdZ
+            );
+            d.waypointIdx = 0;
+            d.activity = d.sitBlend > 0.15 ? 'leaving-stand' : 'leaving-walk';
+            shadowDirty = true;
+          }
+        }
+
+        d.avatarGroup.visible = isOccupied || d.leaving;
+        if (isOccupied || d.leaving) {
           const slotIdx = (pausedOrder.get(d.studentId) ?? 0) % lounge.slots.length;
           const slot = lounge.slots[slotIdx];
           const deskSeatPos = getDeskSeatWorldPos(d.seat);
@@ -3531,82 +3976,164 @@ export default function StudyRoom3D({
           const standLoungeX = slot.x - Math.sin(slot.rotationY) * 0.36;
           const standLoungeZ = slot.z - Math.cos(slot.rotationY) * 0.36;
 
-          const goalX = desiredZone === 'lounge' ? slot.x : deskSeatPos.x;
-          const goalZ = desiredZone === 'lounge' ? slot.z : deskSeatPos.z;
-          const goalRotY = desiredZone === 'lounge' ? slot.rotationY : d.seat.rotationY;
-          const goalSeatY = desiredZone === 'lounge' ? slot.seatY : 0.468;
-          const goalGroundY = desiredZone === 'lounge' ? deckH : 0;
+          if (isOccupied) {
+            const desiredZone: 'desk' | 'lounge' = isPaused ? 'lounge' : 'desk';
+            const goalX = desiredZone === 'lounge' ? slot.x : deskSeatPos.x;
+            const goalZ = desiredZone === 'lounge' ? slot.z : deskSeatPos.z;
+            const goalRotY = desiredZone === 'lounge' ? slot.rotationY : d.seat.rotationY;
+            const goalSeatY = desiredZone === 'lounge' ? slot.seatY : 0.468;
+            const goalGroundY = desiredZone === 'lounge' ? deckH : 0;
 
-          if (!d.avatarInitialized) {
-            d.avatarInitialized = true;
-            d.targetZone = desiredZone;
-            d.targetSlotIdx = slotIdx;
-            d.finalGoalX = goalX;
-            d.finalGoalZ = goalZ;
-            d.finalGoalRotY = goalRotY;
-            d.finalSeatY = goalSeatY;
-            d.waypoints = [];
-            d.waypointIdx = 0;
-            shadowDirty = true;
-
-            if (desiredZone === 'desk' && ea.active && ea.studentId === d.studentId && !prefersReducedMotion) {
-              // 入室演出：席の後ろに立って歩き寄り、自然に椅子へ腰掛ける
-              d.currentAvatarX = d.seat.x + Math.sin(d.seat.rotationY) * 0.92;
-              d.currentAvatarZ = d.seat.z + Math.cos(d.seat.rotationY) * 0.92;
-              d.currentGroundY = 0;
-              d.currentAvatarY = 0;
-              d.currentAvatarRotY = d.seat.rotationY;
-              d.sitBlend = 0;
+            if (d.leaving) {
+              // 退室歩行中に再入室したときは、その場から滑らかに席へ引き返す
+              d.leaving = false;
+              d.targetZone = desiredZone;
+              d.targetSlotIdx = slotIdx;
+              d.finalGoalX = goalX;
+              d.finalGoalZ = goalZ;
+              d.finalGoalRotY = goalRotY;
+              d.finalSeatY = goalSeatY;
+              d.waypoints = [{ x: desiredZone === 'lounge' ? standLoungeX : standDeskX, y: goalGroundY, z: desiredZone === 'lounge' ? standLoungeZ : standDeskZ }];
+              d.waypointIdx = 0;
               d.activity = 'walking';
-              d.waypoints = [{ x: standDeskX, y: 0, z: standDeskZ }];
-            } else {
-              d.currentAvatarX = goalX;
-              d.currentAvatarZ = goalZ;
-              d.currentGroundY = goalGroundY;
-              d.currentAvatarY = goalGroundY;
-              d.currentAvatarRotY = goalRotY;
-              d.sitBlend = 1;
-              d.activity = desiredZone === 'lounge' ? 'seated-lounge' : 'seated-desk';
-            }
-          } else if (desiredZone !== d.targetZone || (desiredZone === 'lounge' && slotIdx !== d.targetSlotIdx)) {
-            const prevZone = d.targetZone;
-            d.targetZone = desiredZone;
-            d.targetSlotIdx = slotIdx;
-            d.finalGoalX = goalX;
-            d.finalGoalZ = goalZ;
-            d.finalGoalRotY = goalRotY;
-            d.finalSeatY = goalSeatY;
-            shadowDirty = true;
-
-            if (prefersReducedMotion) {
-              d.currentAvatarX = goalX;
-              d.currentAvatarZ = goalZ;
-              d.currentGroundY = goalGroundY;
-              d.currentAvatarY = goalGroundY;
-              d.currentAvatarRotY = goalRotY;
-              d.sitBlend = 1;
+              shadowDirty = true;
+            } else if (!d.avatarInitialized) {
+              d.avatarInitialized = true;
+              d.leaving = false;
+              d.targetZone = desiredZone;
+              d.targetSlotIdx = slotIdx;
+              d.finalGoalX = goalX;
+              d.finalGoalZ = goalZ;
+              d.finalGoalRotY = goalRotY;
+              d.finalSeatY = goalSeatY;
               d.waypoints = [];
               d.waypointIdx = 0;
-              d.activity = desiredZone === 'lounge' ? 'seated-lounge' : 'seated-desk';
-            } else {
-              d.waypoints = buildWalkPath(
-                prevZone,
-                desiredZone,
-                d.seat,
-                slot,
-                table,
-                lounge,
-                loungeDeckLeft,
-                stepCenterZ
-              );
-              d.waypointIdx = 0;
-              d.activity = d.sitBlend > 0.15 ? 'standing-up' : 'walking';
+              shadowDirty = true;
+
+              if (desiredZone === 'desk' && !prefersReducedMotion) {
+                // 入室演出：玄関ドアから部屋に入り、通路を通って自分の席へ着席
+                d.currentAvatarX = doorWorldX;
+                d.currentAvatarZ = doorThresholdZ;
+                d.currentGroundY = 0;
+                d.currentAvatarY = 0;
+                d.currentAvatarRotY = 0;
+                d.sitBlend = 0;
+                d.activity = 'walking';
+                d.waypoints = buildDoorWalkPath(
+                  'enter',
+                  'desk',
+                  d.seat,
+                  slot,
+                  table,
+                  lounge,
+                  loungeDeckLeft,
+                  stepCenterZ,
+                  doorWorldX,
+                  doorInnerZ,
+                  doorThresholdZ
+                );
+              } else {
+                d.currentAvatarX = goalX;
+                d.currentAvatarZ = goalZ;
+                d.currentGroundY = goalGroundY;
+                d.currentAvatarY = goalGroundY;
+                d.currentAvatarRotY = goalRotY;
+                d.sitBlend = 1;
+                d.activity = desiredZone === 'lounge' ? 'seated-lounge' : 'seated-desk';
+              }
+            } else if (desiredZone !== d.targetZone || (desiredZone === 'lounge' && slotIdx !== d.targetSlotIdx)) {
+              const prevZone = d.targetZone;
+              d.targetZone = desiredZone;
+              d.targetSlotIdx = slotIdx;
+              d.finalGoalX = goalX;
+              d.finalGoalZ = goalZ;
+              d.finalGoalRotY = goalRotY;
+              d.finalSeatY = goalSeatY;
+              shadowDirty = true;
+
+              if (prefersReducedMotion) {
+                d.currentAvatarX = goalX;
+                d.currentAvatarZ = goalZ;
+                d.currentGroundY = goalGroundY;
+                d.currentAvatarY = goalGroundY;
+                d.currentAvatarRotY = goalRotY;
+                d.sitBlend = 1;
+                d.waypoints = [];
+                d.waypointIdx = 0;
+                d.activity = desiredZone === 'lounge' ? 'seated-lounge' : 'seated-desk';
+              } else {
+                d.waypoints = buildWalkPath(
+                  prevZone,
+                  desiredZone,
+                  d.seat,
+                  slot,
+                  table,
+                  lounge,
+                  loungeDeckLeft,
+                  stepCenterZ
+                );
+                d.waypointIdx = 0;
+                d.activity = d.sitBlend > 0.15 ? 'standing-up' : 'walking';
+              }
             }
           }
 
-          // ステートマシン更新（立ち上がり → 経路歩行＋階段昇降 → 着席）
+          const goalGroundY = d.targetZone === 'lounge' ? deckH : 0;
+
+          // ステートマシン更新（立ち上がり → 経路歩行＋階段昇降 → 着席 / 退室ドア通過）
           let walkingOnStairs = false;
-          if (d.activity === 'standing-up') {
+          if (d.activity === 'leaving-stand') {
+            anySeatMoving = true;
+            d.sitBlend = Math.max(0, d.sitBlend - dt * 2.9);
+            const standX = d.targetZone === 'lounge' ? standLoungeX : standDeskX;
+            const standZ = d.targetZone === 'lounge' ? standLoungeZ : standDeskZ;
+            const stepAlpha = 1 - Math.exp(-6.5 * dt);
+            d.currentAvatarX += (standX - d.currentAvatarX) * stepAlpha;
+            d.currentAvatarZ += (standZ - d.currentAvatarZ) * stepAlpha;
+            if (d.sitBlend <= 0.01) {
+              d.sitBlend = 0;
+              d.activity = 'leaving-walk';
+            }
+          } else if (d.activity === 'leaving-walk') {
+            anySeatMoving = true;
+            const wp = d.waypoints[d.waypointIdx];
+            if (!wp) {
+              d.leaving = false;
+              d.avatarInitialized = false;
+              d.avatarGroup.visible = false;
+              d.activity = 'seated-desk';
+              d.waypoints = [];
+              d.waypointIdx = 0;
+              shadowDirty = true;
+            } else {
+              walkingOnStairs = Boolean(wp.onStairs);
+              const speed = walkingOnStairs ? 1.25 : 1.65;
+              const dx = wp.x - d.currentAvatarX;
+              const dz = wp.z - d.currentAvatarZ;
+              const dist = Math.hypot(dx, dz);
+              if (dist > 0.04) {
+                const move = Math.min(dist, speed * dt);
+                d.currentAvatarX += (dx / dist) * move;
+                d.currentAvatarZ += (dz / dist) * move;
+                const targetYaw = Math.atan2(-dx, -dz);
+                d.currentAvatarRotY = lerpAngle(d.currentAvatarRotY, targetYaw, 1 - Math.exp(-10 * dt));
+                d.walkPhase += dt * (walkingOnStairs ? 7.8 : 9.0);
+              }
+              d.currentGroundY += (wp.y - d.currentGroundY) * (1 - Math.exp(-9.5 * dt));
+              if (dist <= 0.09) {
+                d.waypointIdx += 1;
+                if (d.waypointIdx >= d.waypoints.length) {
+                  d.leaving = false;
+                  d.avatarInitialized = false;
+                  d.avatarGroup.visible = false;
+                  d.activity = 'seated-desk';
+                  d.waypoints = [];
+                  d.waypointIdx = 0;
+                  shadowDirty = true;
+                }
+              }
+            }
+          } else if (d.activity === 'standing-up') {
             anySeatMoving = true;
             d.sitBlend = Math.max(0, d.sitBlend - dt * 2.8);
             const standX = d.targetZone === 'lounge' ? standDeskX : standLoungeX;
@@ -3697,7 +4224,7 @@ export default function StudyRoom3D({
           let targetTailX = 0.10;
           let targetTailZ = 0;
 
-          if (d.activity === 'walking') {
+          if (d.activity === 'walking' || d.activity === 'leaving-walk') {
             const wp = d.walkPhase;
             targetPelvisY = STANDING_HIP_Y + Math.abs(Math.sin(wp)) * 0.030;
             targetTorsoX = walkingOnStairs ? -0.10 : -0.06;
@@ -3845,7 +4372,7 @@ export default function StudyRoom3D({
         d.lampIntensity += (targetLamp - d.lampIntensity) * (1 - Math.exp(-6.5 * dt));
 
         d.lampBulbMat.emissiveIntensity = d.lampIntensity * preset.lampBulbBoost;
-        d.lampPoolMat.opacity = d.lampIntensity * preset.lampPoolBoost * (isLite ? 1.35 : 1.0);
+        d.lampPoolMat.opacity = d.lampIntensity * preset.lampPoolBoost * (isLite ? 1.15 : 1.0);
 
         if (assignedDeskLights < deskLampLightPool.length && d.lampIntensity > 0.02) {
           const pl = deskLampLightPool[assignedDeskLights];
@@ -3854,6 +4381,19 @@ export default function StudyRoom3D({
           assignedDeskLights += 1;
         }
       }
+      // 玄関ドアの自動開閉アニメーション（いずれかのアバターがドア付近にいる間だけ開く）
+      let someoneNearDoor = false;
+      for (let i = 0; i < desks.length; i += 1) {
+        const d = desks[i];
+        if (!d.avatarGroup.visible) continue;
+        if (Math.hypot(d.currentAvatarX - doorWorldX, d.currentAvatarZ - doorThresholdZ) < 1.35) {
+          someoneNearDoor = true;
+          break;
+        }
+      }
+      const targetDoorAngle = someoneNearDoor ? -0.95 : 0;
+      doorPivot.rotation.y += (targetDoorAngle - doorPivot.rotation.y) * (1 - Math.exp(-7.5 * dt));
+
       for (let lp = assignedDeskLights; lp < deskLampLightPool.length; lp += 1) {
         deskLampLightPool[lp].intensity = 0;
       }
@@ -3873,7 +4413,7 @@ export default function StudyRoom3D({
           dofMat.uniforms.uNear.value = camera.near;
           dofMat.uniforms.uFar.value = camera.far;
           dofMat.uniforms.uFocus.value = camDist;
-          dofMat.uniforms.uAperture.value = clamp(0.0018 * Math.sqrt(currentZoom), 0.0014, 0.0034);
+          dofMat.uniforms.uAperture.value = clamp(0.0009 * Math.sqrt(currentZoom), 0.0007, 0.0016);
           dofMat.uniforms.uTapCount.value = dofLiteRef.current ? 10 : 24;
           renderer.setRenderTarget(dofTarget);
           renderer.clear(true, true, true);
@@ -4048,6 +4588,8 @@ export default function StudyRoom3D({
 
     return () => {
       syncLoopRef.current = null;
+      updateBulletinRef.current = null;
+      updateRaceBoardRef.current = null;
       stopLoop();
       if (contextLostTimer !== null) {
         window.clearTimeout(contextLostTimer);
@@ -4120,9 +4662,10 @@ export default function StudyRoom3D({
               }}
               className="absolute left-0 top-0 flex flex-col items-center gap-1"
             >
-              {isOccupied && member.studyNote && (() => {
+              {!compact && isOccupied && member.studyNote && (() => {
                 const canEditMine = member.isMe && Boolean(onClickMyBubble);
-                const bubbleCls = `relative max-w-[168px] rounded-2xl px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_4px_14px_rgba(15,23,42,0.16)] break-words text-center sm:backdrop-blur-sm ${
+                const bubbleVisCls = isFocused ? 'block' : 'hidden sm:block';
+                const bubbleCls = `${bubbleVisCls} relative max-w-[168px] rounded-2xl px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_4px_14px_rgba(15,23,42,0.16)] break-words text-center sm:backdrop-blur-sm ${
                   isDark
                     ? 'bg-[#243248]/96 sm:bg-[#243248]/90 text-amber-50'
                     : 'bg-white/96 sm:bg-white/92 text-slate-900'
