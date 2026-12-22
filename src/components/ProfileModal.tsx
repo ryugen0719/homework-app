@@ -8,9 +8,11 @@ import {
   BookOpen,
   Camera,
   Check,
+  ChevronRight,
   Eye,
   EyeOff,
   KeyRound,
+  Link2,
   LoaderCircle,
   Moon,
   PencilLine,
@@ -123,6 +125,7 @@ export default function ProfileModal({
   const [pairCopyMessage, setPairCopyMessage] = useState('');
   const [pairBusy, setPairBusy] = useState(false);
   const [showLegacyKey, setShowLegacyKey] = useState(false);
+  const [sqExpanded, setSqExpanded] = useState(false);
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -492,16 +495,25 @@ export default function ProfileModal({
     }
   };
 
+  const subViewTitle =
+    mode === 'edit'
+      ? 'プロフィールを編集'
+      : mode === 'avatar'
+        ? '自習室キャラクター'
+        : mode === 'password'
+          ? 'パスワードを変更'
+          : '';
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-sm animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-sm animate-in fade-in"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[420px] max-h-[90vh] overflow-y-auto rounded-[28px] border border-line bg-card-elevated shadow-2xl"
+        className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto rounded-[28px] border border-line bg-card-elevated shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <input
@@ -512,133 +524,124 @@ export default function ProfileModal({
           className="hidden"
         />
 
-        {/* 上部カバーバナー（画像のような角丸インセット＋右上丸ボタン） */}
-        <div className="p-3 pb-0">
-          <div
-            className="relative h-32 sm:h-36 w-full rounded-[20px] overflow-hidden"
-            style={{
-              background: `linear-gradient(180deg, ${color}cc 0%, ${color}99 58%, ${color}66 78%, rgba(255,255,255,0.45) 100%)`,
-            }}
-          >
-            {/* やわらかい光のグラデーション層 */}
-            <div
-              className="absolute inset-0 pointer-events-none"
-              style={{
-                background:
-                  'radial-gradient(ellipse 85% 60% at 25% 15%, rgba(255,255,255,0.28) 0%, transparent 65%), linear-gradient(180deg, rgba(11,18,32,0.06) 0%, rgba(11,18,32,0.18) 100%)',
-              }}
-            />
-
-            {/* 編集・PW変更モード時の戻るボタン（左上） */}
-            {mode !== 'view' && (
-              <button
-                type="button"
-                onClick={resetEditDraft}
-                disabled={saving || uploading}
-                className="absolute top-3 left-3 size-9 rounded-full bg-white/90 text-[#0B1220] hover:bg-white shadow-md backdrop-blur-sm grid place-items-center transition-all active:scale-95 cursor-pointer disabled:opacity-50"
-                aria-label="プロフィールに戻る"
-                title="プロフィールに戻る"
+        {mode === 'view' ? (
+          <>
+            {/* コンパクトなカバーバナー（閉じるボタンのみ配置し情報密度を最適化） */}
+            <div className="p-2.5 pb-0">
+              <div
+                className="relative h-24 sm:h-28 w-full rounded-[20px] overflow-hidden"
+                style={{
+                  background: `linear-gradient(135deg, ${color}dd 0%, ${color}99 55%, ${color}55 100%)`,
+                }}
               >
-                <ArrowLeft size={16} />
-              </button>
-            )}
-
-            {/* 右上のフローティング丸ボタン（テーマ切替・閉じる） */}
-            <div className="absolute top-3 right-3 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                className="size-9 rounded-full bg-white/90 text-[#0B1220] hover:bg-white shadow-md backdrop-blur-sm grid place-items-center transition-all active:scale-95 cursor-pointer"
-                aria-label={theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
-                title={theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
-              >
-                {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-              </button>
-              <button
-                type="button"
-                onClick={onClose}
-                className="size-9 rounded-full bg-white/90 text-[#0B1220] hover:bg-white shadow-md backdrop-blur-sm grid place-items-center transition-all active:scale-95 cursor-pointer"
-                aria-label="閉じる"
-                title="閉じる"
-              >
-                <X size={16} />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* 中央オーバーラップアバター */}
-        <div className="relative z-10 -mt-12 flex justify-center">
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploading || saving}
-              className="group relative block rounded-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait"
-              aria-label="アイコン画像を変更"
-              title="タップしてアイコン画像を変更"
-            >
-              <StudentAvatar
-                avatarUrl={avatarUrl}
-                icon={student.icon}
-                color={color}
-                name={displayName}
-                size="2xl"
-                shape="circle"
-                className="!ring-[5px] !ring-card shadow-lg"
-              />
-              <span className="absolute inset-0 rounded-full bg-black/0 group-hover:bg-black/35 transition-colors grid place-items-center">
-                <Camera
-                  size={20}
-                  className="text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow"
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background:
+                      'radial-gradient(ellipse 80% 65% at 22% 18%, rgba(255,255,255,0.32) 0%, transparent 65%), linear-gradient(180deg, rgba(11,18,32,0.04) 0%, rgba(11,18,32,0.16) 100%)',
+                  }}
                 />
-              </span>
-              {uploading && (
-                <span className="absolute inset-0 rounded-full bg-black/60 grid place-items-center text-white">
-                  <LoaderCircle size={24} className="animate-spin" />
-                </span>
-              )}
-            </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="absolute top-2.5 right-2.5 size-8 rounded-full bg-white/90 text-[#0B1220] hover:bg-white shadow-sm backdrop-blur-sm grid place-items-center transition-all active:scale-95 cursor-pointer"
+                  aria-label="閉じる"
+                  title="閉じる"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
 
+            {/* 中央オーバーラップアバター */}
+            <div className="relative z-10 -mt-11 flex justify-center">
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading || saving}
+                  className="group relative block rounded-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait"
+                  aria-label="アイコン画像を変更"
+                  title="タップしてアイコン画像を変更"
+                >
+                  <StudentAvatar
+                    avatarUrl={avatarUrl}
+                    icon={student.icon}
+                    color={color}
+                    name={displayName}
+                    size="xl"
+                    shape="circle"
+                    className="!ring-[4px] !ring-card-elevated shadow-md"
+                  />
+                  <span className="absolute inset-0 rounded-full bg-black/0 group-hover:bg-black/35 transition-colors grid place-items-center">
+                    <Camera
+                      size={18}
+                      className="text-white opacity-0 group-hover:opacity-100 transition-opacity drop-shadow"
+                    />
+                  </span>
+                  {uploading && (
+                    <span className="absolute inset-0 rounded-full bg-black/60 grid place-items-center text-white">
+                      <LoaderCircle size={20} className="animate-spin" />
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploading || saving}
+                  className="absolute -bottom-0.5 -right-0.5 size-7 rounded-full bg-card-elevated border border-line text-ink hover:text-primary hover:border-primary/50 shadow-sm grid place-items-center transition-all active:scale-95 cursor-pointer disabled:opacity-50"
+                  aria-label="アイコン画像をアップロード"
+                  title="アイコン画像を変更"
+                >
+                  <Camera size={12} />
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+          /* サブ画面用コンパクト固定ヘッダー（バナー分を省き1画面に収めやすくする） */
+          <div className="sticky top-0 z-20 flex items-center justify-between gap-2 px-4 py-3 border-b border-line/70 bg-card-elevated/95 backdrop-blur-sm">
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={uploading || saving}
-              className="absolute bottom-0 right-0 size-9 rounded-full bg-card-elevated border border-line text-ink hover:text-primary hover:border-primary/50 shadow-md grid place-items-center transition-all active:scale-95 cursor-pointer disabled:opacity-50"
-              aria-label="アイコン画像をアップロード"
-              title="アイコン画像を変更"
+              onClick={resetEditDraft}
+              disabled={saving || uploading || savingAvatar}
+              className="size-8 rounded-full bg-card-subtle hover:bg-line/60 text-ink grid place-items-center transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              aria-label="戻る"
+              title="戻る"
             >
-              <Camera size={13} />
+              <ArrowLeft size={16} />
+            </button>
+            <h3 id="profile-modal-title" className="m-0 text-sm sm:text-base font-extrabold text-ink truncate">
+              {subViewTitle}
+            </h3>
+            <button
+              type="button"
+              onClick={onClose}
+              className="size-8 rounded-full bg-card-subtle hover:bg-line/60 text-ink grid place-items-center transition-colors cursor-pointer shrink-0"
+              aria-label="閉じる"
+              title="閉じる"
+            >
+              <X size={15} />
             </button>
           </div>
-        </div>
+        )}
 
         {mode === 'view' ? (
-          /* プロフィール表示モード */
-          <div className="px-5 pt-3 pb-5">
+          /* プロフィール表示モード（グループ化リストで見通しよく整理） */
+          <div className="px-4 sm:px-5 pt-2.5 pb-5 space-y-4">
+            {/* プロフィール見出し */}
             <div className="text-center">
-              <p className="m-0 text-xs font-medium text-muted">
-                @{student.name}
-              </p>
-
-              <div className="mt-1 flex items-center justify-center gap-1.5">
+              <div className="flex items-center justify-center gap-1.5">
                 <h3
                   id="profile-modal-title"
-                  className="m-0 text-xl sm:text-2xl font-extrabold tracking-tight text-ink truncate max-w-[260px]"
+                  className="m-0 text-lg sm:text-xl font-extrabold tracking-tight text-ink truncate max-w-[260px]"
                 >
                   {displayName}
                 </h3>
-                <BadgeCheck size={19} className="text-ink shrink-0" aria-hidden="true" />
+                <BadgeCheck size={17} className="text-primary shrink-0" aria-hidden="true" />
               </div>
-
-              <p className="m-0 mt-1.5 text-xs sm:text-sm text-ink/80">
-                {monthRecordedDays > 0
-                  ? `今月の学習 ${formatDuration(monthTotalMinutes)}・${monthRecordedDays}日記録`
-                  : '毎日の学習を記録中'}
-              </p>
-
-              <p className="m-0 mt-1 text-xs text-muted">
-                <span>{rankingOptOut ? 'レース非表示' : 'レース参加中'}</span>
+              <p className="m-0 mt-0.5 text-[11px] font-medium text-muted">
+                @{student.name}
                 {joinedLabel && (
                   <>
                     <span className="mx-1.5 opacity-60">·</span>
@@ -647,150 +650,54 @@ export default function ProfileModal({
                 )}
               </p>
 
-              {/* メインピルアクション（編集 / アカウント切り替え） */}
-              <div className="mt-5 flex items-center justify-center gap-2.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError('');
-                    setMode('edit');
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full bg-ink text-card dark:bg-white dark:text-[#0B1220] text-xs sm:text-sm font-bold hover:opacity-90 active:scale-95 transition-all shadow-subtle cursor-pointer"
-                >
-                  <PencilLine size={14} />
-                  <span>プロフィール編集</span>
-                </button>
-
-                <button
-                  type="button"
-                  disabled={isLiveActive}
-                  onClick={onSwitchAccount}
-                  title={isLiveActive ? 'タイマー計測中はアカウントを切り替えられません' : 'アカウントを切り替える'}
-                  className="inline-flex items-center justify-center gap-1.5 px-5 py-2.5 rounded-full border border-line-strong bg-card-subtle/60 hover:bg-card-subtle text-ink text-xs sm:text-sm font-bold active:scale-95 transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed disabled:active:scale-100"
-                >
-                  <ArrowLeftRight size={14} />
-                  <span>アカウント切り替え</span>
-                </button>
+              {/* 今月のサマリー（コンパクト3列） */}
+              <div className="mt-3 grid grid-cols-3 divide-x divide-line/60 rounded-2xl bg-card-subtle/50 border border-line/60 py-2">
+                <div className="px-2">
+                  <p className="m-0 text-[10px] font-semibold text-muted">今月の学習</p>
+                  <p className="m-0 mt-0.5 text-xs sm:text-sm font-extrabold font-numbers text-ink">
+                    {monthRecordedDays > 0 ? formatDuration(monthTotalMinutes) : '0分'}
+                  </p>
+                </div>
+                <div className="px-2">
+                  <p className="m-0 text-[10px] font-semibold text-muted">記録日数</p>
+                  <p className="m-0 mt-0.5 text-xs sm:text-sm font-extrabold font-numbers text-ink">
+                    {monthRecordedDays}日
+                  </p>
+                </div>
+                <div className="px-2">
+                  <p className="m-0 text-[10px] font-semibold text-muted">レース</p>
+                  <p className={`m-0 mt-0.5 text-xs sm:text-sm font-extrabold ${rankingOptOut ? 'text-muted' : 'text-primary'}`}>
+                    {rankingOptOut ? '非表示' : '参加中'}
+                  </p>
+                </div>
               </div>
 
-              {isLiveActive && (
-                <p className="m-0 mt-2.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                  タイマー計測中はアカウントを切り替えられません。先に終了またはキャンセルしてください。
-                </p>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setMode('edit');
+                }}
+                className="mt-3 inline-flex items-center justify-center gap-1.5 px-5 py-2 rounded-full bg-ink text-card dark:bg-white dark:text-[#0B1220] text-xs font-bold hover:opacity-90 active:scale-95 transition-all shadow-subtle cursor-pointer"
+              >
+                <PencilLine size={13} />
+                <span>プロフィールを編集</span>
+              </button>
             </div>
 
             {error && (
-              <p className="mt-4 text-xs font-semibold text-danger bg-danger/10 border border-danger/20 rounded-xl px-3 py-2 text-center">
+              <p className="text-xs font-semibold text-danger bg-danger/10 border border-danger/20 rounded-xl px-3 py-2 text-center">
                 {error}
               </p>
             )}
 
-            {/* 各種クイック設定 */}
-            <div className="mt-5 pt-4 border-t border-line/70 space-y-2">
-              {/* 外観テーマ */}
-              <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
-                    {theme === 'dark' ? <Moon size={15} /> : <Sun size={15} />}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="m-0 text-xs font-bold text-ink">外観テーマ</p>
-                    <p className="m-0 text-[11px] text-muted">
-                      現在: {theme === 'dark' ? 'ダークモード' : 'ライトモード'}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={onToggleTheme}
-                  className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink transition-all cursor-pointer shrink-0"
-                >
-                  {theme === 'dark' ? 'ライトへ' : 'ダークへ'}
-                </button>
-              </div>
-
-              {/* 効果音（サウンド） */}
-              <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
-                    {soundMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-                  </span>
-                  <div className="min-w-0">
-                    <p className="m-0 text-xs font-bold text-ink">効果音</p>
-                    <p className="m-0 text-[11px] text-muted">
-                      {soundMuted ? 'ミュート中' : 'タップ音・達成音を再生'}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={!soundMuted}
-                  onClick={onToggleSound}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                    !soundMuted ? 'bg-primary' : 'bg-line-strong'
-                  }`}
-                  aria-label="効果音のオンオフを切り替え"
-                >
-                  <span
-                    className={`inline-block size-4 transform rounded-full bg-white shadow transition-transform ${
-                      !soundMuted ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-              {/* 学校区分（中学 / 高校の科目数切替） */}
-              <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
-                    <BookOpen size={15} />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="m-0 text-xs font-bold text-ink">学校区分（科目数）</p>
-                    <p className="m-0 text-[11px] text-muted">
-                      {schoolLevel === 'junior_high' ? '中学（主要5教科＋実技・課題）' : '高校（22科目＋カスタム）'}
-                    </p>
-                  </div>
-                </div>
-                <div className="inline-flex p-0.5 rounded-full bg-card border border-line shrink-0">
-                  <button
-                    type="button"
-                    disabled={savingSchoolLevel}
-                    onClick={() => void handleToggleSchoolLevel('junior_high')}
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
-                      schoolLevel === 'junior_high' ? 'bg-primary text-white shadow-subtle' : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    中学
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingSchoolLevel}
-                    onClick={() => void handleToggleSchoolLevel('high_school')}
-                    className={`px-2.5 py-1 rounded-full text-xs font-bold transition-all cursor-pointer disabled:opacity-50 ${
-                      schoolLevel === 'high_school' ? 'bg-primary text-white shadow-subtle' : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    高校
-                  </button>
-                </div>
-              </div>
-
-              {/* 自習室キャラクターデザイン */}
-              <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
-                    <Shirt size={15} />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="m-0 text-xs font-bold text-ink">自習室キャラクター</p>
-                    <p className="m-0 text-[11px] text-muted truncate">
-                      {describeAvatarConfig(student.avatarConfig)}
-                    </p>
-                  </div>
-                </div>
+            {/* グループ1：自習室・学習 */}
+            <div className="space-y-1.5">
+              <p className="m-0 px-1.5 text-[11px] font-bold tracking-wide text-muted">
+                自習室・学習
+              </p>
+              <div className="rounded-2xl bg-card-subtle/45 border border-line/60 divide-y divide-line/60 overflow-hidden">
+                {/* 自習室キャラクターデザイン（ミニプレビュー付き） */}
                 <button
                   type="button"
                   onClick={() => {
@@ -798,57 +705,351 @@ export default function ProfileModal({
                     setAvatarDraft(resolveAvatarConfig(student.avatarConfig, true, 0));
                     setMode('avatar');
                   }}
-                  className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink transition-all cursor-pointer shrink-0"
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
                 >
-                  デザイン
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
+                      <Shirt size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-bold text-ink">自習室キャラクター</p>
+                      <p className="m-0 text-[11px] text-muted truncate">
+                        {describeAvatarConfig(student.avatarConfig)}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="size-9 rounded-xl bg-card border border-line/80 grid place-items-center overflow-hidden">
+                      <VoxelAvatarPreview
+                        config={resolveAvatarConfig(student.avatarConfig, true, 0)}
+                        size={32}
+                      />
+                    </span>
+                    <ChevronRight size={15} className="text-muted" />
+                  </div>
                 </button>
-              </div>
 
-              {/* レースランキング表示 */}
-              <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
-                    <Trophy size={15} />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="m-0 text-xs font-bold text-ink">レースランキング表示</p>
-                    <p className="m-0 text-[11px] text-muted">
-                      {rankingOptOut ? 'ランキングに表示しない' : 'ランキングに参加する'}
-                    </p>
+                {/* 学校区分（中学 / 高校） */}
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
+                      <BookOpen size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-bold text-ink">学校区分（科目数）</p>
+                      <p className="m-0 text-[11px] text-muted truncate">
+                        {schoolLevel === 'junior_high' ? '中学（主要5教科＋実技）' : '高校（22科目＋カスタム）'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="inline-flex p-0.5 rounded-full bg-card border border-line shrink-0">
+                    <button
+                      type="button"
+                      disabled={savingSchoolLevel}
+                      onClick={() => void handleToggleSchoolLevel('junior_high')}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50 ${
+                        schoolLevel === 'junior_high' ? 'bg-primary text-white shadow-subtle' : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      中学
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingSchoolLevel}
+                      onClick={() => void handleToggleSchoolLevel('high_school')}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50 ${
+                        schoolLevel === 'high_school' ? 'bg-primary text-white shadow-subtle' : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      高校
+                    </button>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={!rankingOptOut}
-                  disabled={togglingRanking}
-                  onClick={() => void handleToggleRankingQuick()}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                    !rankingOptOut ? 'bg-primary' : 'bg-line-strong'
-                  }`}
-                  aria-label="レースランキング表示を切り替え"
-                >
-                  <span
-                    className={`inline-block size-4 transform rounded-full bg-white shadow transition-transform ${
-                      !rankingOptOut ? 'translate-x-6' : 'translate-x-1'
+
+                {/* レースランキング表示 */}
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
+                      <Trophy size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-bold text-ink">レースランキング表示</p>
+                      <p className="m-0 text-[11px] text-muted">
+                        {rankingOptOut ? 'ランキングに表示しない' : 'ランキングに参加する'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!rankingOptOut}
+                    disabled={togglingRanking}
+                    onClick={() => void handleToggleRankingQuick()}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
+                      !rankingOptOut ? 'bg-primary' : 'bg-line-strong'
                     }`}
-                  />
-                </button>
+                    aria-label="レースランキング表示を切り替え"
+                  >
+                    <span
+                      className={`inline-block size-4 transform rounded-full bg-white shadow transition-transform ${
+                        !rankingOptOut ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
+            </div>
 
-              {/* ログインパスワード変更 */}
-              <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-card-subtle/50 border border-line/60">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
-                    <KeyRound size={15} />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="m-0 text-xs font-bold text-ink">ログインパスワード</p>
-                    <p className="m-0 text-[11px] text-muted">
-                      自分のパスワードを変更する
-                    </p>
+            {/* グループ2：表示・サウンド */}
+            <div className="space-y-1.5">
+              <p className="m-0 px-1.5 text-[11px] font-bold tracking-wide text-muted">
+                表示・サウンド
+              </p>
+              <div className="rounded-2xl bg-card-subtle/45 border border-line/60 divide-y divide-line/60 overflow-hidden">
+                {/* 外観テーマ（ライト / ダーク セグメント切替） */}
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
+                      {theme === 'dark' ? <Moon size={15} /> : <Sun size={15} />}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-bold text-ink">外観テーマ</p>
+                      <p className="m-0 text-[11px] text-muted">
+                        {theme === 'dark' ? 'ダークモード' : 'ライトモード'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="inline-flex p-0.5 rounded-full bg-card border border-line shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => { if (theme !== 'light') onToggleTheme(); }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                        theme === 'light' ? 'bg-primary text-white shadow-subtle' : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      <Sun size={11} />
+                      <span>ライト</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { if (theme !== 'dark') onToggleTheme(); }}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold transition-all cursor-pointer ${
+                        theme === 'dark' ? 'bg-primary text-white shadow-subtle' : 'text-muted hover:text-ink'
+                      }`}
+                    >
+                      <Moon size={11} />
+                      <span>ダーク</span>
+                    </button>
                   </div>
                 </div>
+
+                {/* 効果音 */}
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
+                      {soundMuted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-bold text-ink">効果音</p>
+                      <p className="m-0 text-[11px] text-muted">
+                        {soundMuted ? 'ミュート中' : 'タップ音・達成音を再生'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={!soundMuted}
+                    onClick={onToggleSound}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
+                      !soundMuted ? 'bg-primary' : 'bg-line-strong'
+                    }`}
+                    aria-label="効果音のオンオフを切り替え"
+                  >
+                    <span
+                      className={`inline-block size-4 transform rounded-full bg-white shadow transition-transform ${
+                        !soundMuted ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* グループ3：連携・アカウント */}
+            <div className="space-y-1.5">
+              <p className="m-0 px-1.5 text-[11px] font-bold tracking-wide text-muted">
+                連携・アカウント
+              </p>
+              <div className="rounded-2xl bg-card-subtle/45 border border-line/60 divide-y divide-line/60 overflow-hidden">
+                {/* Study Quest 双方向連携（折りたたみで省スペース化） */}
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={sqExpanded || Boolean(pairCode) || Boolean(newIntegrationToken)}
+                    onClick={() => setSqExpanded((v) => !v)}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
+                        <Link2 size={15} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="m-0 text-xs font-bold text-ink">Study Quest 連携</p>
+                        <p className="m-0 text-[11px] text-muted truncate">
+                          記録・タイマー・自習室を双方向同期
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                          integrationEnabled
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-card border border-line text-muted'
+                        }`}
+                      >
+                        {integrationEnabled ? '連携中' : '未設定'}
+                      </span>
+                      <ChevronRight
+                        size={15}
+                        className={`text-muted transition-transform ${
+                          sqExpanded || pairCode || newIntegrationToken ? 'rotate-90' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
+
+                  {(sqExpanded || pairCode || newIntegrationToken) && (
+                    <div className="px-3.5 pb-3 pt-1 space-y-2.5 bg-card/40">
+                      {pairCode ? (
+                        <div className="space-y-2 rounded-xl bg-card border border-line p-2.5">
+                          <p className="m-0 text-[11px] font-semibold text-muted">
+                            6桁ペアリングコード（5分間有効）
+                          </p>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xl font-extrabold font-numbers tracking-[0.22em] text-ink select-all">
+                              {pairCode}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void copyPairCode()}
+                              className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-card-subtle border border-line text-ink cursor-pointer"
+                            >
+                              コピー
+                            </button>
+                          </div>
+                          {pairExpiresAt && (
+                            <p className="m-0 text-[10px] text-muted font-numbers">
+                              有効期限:{' '}
+                              {new Intl.DateTimeFormat('ja-JP', {
+                                timeZone: 'Asia/Tokyo',
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                hour12: false,
+                              }).format(new Date(pairExpiresAt))}
+                              まで
+                            </p>
+                          )}
+                          {pairUrl && (
+                            <a
+                              href={pairUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex w-full items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-colors"
+                            >
+                              Study Quest を開いて自動接続
+                            </a>
+                          )}
+                          {pairCopyMessage && (
+                            <p role="status" className="m-0 text-[11px] text-muted">
+                              {pairCopyMessage}
+                            </p>
+                          )}
+                          <button
+                            type="button"
+                            disabled={pairBusy}
+                            onClick={() => void issuePairingCode()}
+                            className="text-[11px] font-semibold text-primary hover:underline cursor-pointer disabled:opacity-50"
+                          >
+                            {pairBusy ? '再発行中…' : 'コードを再発行'}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={pairBusy}
+                            onClick={() => void issuePairingCode()}
+                            className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-primary text-white hover:bg-primary-hover transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {pairBusy ? '発行中…' : '6桁コードでかんたん連携'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowLegacyKey((v) => !v)}
+                            className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-card border border-line text-muted hover:text-ink cursor-pointer"
+                          >
+                            {showLegacyKey ? '連携キーを閉じる' : '連携キー管理'}
+                          </button>
+                        </div>
+                      )}
+
+                      {integrationEnabled && !pairCode && (
+                        <p className="m-0 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                          連携は有効です。無効にすると外部アプリから同期できなくなります。
+                        </p>
+                      )}
+
+                      {(showLegacyKey || newIntegrationToken) && (
+                        <div className="space-y-2 pt-2 border-t border-line/60">
+                          {newIntegrationToken ? (
+                            <div className="space-y-2">
+                              <p className="m-0 text-[11px] text-amber-700 dark:text-amber-300">
+                                このキーは今だけ表示されます。連携先のサーバーで安全に保管してください。
+                              </p>
+                              <input
+                                id="integration-token"
+                                aria-label="連携キー"
+                                readOnly
+                                value={newIntegrationToken}
+                                onFocus={(event) => event.currentTarget.select()}
+                                className="block w-full rounded-lg bg-card p-2 text-xs text-ink border border-line select-all"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => void copyIntegrationToken()}
+                                className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer"
+                              >
+                                キーをコピー
+                              </button>
+                              {integrationCopyMessage && (
+                                <p role="status" className="m-0 text-[11px] text-muted">
+                                  {integrationCopyMessage}
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={integrationBusy}
+                              onClick={() => void updateIntegration(integrationEnabled ? 'DELETE' : 'POST')}
+                              className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink cursor-pointer disabled:opacity-50"
+                            >
+                              {integrationBusy
+                                ? '処理中…'
+                                : integrationEnabled
+                                  ? '連携キーを無効にする'
+                                  : '連携キーを発行する'}
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* ログインパスワード変更 */}
                 <button
                   type="button"
                   onClick={() => {
@@ -858,157 +1059,54 @@ export default function ProfileModal({
                     setConfirmPassword('');
                     setMode('password');
                   }}
-                  className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink transition-all cursor-pointer shrink-0"
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
                 >
-                  変更する
-                </button>
-              </div>
-
-              <div className="px-3 py-3 rounded-2xl bg-card-subtle/50 border border-line/60 space-y-2.5">
-                <div>
-                  <p className="m-0 text-xs font-bold text-ink">Study Quest との双方向連携</p>
-                  <p className="m-0 mt-1 text-[11px] text-muted">
-                    学習記録（0分メモ含む）・集中タイマー・自習室をリアルタイムで連動できます。
-                  </p>
-                </div>
-
-                {pairCode ? (
-                  <div className="space-y-2 rounded-xl bg-card border border-line p-2.5">
-                    <p className="m-0 text-[11px] font-semibold text-muted">
-                      6桁ペアリングコード（5分間有効）
-                    </p>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xl font-extrabold font-numbers tracking-[0.22em] text-ink select-all">
-                        {pairCode}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void copyPairCode()}
-                        className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-card-subtle border border-line text-ink cursor-pointer"
-                      >
-                        コピー
-                      </button>
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
+                      <KeyRound size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-bold text-ink">ログインパスワード</p>
+                      <p className="m-0 text-[11px] text-muted">
+                        自分のパスワードを変更する
+                      </p>
                     </div>
-                    {pairExpiresAt && (
-                      <p className="m-0 text-[10px] text-muted font-numbers">
-                        有効期限:{' '}
-                        {new Intl.DateTimeFormat('ja-JP', {
-                          timeZone: 'Asia/Tokyo',
-                          hour: '2-digit',
-                          minute: '2-digit',
-                          hour12: false,
-                        }).format(new Date(pairExpiresAt))}
-                        まで
-                      </p>
-                    )}
-                    {pairUrl && (
-                      <a
-                        href={pairUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex w-full items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-colors"
-                      >
-                        Study Quest を開いて自動接続
-                      </a>
-                    )}
-                    {pairCopyMessage && (
-                      <p role="status" className="m-0 text-[11px] text-muted">
-                        {pairCopyMessage}
-                      </p>
-                    )}
-                    <button
-                      type="button"
-                      disabled={pairBusy}
-                      onClick={() => void issuePairingCode()}
-                      className="text-[11px] font-semibold text-primary hover:underline cursor-pointer disabled:opacity-50"
-                    >
-                      {pairBusy ? '再発行中…' : 'コードを再発行'}
-                    </button>
                   </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={pairBusy}
-                      onClick={() => void issuePairingCode()}
-                      className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-primary text-white hover:bg-primary-hover transition-colors cursor-pointer disabled:opacity-50"
-                    >
-                      {pairBusy ? '発行中…' : '6桁コードでかんたん連携'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowLegacyKey((v) => !v)}
-                      className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-card border border-line text-muted hover:text-ink cursor-pointer"
-                    >
-                      {showLegacyKey ? '連携キーを閉じる' : '連携キー管理'}
-                    </button>
-                  </div>
-                )}
+                  <ChevronRight size={15} className="text-muted shrink-0" />
+                </button>
 
-                {integrationEnabled && !pairCode && (
-                  <p className="m-0 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
-                    連携設定は有効です。無効にすると外部アプリから同期できなくなります。
-                  </p>
-                )}
-
-                {(showLegacyKey || newIntegrationToken) && (
-                  <div className="space-y-2 pt-2 border-t border-line/60">
-                    {newIntegrationToken ? (
-                      <div className="space-y-2">
-                        <p className="m-0 text-[11px] text-amber-700 dark:text-amber-300">
-                          このキーは今だけ表示されます。連携先のサーバーで安全に保管してください。
-                        </p>
-                        <input
-                          id="integration-token"
-                          aria-label="連携キー"
-                          readOnly
-                          value={newIntegrationToken}
-                          onFocus={(event) => event.currentTarget.select()}
-                          className="block w-full rounded-lg bg-card p-2 text-xs text-ink border border-line select-all"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void copyIntegrationToken()}
-                          className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer"
-                        >
-                          キーをコピー
-                        </button>
-                        {integrationCopyMessage && (
-                          <p role="status" className="m-0 text-[11px] text-muted">
-                            {integrationCopyMessage}
-                          </p>
-                        )}
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={integrationBusy}
-                        onClick={() => void updateIntegration(integrationEnabled ? 'DELETE' : 'POST')}
-                        className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink cursor-pointer disabled:opacity-50"
-                      >
-                        {integrationBusy
-                          ? '処理中…'
-                          : integrationEnabled
-                            ? '連携キーを無効にする'
-                            : '連携キーを発行する'}
-                      </button>
-                    )}
+                {/* アカウント切り替え */}
+                <button
+                  type="button"
+                  disabled={isLiveActive}
+                  onClick={onSwitchAccount}
+                  title={isLiveActive ? 'タイマー計測中はアカウントを切り替えられません' : 'アカウントを切り替える'}
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
+                      <ArrowLeftRight size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-bold text-ink">アカウント切り替え</p>
+                      <p className="m-0 text-[11px] text-muted truncate">
+                        {isLiveActive
+                          ? '計測終了後に切り替えできます'
+                          : '別のアカウントでログインする'}
+                      </p>
+                    </div>
                   </div>
-                )}
+                  <ChevronRight size={15} className="text-muted shrink-0" />
+                </button>
               </div>
             </div>
           </div>
         ) : mode === 'avatar' ? (
           /* 自習室キャラクターカスタマイズモード */
-          <div className="px-5 pt-3 pb-5 space-y-4">
-            <div className="text-center">
-              <h3 id="profile-modal-title" className="m-0 text-base font-extrabold text-ink">
-                自習室キャラクター
-              </h3>
-              <p className="m-0 mt-0.5 text-[11px] text-muted">
-                保存すると3D自習室の自分の姿にすぐ反映されます
-              </p>
-            </div>
+          <div className="px-4 sm:px-5 pt-3.5 pb-5 space-y-3.5">
+            <p className="m-0 text-center text-[11px] text-muted">
+              保存すると3D自習室の自分の姿にすぐ反映されます
+            </p>
 
             <div className="flex flex-col items-center justify-center rounded-2xl border border-line bg-card-subtle/60 py-3">
               <VoxelAvatarPreview config={avatarDraft} size={108} />
@@ -1187,15 +1285,10 @@ export default function ProfileModal({
           </div>
         ) : mode === 'password' ? (
           /* パスワード変更モード */
-          <form onSubmit={handleSavePassword} className="px-5 pt-3 pb-5 space-y-4">
-            <div className="text-center">
-              <h3 id="profile-modal-title" className="m-0 text-base font-extrabold text-ink">
-                パスワードを変更
-              </h3>
-              <p className="m-0 mt-1 text-xs text-muted">
-                4〜20文字で設定できます。変更後は先生も確認できます。
-              </p>
-            </div>
+          <form onSubmit={handleSavePassword} className="px-4 sm:px-5 pt-3.5 pb-5 space-y-3.5">
+            <p className="m-0 text-center text-[11px] text-muted">
+              4〜20文字で設定できます。変更後は先生も確認できます。
+            </p>
 
             <div>
               <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="student-current-pw">
@@ -1297,12 +1390,29 @@ export default function ProfileModal({
           </form>
         ) : (
           /* プロフィール編集モード */
-          <form onSubmit={handleSave} className="px-5 pt-3 pb-5 space-y-4">
-            <div className="text-center">
-              <h3 id="profile-modal-title" className="m-0 text-base font-extrabold text-ink">
-                プロフィール編集
-              </h3>
-              <div className="mt-2.5 flex items-center justify-center gap-2">
+          <form onSubmit={handleSave} className="px-4 sm:px-5 pt-4 pb-5 space-y-4">
+            <div className="flex flex-col items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={uploading || saving}
+                className="group relative block rounded-full cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-wait"
+                aria-label="アイコン画像を変更"
+              >
+                <StudentAvatar
+                  avatarUrl={avatarUrl}
+                  icon={student.icon}
+                  color={color}
+                  name={displayName}
+                  size="xl"
+                  shape="circle"
+                  className="!ring-4 !ring-card-subtle shadow-sm"
+                />
+                <span className="absolute -bottom-0.5 -right-0.5 size-7 rounded-full bg-card-elevated border border-line text-ink shadow-sm grid place-items-center">
+                  {uploading ? <LoaderCircle size={12} className="animate-spin" /> : <Camera size={12} />}
+                </span>
+              </button>
+              <div className="flex items-center justify-center gap-2">
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
