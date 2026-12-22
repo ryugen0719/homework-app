@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { Eye, EyeOff, KeyRound, LoaderCircle, X } from 'lucide-react';
+import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
 
 interface TeacherPasswordModalProps {
   token: string;
@@ -20,6 +21,7 @@ export default function TeacherPasswordModal({
   const [showPasswords, setShowPasswords] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  useModalBackgroundLock(true);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -83,11 +85,11 @@ export default function TeacherPasswordModal({
       role="dialog"
       aria-modal="true"
       aria-label="先生パスワードの変更"
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overscroll-contain touch-none"
       onClick={() => !saving && onClose()}
     >
       <div
-        className="relative w-full max-w-md rounded-3xl border border-line bg-card-elevated p-6 sm:p-7 shadow-2xl space-y-5"
+        className="relative w-full max-w-md max-h-[90vh] overflow-y-auto overscroll-contain touch-auto rounded-3xl border border-line bg-card-elevated p-6 sm:p-7 shadow-2xl space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         <button

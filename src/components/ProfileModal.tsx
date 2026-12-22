@@ -29,6 +29,7 @@ import StudentAvatar, { STUDENT_COLOR_OPTIONS } from './StudentAvatar';
 const ImageCropModal = dynamic(() => import('./ImageCropModal'), { ssr: false });
 import { formatDuration } from '../lib/format-duration';
 import { playAppSound } from './sounds';
+import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
 import type { SchoolLevel } from '../lib/subject-classifier';
 import VoxelAvatarPreview from './VoxelAvatarPreview';
 import {
@@ -128,6 +129,7 @@ export default function ProfileModal({
   const [sqExpanded, setSqExpanded] = useState(false);
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  useModalBackgroundLock(true);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -509,11 +511,11 @@ export default function ProfileModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="profile-modal-title"
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-sm animate-in fade-in"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/65 backdrop-blur-sm overscroll-contain touch-none animate-in fade-in"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto rounded-[28px] border border-line bg-card-elevated shadow-2xl"
+        className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto overscroll-contain touch-auto rounded-[28px] border border-line bg-card-elevated shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <input

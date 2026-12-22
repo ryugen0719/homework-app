@@ -2712,7 +2712,26 @@ export default function StudyRoom3D({
       e.preventDefault();
     };
 
+    const isModalOpen = (): boolean => {
+      if (typeof document === 'undefined') return false;
+      if (document.body.dataset.modalOpen === 'true') return true;
+      return document.querySelector('[role="dialog"][aria-modal="true"]') !== null;
+    };
+
+    const resetCameraView = () => {
+      targetZoom = 1.0;
+      targetAzimuth = ISO_AZIMUTH;
+      targetElevation = ISO_ELEVATION;
+      targetPanOffset.set(0, 0, 0);
+      if (focusedIdRef.current) onSelectStudentRef.current(null);
+    };
+
+    let lastTapMs = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+
     const onPointerDown = (e: PointerEvent) => {
+      if (isModalOpen()) return;
       if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 1 && e.button !== 2) return;
       activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       try {
@@ -2749,11 +2768,13 @@ export default function StudyRoom3D({
       if (activePointers.size === 1) {
         const dx = e.clientX - dragStartX;
         const dy = e.clientY - dragStartY;
-        if (Math.hypot(dx, dy) > 6) pointerDownMoved = true;
+        const tapSlop = e.pointerType === 'touch' ? 10 : 6;
+        if (Math.hypot(dx, dy) > tapSlop) pointerDownMoved = true;
         if (dragMode === 'pan') {
           applyPanDelta(dx, dy, dragStartPanX, dragStartPanZ);
         } else {
-          targetAzimuth = dragStartAz - dx * 0.007;
+          const orbitSpeed = e.pointerType === 'touch' ? 0.008 : 0.007;
+          targetAzimuth = dragStartAz - dx * orbitSpeed;
           targetElevation = clamp(dragStartEl + dy * 0.0052, MIN_ELEVATION, 1.06);
         }
       } else if (activePointers.size === 2) {
@@ -2774,6 +2795,20 @@ export default function StudyRoom3D({
         activePointers.size === 1 && !pointerDownMoved && dragMode === 'orbit';
       activePointers.delete(e.pointerId);
       if (activePointers.size < 2) lastPinchDist = 0;
+      // 2本指ピンチ後に1本指が残った場合、カメラの急なジャンプを防ぐため基準座標を再設定
+      if (activePointers.size === 1) {
+        const remaining = activePointers.values().next().value;
+        if (remaining) {
+          dragStartX = remaining.x;
+          dragStartY = remaining.y;
+          dragStartAz = targetAzimuth;
+          dragStartEl = targetElevation;
+          dragStartPanX = targetPanOffset.x;
+          dragStartPanZ = targetPanOffset.z;
+          dragMode = 'orbit';
+          pointerDownMoved = true;
+        }
+      }
       if (activePointers.size === 0) canvas.style.cursor = 'grab';
       try {
         canvas.releasePointerCapture(e.pointerId);
@@ -2792,15 +2827,34 @@ export default function StudyRoom3D({
           if (hitId) {
             onSelectStudentRef.current(focusedIdRef.current === hitId ? null : hitId);
           }
-        } else if (focusedIdRef.current) {
-          onSelectStudentRef.current(null);
+          lastTapMs = 0;
+        } else {
+          const now = performance.now();
+          const isDoubleTap =
+            now - lastTapMs < 320 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) < 28;
+          if (isDoubleTap) {
+            resetCameraView();
+            lastTapMs = 0;
+          } else {
+            lastTapMs = now;
+            lastTapX = e.clientX;
+            lastTapY = e.clientY;
+            if (focusedIdRef.current) {
+              onSelectStudentRef.current(null);
+            }
+          }
         }
       }
     };
 
     const onWheel = (e: WheelEvent) => {
+      if (isModalOpen()) return;
       e.preventDefault();
-      targetZoom = clamp(targetZoom * Math.exp(-e.deltaY * 0.0012), MIN_ZOOM, MAX_ZOOM);
+      // deltaMode (0: pixel, 1: line, 2: page) を正規化してマウス・トラックパッド間でズーム感を統一
+      const modeScale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+      const normalizedDeltaY = e.deltaY * modeScale;
+      const sensitivity = e.ctrlKey ? 0.0042 : 0.0012;
+      targetZoom = clamp(targetZoom * Math.exp(-normalizedDeltaY * sensitivity), MIN_ZOOM, MAX_ZOOM);
     };
 
     const isTextInputFocused = (target: EventTarget | null): boolean => {
@@ -2810,10 +2864,22 @@ export default function StudyRoom3D({
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (isModalOpen()) {
+        pressedKeys.clear();
+        return;
+      }
       if (isTextInputFocused(e.target)) return;
       const k = e.key.toLowerCase();
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
         pressedKeys.add(k);
+        return;
+      }
+      if (k === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        resetCameraView();
+      } else if ((k === '+' || k === '=') && !e.ctrlKey && !e.metaKey) {
+        targetZoom = clamp(targetZoom * 1.2, MIN_ZOOM, MAX_ZOOM);
+      } else if (k === '-' && !e.ctrlKey && !e.metaKey) {
+        targetZoom = clamp(targetZoom / 1.2, MIN_ZOOM, MAX_ZOOM);
       }
     };
 

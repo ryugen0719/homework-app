@@ -52,6 +52,7 @@ import {
   LiveMemberComputed,
   LiveTimerState,
 } from '../hooks/useLiveTimer';
+import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
 
 type RankingPeriod =
   | 'this-week'
@@ -441,6 +442,7 @@ function RankingView({
 
   // 招待参加用モーダル
   const [showJoinModal, setShowJoinModal] = useState(false);
+  useModalBackgroundLock(raceSheetOpen || showJoinModal);
   const [joinCode, setJoinCode] = useState('');
   const [joinMessage, setJoinMessage] = useState('');
 
@@ -1049,11 +1051,11 @@ function RankingView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="class-race-sheet-title"
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4 animate-fade-in"
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-[2px] p-0 sm:p-4 overscroll-contain touch-none animate-fade-in"
           onClick={() => setRaceSheetOpen(false)}
         >
           <div
-            className="w-full max-w-4xl max-h-[88dvh] rounded-t-3xl sm:rounded-3xl bg-canvas border border-line/80 shadow-2xl flex flex-col overflow-hidden"
+            className="w-full max-w-4xl max-h-[88dvh] rounded-t-3xl sm:rounded-3xl bg-canvas border border-line/80 shadow-2xl flex flex-col overflow-hidden overscroll-contain touch-auto"
             onClick={(e) => e.stopPropagation()}
           >
             {/* シートヘッダー（固定） */}
@@ -2160,11 +2162,11 @@ function RankingView({
           role="dialog"
           aria-modal="true"
           aria-labelledby="join-group-modal-title"
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-fade-in"
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overscroll-contain touch-none animate-fade-in"
           onClick={() => setShowJoinModal(false)}
         >
           <div
-            className="rounded-3xl border border-line bg-card-elevated p-6 w-full max-w-md shadow-2xl"
+            className="rounded-3xl border border-line bg-card-elevated p-6 w-full max-w-md max-h-[90vh] overflow-y-auto overscroll-contain touch-auto shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="join-group-modal-title" className="text-lg font-bold text-ink mb-2">グループに参加</h3>

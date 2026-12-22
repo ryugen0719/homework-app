@@ -36,6 +36,7 @@ import SubjectBadge from '../components/SubjectBadge';
 import AppTitle from '../components/AppTitle';
 import BoardView from '../components/BoardView';
 import { useLiveTimer } from '../hooks/useLiveTimer';
+import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
 import type { VoxelAvatarConfig } from '../lib/avatar-config';
 import QuotaBanner from '../components/QuotaBanner';
 import {
@@ -488,6 +489,7 @@ export default function Home() {
     [hasUnreadBoard, currentTab]
   );
   const [cropTask, setCropTask] = useState<{ mode: 'evidence'; file: File; session: StudySession } | null>(null);
+  useModalBackgroundLock(Boolean(previewImage));
 
   useEffect(() => {
     if (!previewImage) return;
@@ -2480,11 +2482,11 @@ export default function Home() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm overscroll-contain touch-none"
           onClick={() => setPreviewImage(null)}
         >
           <div
-            className="relative max-w-2xl max-h-[85vh] rounded-2xl bg-card-elevated border border-line p-2 shadow-2xl overflow-hidden flex flex-col items-center"
+            className="relative max-w-2xl max-h-[85vh] rounded-2xl bg-card-elevated border border-line p-2 shadow-2xl overflow-hidden overscroll-contain touch-auto flex flex-col items-center"
             onClick={(e) => e.stopPropagation()}
           >
             <button

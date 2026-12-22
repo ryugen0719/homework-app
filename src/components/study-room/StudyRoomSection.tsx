@@ -853,29 +853,32 @@ function StudyRoomSection({
           <button
             type="button"
             onClick={() => sendZoom('in')}
-            className={`grid size-9 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
-            title="拡大"
+            className={`grid size-10 sm:size-9 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
+            title="拡大（+ キー）"
             aria-label="拡大"
           >
-            <ZoomIn size={15} />
+            <ZoomIn size={16} />
           </button>
           <button
             type="button"
             onClick={() => sendZoom('out')}
-            className={`grid size-9 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
-            title="縮小"
+            className={`grid size-10 sm:size-9 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
+            title="縮小（- キー）"
             aria-label="縮小"
           >
-            <ZoomOut size={15} />
+            <ZoomOut size={16} />
           </button>
           <button
             type="button"
             onClick={() => sendZoom('reset')}
-            className={`grid size-9 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
-            title={`視点を切り替え（次: ${CAMERA_PRESETS[(activePresetIdx + 1) % CAMERA_PRESETS.length].label}）`}
+            className={`flex flex-col items-center justify-center w-10 sm:w-9 min-h-[42px] sm:min-h-[38px] py-1 gap-0.5 rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
+            title={`視点を切り替え（次: ${CAMERA_PRESETS[(activePresetIdx + 1) % CAMERA_PRESETS.length].label} / Rキー・ダブルタップで全体）`}
             aria-label={`視点を切り替え（現在: ${CAMERA_PRESETS[activePresetIdx].label}）`}
           >
-            <RotateCcw size={14} />
+            <RotateCcw size={13} />
+            <span className="text-[9px] font-bold leading-none">
+              {CAMERA_PRESETS[activePresetIdx].label}
+            </span>
           </button>
         </div>
       )}
@@ -893,7 +896,7 @@ function StudyRoomSection({
         <div className={`rounded-2xl px-3 py-2 sm:backdrop-blur-md ${surfaceClass}`}>
           {mergedEvents.length === 0 ? (
             <p className={`m-0 text-[11px] font-medium ${mutedTextClass}`}>
-              ドラッグ回転 · 右ドラッグ/2本指/WASDで移動
+              ドラッグ回転 · 右ドラッグ/2本指/WASD移動 · R/ダブルタップ全体
             </p>
           ) : (
             <div className="space-y-0.5">

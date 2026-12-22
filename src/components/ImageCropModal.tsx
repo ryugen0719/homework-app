@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import Cropper, { type Area, type Point } from 'react-easy-crop';
+import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
 import { Check, LoaderCircle, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
 
 export type CropMode = 'avatar' | 'evidence';
@@ -200,6 +201,7 @@ export default function ImageCropModal({
   const [aspect, setAspect] = useState<number>(mode === 'avatar' ? 1 : 4 / 3);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
   const [processing, setProcessing] = useState(false);
+  useModalBackgroundLock(true);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -248,11 +250,11 @@ export default function ImageCropModal({
       role="dialog"
       aria-modal="true"
       aria-label="画像のトリミング"
-      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm animate-in fade-in"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-sm overscroll-contain touch-none animate-in fade-in"
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-lg rounded-3xl border border-line bg-card-elevated shadow-2xl overflow-hidden flex flex-col"
+        className="w-full max-w-lg rounded-3xl border border-line bg-card-elevated shadow-2xl overflow-hidden flex flex-col overscroll-contain touch-auto"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ヘッダー */}
