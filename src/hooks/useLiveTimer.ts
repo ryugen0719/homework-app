@@ -153,6 +153,7 @@ export function useLiveTimer(
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
   // 古いレスポンスが新しい操作結果を上書きしないための単調増加シーケンス
   const seqRef = useRef<number>(0);
+  const inFlightMutationsRef = useRef<number>(0);
   const lastRefreshAtRef = useRef<number>(0);
   const myTimerRef = useRef<LiveTimerState | null>(null);
   const rawMembersRef = useRef<LiveMember[]>([]);
@@ -181,8 +182,9 @@ export function useLiveTimer(
     }
   }, []);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (options?: { force?: boolean }) => {
     if (!enabled || !token) return;
+    if (!options?.force && inFlightMutationsRef.current > 0) return;
     const reqSeq = ++seqRef.current;
     try {
       const res = await fetch('/api/live', {
@@ -201,7 +203,7 @@ export function useLiveTimer(
         inspectQuotaResponse(res, data);
         return;
       }
-      if (!data || reqSeq !== seqRef.current) return;
+      if (!data || reqSeq !== seqRef.current || inFlightMutationsRef.current > 0) return;
       clearQuotaExceeded();
       syncServerTime(data.serverNow);
       const nextTimer = data.myTimer ?? null;
@@ -220,7 +222,7 @@ export function useLiveTimer(
   const hasActivePresence = Boolean(myTimer) || rawMembers.length > 0;
   const pollIntervalMs = hasActivePresence ? ACTIVE_POLL_INTERVAL_MS : IDLE_POLL_INTERVAL_MS;
 
-  // 初回取得 + 状態に応じた低頻度ポーリング（上限到達時は完全停止）
+  // 初回取得 + visibility 復帰（入室/退室による pollIntervalMs 変化では即時再取得しない）
   useEffect(() => {
     if (!isActive) return;
 
@@ -237,14 +239,11 @@ export function useLiveTimer(
     }
 
     let active = true;
-    const doFetch = () => {
+    const initialId = window.setTimeout(() => {
       if (!active || isQuotaExceededNow()) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       void refresh();
-    };
-
-    const initialId = window.setTimeout(doFetch, 0);
-    const pollId = window.setInterval(doFetch, pollIntervalMs);
+    }, 0);
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && !isQuotaExceededNow()) {
@@ -258,10 +257,20 @@ export function useLiveTimer(
     return () => {
       active = false;
       window.clearTimeout(initialId);
-      window.clearInterval(pollId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [isActive, quotaExceeded, pollIntervalMs, refresh, token]);
+  }, [isActive, quotaExceeded, refresh, token]);
+
+  // 状態に応じた低頻度ポーリング（上限到達時・ミューテーション中はスキップ）
+  useEffect(() => {
+    if (!isActive || quotaExceeded) return;
+    const pollId = window.setInterval(() => {
+      if (isQuotaExceededNow() || inFlightMutationsRef.current > 0) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      void refresh();
+    }, pollIntervalMs);
+    return () => window.clearInterval(pollId);
+  }, [isActive, quotaExceeded, pollIntervalMs, refresh]);
 
   // 誰か1人でも勉強中なら1秒ごとにローカル補間を更新
   const hasAnyRunning = useMemo(() => {
@@ -403,7 +412,9 @@ export function useLiveTimer(
 
   const clearLocalTimer = useCallback(() => {
     if (!token) return;
+    seqRef.current += 1;
     setMyTimer(null);
+    setRawMembers((prev) => prev.filter((m) => !m.isMe));
     saveLocalTimer(token, null);
     setTickNow(Date.now());
   }, [token]);
@@ -416,6 +427,7 @@ export function useLiveTimer(
     ): Promise<{ ok: boolean; fallbackEligible: boolean; stale?: boolean; data?: Record<string, unknown> }> => {
       if (!enabled || !token) return { ok: false, fallbackEligible: false };
       const reqSeq = ++seqRef.current;
+      inFlightMutationsRef.current += 1;
       if (!options?.silent) setBusy(true);
       try {
         const res = await fetch('/api/live', {
@@ -473,6 +485,7 @@ export function useLiveTimer(
       } catch {
         return { ok: false, fallbackEligible: true, stale: reqSeq !== seqRef.current };
       } finally {
+        inFlightMutationsRef.current = Math.max(0, inFlightMutationsRef.current - 1);
         if (!options?.silent) setBusy(false);
       }
     },
@@ -600,7 +613,7 @@ export function useLiveTimer(
       return finishLocally();
     }
 
-    const res = await postAction('prepare-finish');
+    const res = await postAction('prepare-finish', undefined, { skipRefresh: true });
     if (res.ok && res.data) {
       return {
         totalSec: Number(res.data.totalSec) || 0,

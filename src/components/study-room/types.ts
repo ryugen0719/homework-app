@@ -688,14 +688,25 @@ export function computeRoomLayout(memberCount: number): RoomLayout {
  * 時間帯プリセット（6段階）を返す。
  */
 export function getCurrentTimeModeJst(weather?: StudyRoomWeatherData | null): StudyRoomTimeMode {
+  const toJstDaySec = (unixSec: number) => (((unixSec + 9 * 3600) % 86400) + 86400) % 86400;
+
   if (weather?.available && weather.sunrise > 0 && weather.sunset > weather.sunrise) {
-    const nowSec = Math.floor(Date.now() / 1000);
-    const { sunrise, sunset } = weather;
-    if (nowSec >= sunrise - 40 * 60 && nowSec < sunrise + 30 * 60) return 'dawn';
-    if (nowSec >= sunrise + 30 * 60 && nowSec < sunrise + 3 * 3600) return 'morning';
-    if (nowSec >= sunrise + 3 * 3600 && nowSec < sunset - 45 * 60) return 'day';
-    if (nowSec >= sunset - 45 * 60 && nowSec < sunset + 35 * 60) return 'sunset';
-    if (nowSec >= sunset + 35 * 60 && nowSec < sunset + 3 * 3600) return 'evening';
+    const nowDaySec = toJstDaySec(Math.floor(Date.now() / 1000));
+    const sunriseDaySec = toJstDaySec(weather.sunrise);
+    const sunsetDaySec = toJstDaySec(weather.sunset);
+    // 冬至前後（日の出 06:45〜07:20 頃）でも 05:00〜06:59 が「深夜」にならないよう早朝開始を補正
+    const dawnStart = Math.min(sunriseDaySec - 60 * 60, 5 * 3600);
+    const dawnEnd = sunriseDaySec + 30 * 60;
+    const morningEnd = sunriseDaySec + 3 * 3600;
+    const sunsetStart = sunsetDaySec - 45 * 60;
+    const sunsetEnd = sunsetDaySec + 35 * 60;
+    const eveningEnd = sunsetDaySec + 3 * 3600;
+
+    if (nowDaySec >= dawnStart && nowDaySec < dawnEnd) return 'dawn';
+    if (nowDaySec >= dawnEnd && nowDaySec < morningEnd) return 'morning';
+    if (nowDaySec >= morningEnd && nowDaySec < sunsetStart) return 'day';
+    if (nowDaySec >= sunsetStart && nowDaySec < sunsetEnd) return 'sunset';
+    if (nowDaySec >= sunsetEnd && nowDaySec < eveningEnd) return 'evening';
     return 'night';
   }
   try {
@@ -704,7 +715,7 @@ export function getCurrentTimeModeJst(weather?: StudyRoomWeatherData | null): St
       hour: 'numeric',
       hour12: false,
     }).format(new Date());
-    const hour = Number(hourStr);
+    const hour = Number(hourStr) % 24;
     if (!Number.isNaN(hour)) {
       if (hour >= 5 && hour < 7) return 'dawn';
       if (hour >= 7 && hour < 11) return 'morning';
