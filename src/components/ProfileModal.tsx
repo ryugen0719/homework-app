@@ -899,7 +899,7 @@ export default function ProfileModal({
                       <div className="min-w-0">
                         <p className="m-0 text-xs font-bold text-ink">Study Quest 連携</p>
                         <p className="m-0 text-[11px] text-muted truncate">
-                          記録・タイマー・自習室を双方向同期
+                          学習記録を双方向同期
                         </p>
                       </div>
                     </div>

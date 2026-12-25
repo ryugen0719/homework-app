@@ -1,8 +1,5 @@
 import { database } from '../../../../../lib/homework-server';
-import {
-  getLiveStateForStudent,
-  mutateLiveTimerForStudent,
-} from '../../../../../lib/live-service';
+import { getLiveStateForStudent } from '../../../../../lib/live-service';
 import {
   corsJson,
   getCorsCheck,
@@ -111,37 +108,16 @@ export async function POST(request: Request) {
   try {
     const resolved = await resolveLinkOrError(request);
     if (!resolved.ok) return resolved.errorResponse;
-    const { db, link } = resolved;
 
-    let body: Record<string, unknown>;
-    try {
-      body = (await request.json()) as Record<string, unknown>;
-    } catch {
-      return corsJson(
-        request,
-        ALLOW_METHODS,
-        { error: 'リクエスト形式が不正です。', code: 'invalid_json' },
-        400
-      );
-    }
-
-    const result = await mutateLiveTimerForStudent(db, {
-      studentId: link.studentId,
-      teacherId: link.teacherId,
-      body,
-      defaultSourceApp: 'studyquest',
-    });
-
-    if (!result.ok) {
-      return corsJson(
-        request,
-        ALLOW_METHODS,
-        { error: result.error, code: 'invalid_action' },
-        result.status
-      );
-    }
-
-    return corsJson(request, ALLOW_METHODS, { ok: true, ...result.payload }, result.status);
+    return corsJson(
+      request,
+      ALLOW_METHODS,
+      {
+        error: 'Study Quest と宿題ノート自習室のタイマー連動は終了しました。',
+        code: 'live_timer_sync_disabled',
+      },
+      410
+    );
   } catch (err) {
     if (err instanceof RelayHttpError) {
       return corsJson(
