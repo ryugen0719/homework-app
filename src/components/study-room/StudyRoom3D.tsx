@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import StudentAvatar from '../StudentAvatar';
@@ -19,10 +19,13 @@ import {
 import {
   buildPersonalRoomsAnnex,
   rebuildPersonalRoomCustomization,
+  updatePersonalRoomEditMarkers,
   STAIR_X,
   STAIR_Z_END,
   STAIR_Z_START,
   FLOOR_2_Y,
+  type PersonalRoomItemHitboxData,
+  type PersonalRoomRuntime,
 } from './personalRoomBuilders';
 import {
   buildArchitecturalTree,
@@ -72,7 +75,16 @@ import {
   type StudyRoomTimeMode,
   type StudyRoomWeatherData,
 } from './types';
-import { getStudySpotLabel, isRestSpot, type StudySpot } from '../../lib/study-desk';
+import {
+  getCategoryLabel,
+  getDeskSlotMeta,
+  getStudySpotLabel,
+  isRestSpot,
+  type DeskSlotId,
+  type StudySpot,
+} from '../../lib/study-desk';
+
+export type EditorCameraAngle = 'front' | 'iso' | 'top';
 
 export type CameraPresetId =
   | 'overview'
@@ -107,6 +119,10 @@ interface StudyRoom3DProps {
   paused?: boolean;
   compact?: boolean;
   customizingDesk?: boolean;
+  selectedEditSlot?: DeskSlotId | null;
+  onSelectEditSlot?: (slot: DeskSlotId) => void;
+  editorAngleCommand?: { seq: number; angle: EditorCameraAngle } | null;
+  onCameraStateChange?: (state: { isModified: boolean }) => void;
   weather?: StudyRoomWeatherData | null;
   boardSummary?: LibraryBulletinData;
   raceBoardData?: LibraryRaceBoardData;
@@ -564,6 +580,10 @@ export default function StudyRoom3D({
   paused = false,
   compact = false,
   customizingDesk = false,
+  selectedEditSlot = null,
+  onSelectEditSlot,
+  editorAngleCommand = null,
+  onCameraStateChange,
   weather = null,
   boardSummary,
   raceBoardData,
@@ -578,6 +598,29 @@ export default function StudyRoom3D({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const badgeRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const hoverLabelRef = useRef<HTMLDivElement | null>(null);
+  const hoverPrimaryRef = useRef<HTMLSpanElement | null>(null);
+  const hoverSubRef = useRef<HTMLSpanElement | null>(null);
+  const [tappedItem, setTappedItem] = useState<{ name: string; sub: string } | null>(null);
+  const tappedItemTimerRef = useRef<number | null>(null);
+
+  const showTappedItem = (name: string, sub: string) => {
+    setTappedItem({ name, sub });
+    if (tappedItemTimerRef.current !== null) {
+      window.clearTimeout(tappedItemTimerRef.current);
+    }
+    tappedItemTimerRef.current = window.setTimeout(() => {
+      tappedItemTimerRef.current = null;
+      setTappedItem(null);
+    }, 3200);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (tappedItemTimerRef.current !== null) {
+        window.clearTimeout(tappedItemTimerRef.current);
+      }
+    };
+  }, []);
 
   const membersRef = useRef<StudyRoomMember[]>(displayMembers);
   const onMoveSpotRef = useRef(onMoveSpot);
@@ -588,6 +631,9 @@ export default function StudyRoom3D({
   const dofLiteRef = useRef<boolean>(dofLite);
   const pausedRef = useRef<boolean>(paused);
   const customizingDeskRef = useRef<boolean>(customizingDesk);
+  const selectedEditSlotRef = useRef<DeskSlotId | null>(selectedEditSlot);
+  const onSelectEditSlotRef = useRef(onSelectEditSlot);
+  const onCameraStateChangeRef = useRef(onCameraStateChange);
   const syncLoopRef = useRef<(() => void) | null>(null);
   const weatherRef = useRef<StudyRoomWeatherData | null>(weather);
   const boardSummaryRef = useRef<LibraryBulletinData | undefined>(boardSummary);
@@ -610,6 +656,28 @@ export default function StudyRoom3D({
     customizingDeskRef.current = customizingDesk;
     syncLoopRef.current?.();
   }, [customizingDesk]);
+
+  useEffect(() => {
+    selectedEditSlotRef.current = selectedEditSlot;
+  }, [selectedEditSlot]);
+
+  useEffect(() => {
+    onSelectEditSlotRef.current = onSelectEditSlot;
+  }, [onSelectEditSlot]);
+
+  useEffect(() => {
+    onCameraStateChangeRef.current = onCameraStateChange;
+  }, [onCameraStateChange]);
+
+  const editorAngleQueueRef = useRef<{ seq: number; angle: EditorCameraAngle } | null>(null);
+  const lastEditorAngleSeqRef = useRef<number>(editorAngleCommand?.seq ?? 0);
+  useEffect(() => {
+    if (editorAngleCommand && editorAngleCommand.seq !== lastEditorAngleSeqRef.current) {
+      lastEditorAngleSeqRef.current = editorAngleCommand.seq;
+      editorAngleQueueRef.current = editorAngleCommand;
+      syncLoopRef.current?.();
+    }
+  }, [editorAngleCommand]);
 
   useEffect(() => {
     weatherRef.current = weather;
@@ -3103,7 +3171,9 @@ export default function StudyRoom3D({
       ),
     };
     let hoveredSpot: StudySpot | null = null;
+    let hoveredEditSlot: DeskSlotId | null = null;
     let lastHoverText = '';
+    let lastHoverSub = '';
     let lastHoverTransform = '';
 
     // 影カメラ範囲をL字全体＋庭サイズへ厳密フィット
@@ -3163,8 +3233,10 @@ export default function StudyRoom3D({
     // カメラ・回転・ズーム（参考画像一致アイソメ画角・FOV=30）
     const ISO_AZIMUTH = 0.66;
     const ISO_ELEVATION = 0.50;
-    const MIN_ZOOM = 0.72;
-    const MAX_ZOOM = 4.2;
+    const MIN_ZOOM = 0.55;
+    const MAX_ZOOM = 5.2;
+    const MIN_PAN_Y = -0.5;
+    const MAX_PAN_Y = 4.0;
     const MIN_ELEVATION = 0.08;
     let azimuth = ISO_AZIMUTH;
     let elevation = ISO_ELEVATION;
@@ -3172,6 +3244,16 @@ export default function StudyRoom3D({
     let targetElevation = elevation;
     let currentZoom = 1.0;
     let targetZoom = 1.0;
+    let isFollowingStudent = false;
+    let wasCustomizingDesk = customizingDeskRef.current;
+    let lastFocusedPersonalRoomId: string | null = null;
+    let lastCameraModified = false;
+    let savedCameraBeforeEdit: {
+      azimuth: number;
+      elevation: number;
+      zoom: number;
+      pan: THREE.Vector3;
+    } | null = null;
 
     let baseFrustumHalfH = 4.2;
     let baseCamDist = 14;
@@ -3365,7 +3447,48 @@ export default function StudyRoom3D({
       };
     };
 
+    const releaseStudentFollow = () => {
+      if (!isFollowingStudent) return;
+      isFollowingStudent = false;
+      targetPanOffset.set(
+        clamp(currentTarget.x - baseTarget.x, -maxPanX, maxPanX),
+        clamp(currentTarget.y - baseTarget.y, MIN_PAN_Y, MAX_PAN_Y),
+        clamp(currentTarget.z - baseTarget.z, -maxPanZ, maxPanZ)
+      );
+    };
+
+    const applyEditorCameraAngle = (angle: EditorCameraAngle) => {
+      const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
+      if (!myRoom) return;
+      const deskCenter = myRoom.deskCenterWorld ?? myRoom.worldCenter;
+      const isDesktop = currentWidth >= 768;
+      let az = 0.14;
+      let el = 0.42;
+      let zm = isDesktop ? 3.15 : 2.65;
+      if (angle === 'iso') {
+        az = 0.56;
+        el = 0.48;
+        zm = isDesktop ? 2.9 : 2.4;
+      } else if (angle === 'top') {
+        az = 0.04;
+        el = 1.02;
+        zm = isDesktop ? 3.0 : 2.5;
+      }
+      targetAzimuth = az;
+      targetElevation = el;
+      targetZoom = clamp(zm, MIN_ZOOM, MAX_ZOOM);
+      const tx = deskCenter.x + (isDesktop ? 0.34 * Math.cos(az) : 0);
+      const ty = deskCenter.y + (isDesktop ? 0 : -0.48);
+      const tz = deskCenter.z + (isDesktop ? -0.34 * Math.sin(az) : 0);
+      targetPanOffset.set(
+        clamp(tx - baseTarget.x, -maxPanX, maxPanX),
+        clamp(ty - baseTarget.y, MIN_PAN_Y, MAX_PAN_Y),
+        clamp(tz - baseTarget.z, -maxPanZ, maxPanZ)
+      );
+    };
+
     const applyPanDelta = (screenDx: number, screenDy: number, baseX: number, baseZ: number) => {
+      releaseStudentFollow();
       const panScale = (baseFrustumHalfH * 2) / Math.max(200, currentHeight) / Math.max(0.68, currentZoom);
       const rightX = Math.cos(azimuth);
       const rightZ = -Math.sin(azimuth);
@@ -3374,7 +3497,7 @@ export default function StudyRoom3D({
       const worldDx = (-screenDx * rightX + screenDy * forwardX) * panScale;
       const worldDz = (-screenDx * rightZ + screenDy * forwardZ) * panScale;
       targetPanOffset.x = clamp(baseX + worldDx, -maxPanX, maxPanX);
-      targetPanOffset.y = 0;
+      targetPanOffset.y = clamp(targetPanOffset.y, MIN_PAN_Y, MAX_PAN_Y);
       targetPanOffset.z = clamp(baseZ + worldDz, -maxPanZ, maxPanZ);
     };
 
@@ -3394,6 +3517,7 @@ export default function StudyRoom3D({
     };
 
     const resetCameraView = () => {
+      isFollowingStudent = false;
       targetZoom = 1.0;
       targetAzimuth = ISO_AZIMUTH;
       targetElevation = ISO_ELEVATION;
@@ -3484,6 +3608,104 @@ export default function StudyRoom3D({
       return null;
     };
 
+    const setHoverTooltip = (
+      primary: string,
+      sub: string,
+      clientX: number,
+      clientY: number,
+      rect: DOMRect
+    ) => {
+      if (!hoverLabelRef.current) return;
+      if (primary !== lastHoverText) {
+        lastHoverText = primary;
+        if (hoverPrimaryRef.current) hoverPrimaryRef.current.textContent = primary;
+      }
+      if (sub !== lastHoverSub) {
+        lastHoverSub = sub;
+        if (hoverSubRef.current) {
+          hoverSubRef.current.textContent = sub;
+          hoverSubRef.current.style.display = sub ? 'block' : 'none';
+        }
+      }
+      const lx = Math.round(clientX - rect.left);
+      const ly = Math.round(clientY - rect.top - 18);
+      const nextT = `translate3d(${lx}px, ${ly}px, 0) translate(-50%, -100%)`;
+      if (nextT !== lastHoverTransform) {
+        lastHoverTransform = nextT;
+        hoverLabelRef.current.style.transform = nextT;
+      }
+      hoverLabelRef.current.style.opacity = '1';
+    };
+
+    const hideHoverTooltip = () => {
+      if (hoverLabelRef.current) {
+        hoverLabelRef.current.style.opacity = '0';
+      }
+    };
+
+    const pickDeskItemData = (
+      itemHitboxes: THREE.Mesh[],
+      allowMat: boolean
+    ): PersonalRoomItemHitboxData | null => {
+      if (itemHitboxes.length === 0) return null;
+      const hits = raycaster.intersectObjects(itemHitboxes, false);
+      if (hits.length === 0) return null;
+      let matHit: PersonalRoomItemHitboxData | null = null;
+      for (let i = 0; i < hits.length; i += 1) {
+        const ud = hits[i].object.userData as Partial<PersonalRoomItemHitboxData>;
+        if (!ud.deskItemSlot || !ud.deskItemName) continue;
+        const data = ud as PersonalRoomItemHitboxData;
+        if (data.deskItemSlot !== 'mat') {
+          return data;
+        }
+        if (allowMat && !matHit) {
+          matHit = data;
+        }
+      }
+      return matHit;
+    };
+
+    const pickEditTarget = (
+      myRoom: PersonalRoomRuntime
+    ):
+      | { kind: 'item'; data: PersonalRoomItemHitboxData; slot: DeskSlotId }
+      | { kind: 'slot'; slot: DeskSlotId }
+      | null => {
+      const itemData = pickDeskItemData(myRoom.itemHitboxes, true);
+      if (itemData) {
+        return { kind: 'item', data: itemData, slot: itemData.deskItemSlot };
+      }
+      const markerHitboxes = myRoom.slotMarkers.map((m) => m.hitbox);
+      if (markerHitboxes.length > 0) {
+        const mHits = raycaster.intersectObjects(markerHitboxes, false);
+        for (let i = 0; i < mHits.length; i += 1) {
+          const ud = mHits[i].object.userData as { editSlotId?: DeskSlotId; isMyEditSlot?: boolean };
+          if (ud.isMyEditSlot && ud.editSlotId) {
+            return { kind: 'slot', slot: ud.editSlotId };
+          }
+        }
+      }
+      return null;
+    };
+
+    const getAllPersonalItemHitboxes = (): THREE.Mesh[] => {
+      const all: THREE.Mesh[] = [];
+      for (let i = 0; i < personalRooms.length; i += 1) {
+        const boxes = personalRooms[i].itemHitboxes;
+        for (let j = 0; j < boxes.length; j += 1) {
+          all.push(boxes[j]);
+        }
+      }
+      return all;
+    };
+
+    const formatItemTooltipSub = (data: PersonalRoomItemHitboxData): string => {
+      const slotMeta = getDeskSlotMeta(data.deskItemSlot);
+      const catLabel = getCategoryLabel(data.deskItemCategory);
+      const base = `${catLabel} · ${slotMeta.shortLabel}`;
+      return !data.isMyDeskItem && data.deskOwnerName ? `${base} · ${data.deskOwnerName}` : base;
+    };
+
     const onPointerMove = (e: PointerEvent) => {
       if (!activePointers.has(e.pointerId)) {
         // PCホバー時の控えめなスポット強調＋フローティングガイド表示（クリック判定と完全一致）
@@ -3492,37 +3714,73 @@ export default function StudyRoom3D({
           pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
           pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
           raycaster.setFromCamera(pointerNdc, camera);
+
+          if (customizingDeskRef.current) {
+            hoveredSpot = null;
+            const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
+            const target = myRoom ? pickEditTarget(myRoom) : null;
+            hoveredEditSlot = target ? target.slot : null;
+            if (target?.kind === 'item') {
+              const slotMeta = getDeskSlotMeta(target.slot);
+              canvas.style.cursor = 'pointer';
+              setHoverTooltip(
+                target.data.deskItemName,
+                `${slotMeta.shortLabel} · クリックで編集`,
+                e.clientX,
+                e.clientY,
+                rect
+              );
+            } else if (target?.kind === 'slot') {
+              const slotMeta = getDeskSlotMeta(target.slot);
+              canvas.style.cursor = 'pointer';
+              setHoverTooltip(
+                slotMeta.label,
+                '空き · クリックして配置',
+                e.clientX,
+                e.clientY,
+                rect
+              );
+            } else {
+              canvas.style.cursor = 'grab';
+              hideHoverTooltip();
+            }
+            return;
+          }
+
+          hoveredEditSlot = null;
+          const allowMat = currentZoom >= 1.35 || Boolean(focusedPersonalRoomIdRef.current);
+          const itemHit = pickDeskItemData(getAllPersonalItemHitboxes(), allowMat);
+          if (itemHit) {
+            hoveredSpot = null;
+            canvas.style.cursor = 'pointer';
+            setHoverTooltip(
+              itemHit.deskItemName,
+              formatItemTooltipSub(itemHit),
+              e.clientX,
+              e.clientY,
+              rect
+            );
+            return;
+          }
+
           const hits = raycaster.intersectObjects(hitboxes, false);
           const resolved = hits.length > 0 ? resolvePrimaryHit(hits) : null;
           const nextSpot: StudySpot | null = resolved?.kind === 'move' ? resolved.spot : null;
           const clickableOther = Boolean(resolved && resolved.kind !== 'move');
           hoveredSpot = nextSpot;
           canvas.style.cursor = nextSpot || clickableOther ? 'pointer' : 'grab';
-          if (hoverLabelRef.current) {
-            if (nextSpot) {
-              const me = membersRef.current.find((x) => x.isMe);
-              const isHere =
-                me &&
-                me.status !== 'idle' &&
-                (me.studySpot || 'communal') === nextSpot;
-              const spotLabel = getStudySpotLabel(nextSpot);
-              const actionWord = isRestSpot(nextSpot) ? '休憩する' : '勉強する';
-              const text = isHere ? `いまここ（${spotLabel}）` : `${spotLabel}で${actionWord}`;
-              if (text !== lastHoverText) {
-                lastHoverText = text;
-                hoverLabelRef.current.textContent = text;
-              }
-              const lx = Math.round(e.clientX - rect.left);
-              const ly = Math.round(e.clientY - rect.top - 18);
-              const nextT = `translate3d(${lx}px, ${ly}px, 0) translate(-50%, -100%)`;
-              if (nextT !== lastHoverTransform) {
-                lastHoverTransform = nextT;
-                hoverLabelRef.current.style.transform = nextT;
-              }
-              hoverLabelRef.current.style.opacity = '1';
-            } else {
-              hoverLabelRef.current.style.opacity = '0';
-            }
+          if (nextSpot) {
+            const me = membersRef.current.find((x) => x.isMe);
+            const isHere =
+              me &&
+              me.status !== 'idle' &&
+              (me.studySpot || 'communal') === nextSpot;
+            const spotLabel = getStudySpotLabel(nextSpot);
+            const actionWord = isRestSpot(nextSpot) ? '休憩する' : '勉強する';
+            const text = isHere ? `いまここ（${spotLabel}）` : `${spotLabel}で${actionWord}`;
+            setHoverTooltip(text, '', e.clientX, e.clientY, rect);
+          } else {
+            hideHoverTooltip();
           }
         }
         return;
@@ -3545,6 +3803,7 @@ export default function StudyRoom3D({
         const m = getPinchMetrics();
         if (lastPinchDist > 10 && m.dist > 10) {
           targetZoom = clamp(targetZoom * (m.dist / lastPinchDist), MIN_ZOOM, MAX_ZOOM);
+          if (targetZoom < 1.05) releaseStudentFollow();
         }
         applyPanDelta(m.midX - lastMidX, m.midY - lastMidY, targetPanOffset.x, targetPanOffset.z);
         lastPinchDist = m.dist;
@@ -3552,6 +3811,12 @@ export default function StudyRoom3D({
         lastMidY = m.midY;
         pointerDownMoved = true;
       }
+    };
+
+    const onPointerLeave = () => {
+      hoveredSpot = null;
+      hoveredEditSlot = null;
+      hideHoverTooltip();
     };
 
     const onPointerUp = (e: PointerEvent) => {
@@ -3585,6 +3850,26 @@ export default function StudyRoom3D({
         pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(pointerNdc, camera);
+
+        if (customizingDeskRef.current) {
+          const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
+          const target = myRoom ? pickEditTarget(myRoom) : null;
+          if (target) {
+            onSelectEditSlotRef.current?.(target.slot);
+          }
+          lastTapMs = 0;
+          return;
+        }
+
+        if (focusedPersonalRoomIdRef.current !== null || currentZoom >= 1.6) {
+          const tapped = pickDeskItemData(getAllPersonalItemHitboxes(), true);
+          if (tapped) {
+            showTappedItem(tapped.deskItemName, formatItemTooltipSub(tapped));
+            lastTapMs = 0;
+            return;
+          }
+        }
+
         const hits = raycaster.intersectObjects(hitboxes, false);
         if (hits.length > 0) {
           const resolved = resolvePrimaryHit(hits);
@@ -3608,11 +3893,6 @@ export default function StudyRoom3D({
                 : resolved.studentId;
             if (focusedIdRef.current) onSelectStudentRef.current(null);
             onSelectPersonalRoomRef.current?.(nextId);
-            if (nextId) {
-              targetAzimuth = 0.24;
-              targetElevation = 0.34;
-              targetZoom = 2.55;
-            }
           }
           lastTapMs = 0;
         } else {
@@ -3645,6 +3925,7 @@ export default function StudyRoom3D({
       const normalizedDeltaY = e.deltaY * modeScale;
       const sensitivity = e.ctrlKey ? 0.0042 : 0.0012;
       targetZoom = clamp(targetZoom * Math.exp(-normalizedDeltaY * sensitivity), MIN_ZOOM, MAX_ZOOM);
+      if (targetZoom < 1.05) releaseStudentFollow();
     };
 
     const isTextInputFocused = (target: EventTarget | null): boolean => {
@@ -3668,8 +3949,9 @@ export default function StudyRoom3D({
         resetCameraView();
       } else if ((k === '+' || k === '=') && !e.ctrlKey && !e.metaKey) {
         targetZoom = clamp(targetZoom * 1.2, MIN_ZOOM, MAX_ZOOM);
-      } else if (k === '-' && !e.ctrlKey && !e.metaKey) {
+      } else if (k === '-') {
         targetZoom = clamp(targetZoom / 1.2, MIN_ZOOM, MAX_ZOOM);
+        if (targetZoom < 1.05) releaseStudentFollow();
       }
     };
 
@@ -3686,6 +3968,7 @@ export default function StudyRoom3D({
     canvas.addEventListener('pointermove', onPointerMove);
     canvas.addEventListener('pointerup', onPointerUp);
     canvas.addEventListener('pointercancel', onPointerUp);
+    canvas.addEventListener('pointerleave', onPointerLeave);
     canvas.addEventListener('wheel', onWheel, { passive: false });
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
@@ -3725,14 +4008,18 @@ export default function StudyRoom3D({
         const cmd = zoomQueueRef.current;
         zoomQueueRef.current = null;
         if (cmd.action === 'in') targetZoom = clamp(targetZoom * 1.25, MIN_ZOOM, MAX_ZOOM);
-        else if (cmd.action === 'out') targetZoom = clamp(targetZoom / 1.25, MIN_ZOOM, MAX_ZOOM);
-        else if (cmd.action === 'reset') {
+        else if (cmd.action === 'out') {
+          targetZoom = clamp(targetZoom / 1.25, MIN_ZOOM, MAX_ZOOM);
+          if (targetZoom < 1.05) releaseStudentFollow();
+        } else if (cmd.action === 'reset') {
+          isFollowingStudent = false;
           targetZoom = 1.0;
           targetAzimuth = ISO_AZIMUTH;
           targetElevation = ISO_ELEVATION;
           targetPanOffset.set(0, 0, 0);
           if (focusedIdRef.current) onSelectStudentRef.current(null);
         } else if (cmd.action === 'preset' && cmd.preset) {
+          isFollowingStudent = false;
           if (focusedIdRef.current) onSelectStudentRef.current(null);
           if (focusedPersonalRoomIdRef.current) onSelectPersonalRoomRef.current?.(null);
           if (cmd.preset === 'overview') {
@@ -3753,10 +4040,11 @@ export default function StudyRoom3D({
             const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
             if (myRoom) {
               onSelectPersonalRoomRef.current?.(myRoom.studentId);
-              targetZoom = 2.55;
+              lastFocusedPersonalRoomId = myRoom.studentId;
+              targetZoom = 2.45;
               targetAzimuth = 0.24;
-              targetElevation = 0.34;
-              targetPanOffset.set(0, 0, 0);
+              targetElevation = 0.36;
+              targetPanOffset.copy(myRoom.worldCenter).sub(baseTarget);
             }
           } else if (cmd.preset === 'race') {
             targetZoom = 3.1;
@@ -3865,7 +4153,65 @@ export default function StudyRoom3D({
       const currentFocused = focusedIdRef.current;
       if (currentFocused !== lastFocusedId) {
         lastFocusedId = currentFocused;
-        targetZoom = currentFocused ? Math.max(targetZoom, 1.56) : 1.0;
+        if (currentFocused) {
+          isFollowingStudent = true;
+          targetZoom = Math.max(targetZoom, 1.56);
+        } else {
+          isFollowingStudent = false;
+        }
+      }
+
+      const currentFocusedRoomId = focusedPersonalRoomIdRef.current;
+      if (currentFocusedRoomId !== lastFocusedPersonalRoomId) {
+        lastFocusedPersonalRoomId = currentFocusedRoomId;
+        if (currentFocusedRoomId) {
+          const room = personalRooms.find((r) => r.studentId === currentFocusedRoomId);
+          if (room) {
+            isFollowingStudent = false;
+            targetPanOffset.set(
+              clamp(room.worldCenter.x - baseTarget.x, -maxPanX, maxPanX),
+              clamp(room.worldCenter.y - baseTarget.y, MIN_PAN_Y, MAX_PAN_Y),
+              clamp(room.worldCenter.z - baseTarget.z, -maxPanZ, maxPanZ)
+            );
+            targetAzimuth = 0.24;
+            targetElevation = 0.36;
+            targetZoom = 2.45;
+          }
+        }
+      }
+
+      const isCustomizingNow = customizingDeskRef.current;
+      if (isCustomizingNow !== wasCustomizingDesk) {
+        wasCustomizingDesk = isCustomizingNow;
+        if (isCustomizingNow) {
+          savedCameraBeforeEdit = {
+            azimuth: targetAzimuth,
+            elevation: targetElevation,
+            zoom: targetZoom,
+            pan: targetPanOffset.clone(),
+          };
+          isFollowingStudent = false;
+          applyEditorCameraAngle('front');
+        } else {
+          hoveredEditSlot = null;
+          hideHoverTooltip();
+          if (savedCameraBeforeEdit) {
+            targetAzimuth = savedCameraBeforeEdit.azimuth;
+            targetElevation = savedCameraBeforeEdit.elevation;
+            targetZoom = clamp(savedCameraBeforeEdit.zoom, MIN_ZOOM, MAX_ZOOM);
+            targetPanOffset.copy(savedCameraBeforeEdit.pan);
+            savedCameraBeforeEdit = null;
+          }
+        }
+      }
+
+      if (editorAngleQueueRef.current) {
+        const angleCmd = editorAngleQueueRef.current;
+        editorAngleQueueRef.current = null;
+        if (customizingDeskRef.current) {
+          isFollowingStudent = false;
+          applyEditorCameraAngle(angleCmd.angle);
+        }
       }
 
       // 入室アニメーション
@@ -3908,6 +4254,7 @@ export default function StudyRoom3D({
         if (pressedKeys.has('w') || pressedKeys.has('arrowup')) kz += 1;
         if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) kz -= 1;
         if (kx !== 0 || kz !== 0) {
+          releaseStudentFollow();
           const moveSpeed = (4.2 / Math.max(0.75, currentZoom)) * dt;
           const rightX = Math.cos(azimuth);
           const rightZ = -Math.sin(azimuth);
@@ -3918,7 +4265,7 @@ export default function StudyRoom3D({
             -maxPanX,
             maxPanX
           );
-          targetPanOffset.y = 0;
+          targetPanOffset.y = clamp(targetPanOffset.y, MIN_PAN_Y, MAX_PAN_Y);
           targetPanOffset.z = clamp(
             targetPanOffset.z + (kx * rightZ + kz * forwardZ) * moveSpeed,
             -maxPanZ,
@@ -3935,26 +4282,8 @@ export default function StudyRoom3D({
       elevation += (targetElevation - elevation) * damping;
       panOffset.lerp(targetPanOffset, 1 - Math.exp(-9 * dt));
 
-      const myCustomPersonalRoom = customizingDeskRef.current
-        ? personalRooms.find((r) => r.isMe) ?? personalRooms[0] ?? null
-        : null;
-      const focusedPersonalRoom = focusedPersonalRoomIdRef.current
-        ? personalRooms.find((r) => r.studentId === focusedPersonalRoomIdRef.current) ?? null
-        : null;
       const focusedDesk = currentFocused ? desks.find((d) => d.studentId === currentFocused) : null;
-      if (myCustomPersonalRoom) {
-        targetPanOffset.set(0, 0, 0);
-        // デスクトップは右パネル、モバイルは下部シートを避けて自分の個人ルームをベストアングルで表示
-        desiredTarget.set(
-          myCustomPersonalRoom.worldCenter.x + (currentWidth >= 768 ? 0.42 : 0),
-          myCustomPersonalRoom.worldCenter.y + (currentWidth >= 768 ? -0.04 : -0.58),
-          myCustomPersonalRoom.worldCenter.z
-        );
-      } else if (focusedPersonalRoom) {
-        targetPanOffset.set(0, 0, 0);
-        desiredTarget.copy(focusedPersonalRoom.worldCenter);
-      } else if (focusedDesk) {
-        targetPanOffset.set(0, 0, 0);
+      if (isFollowingStudent && focusedDesk) {
         const fMember = memberById.get(focusedDesk.studentId);
         if (fMember?.status === 'paused') {
           desiredTarget.set(
@@ -3976,13 +4305,20 @@ export default function StudyRoom3D({
       }
       currentTarget.lerp(desiredTarget, 1 - Math.exp(-7 * dt));
 
-      const customZoomFloor = myCustomPersonalRoom
-        ? Math.max(targetZoom, 2.35)
-        : focusedPersonalRoom
-          ? Math.max(targetZoom, 2.25)
-          : targetZoom;
-      const desiredZoom = clamp(customZoomFloor + enterZoomBoost, MIN_ZOOM, MAX_ZOOM);
+      const desiredZoom = clamp(targetZoom + enterZoomBoost, MIN_ZOOM, MAX_ZOOM);
       currentZoom += (desiredZoom - currentZoom) * (1 - Math.exp(-9 * dt));
+
+      const nextCameraModified =
+        Math.abs(targetZoom - 1) > 0.08 ||
+        Math.abs(targetAzimuth - ISO_AZIMUTH) > 0.08 ||
+        Math.abs(targetElevation - ISO_ELEVATION) > 0.08 ||
+        targetPanOffset.lengthSq() > 0.04 ||
+        Boolean(focusedIdRef.current) ||
+        Boolean(focusedPersonalRoomIdRef.current);
+      if (nextCameraModified !== lastCameraModified) {
+        lastCameraModified = nextCameraModified;
+        onCameraStateChangeRef.current?.({ isModified: nextCameraModified });
+      }
 
       const camDist = baseCamDist / currentZoom;
       const cosEl = Math.cos(elevation);
@@ -4479,11 +4815,14 @@ export default function StudyRoom3D({
           const prChairTrans =
             (d.currentZone === 'personal' && d.activity === 'standing-up') ||
             (d.targetZone === 'personal' && (d.activity === 'sitting-down' || d.activity === 'walking' || d.activity === 'turning'));
-          const prTargetZ = prChairTrans
-            ? 0.14
-            : isRunning && d.currentZone === 'personal' && m?.studySpot === 'personal'
-              ? -0.18
-              : -0.26;
+          const prTargetZ =
+            customizingDeskRef.current && d.isMe
+              ? 0.38
+              : prChairTrans
+                ? 0.14
+                : isRunning && d.currentZone === 'personal' && m?.studySpot === 'personal'
+                  ? -0.18
+                  : -0.26;
           prForChair.chairGroup.position.z +=
             (prTargetZ - prForChair.chairGroup.position.z) * (1 - Math.exp(-7.5 * dt));
         }
@@ -4523,7 +4862,9 @@ export default function StudyRoom3D({
           }
         }
 
-        d.avatarGroup.visible = isOccupied || d.leaving;
+        const hideMyAvatarForEdit =
+          customizingDeskRef.current && d.isMe && d.currentZone === 'personal';
+        d.avatarGroup.visible = (isOccupied || d.leaving) && !hideMyAvatarForEdit;
         if (isOccupied || d.leaving) {
           const deskSeatPos = getDeskSeatWorldPos(d.seat);
           const desiredZone: AvatarZone = isPaused
@@ -5081,6 +5422,16 @@ export default function StudyRoom3D({
           updateDeskAnimatedNodes(pr.animatedDecorNodes, tSec + i * 0.65);
         }
       }
+      const myEditRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
+      if (myEditRoom) {
+        updatePersonalRoomEditMarkers(
+          myEditRoom,
+          customizingDeskRef.current,
+          selectedEditSlotRef.current ?? null,
+          hoveredEditSlot,
+          tSec
+        );
+      }
 
       // 玄関ドアの自動開閉アニメーション（いずれかのアバターがドア付近にいる間だけ開く）
       let someoneNearDoor = false;
@@ -5155,6 +5506,13 @@ export default function StudyRoom3D({
         const m = memberById.get(d.studentId);
         const isOccupied = m?.status === 'running' || m?.status === 'paused';
         if (!isOccupied) continue;
+        if (customizingDeskRef.current && d.isMe && d.currentZone === 'personal') {
+          if (d.lastOpacity !== '0') {
+            d.lastOpacity = '0';
+            el.style.opacity = '0';
+          }
+          continue;
+        }
 
         tmpProj.set(
           d.currentAvatarX,
@@ -5329,6 +5687,7 @@ export default function StudyRoom3D({
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointercancel', onPointerUp);
+      canvas.removeEventListener('pointerleave', onPointerLeave);
       canvas.removeEventListener('wheel', onWheel);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
@@ -5362,16 +5721,47 @@ export default function StudyRoom3D({
 
       {/* 頭上バッジ＋ホバー移動ガイド（isolate z-0 で完全隔離） */}
       <div className="pointer-events-none absolute inset-0 isolate z-0 overflow-hidden">
-        {/* PCホバー時のみ表示する超シンプル移動ツールチップ */}
+        {/* PCホバー時のみ表示する移動・アイテムツールチップ */}
         <div
           ref={hoverLabelRef}
           style={{ opacity: 0 }}
-          className={`pointer-events-none fixed left-0 top-0 z-30 rounded-full px-2.5 py-1 text-[11px] font-bold shadow-[0_4px_14px_rgba(15,23,42,0.18)] transition-opacity duration-150 sm:backdrop-blur-md whitespace-nowrap ${
+          className={`pointer-events-none absolute left-0 top-0 z-30 flex flex-col items-start rounded-xl px-2.5 py-1.5 shadow-[0_6px_20px_rgba(15,23,42,0.20)] transition-opacity duration-150 sm:backdrop-blur-md whitespace-nowrap ${
             isDark
-              ? 'bg-[#1E293B]/95 text-slate-50'
-              : 'bg-white/95 text-slate-900'
+              ? 'bg-[#1E293B]/95 text-slate-50 ring-1 ring-white/10'
+              : 'bg-white/95 text-slate-900 ring-1 ring-slate-900/10'
           }`}
-        />
+        >
+          <span ref={hoverPrimaryRef} className="text-[11px] font-extrabold leading-tight" />
+          <span
+            ref={hoverSubRef}
+            style={{ display: 'none' }}
+            className={`mt-0.5 text-[9.5px] font-semibold leading-tight ${
+              isDark ? 'text-slate-300' : 'text-slate-500'
+            }`}
+          />
+        </div>
+
+        {/* タッチ/モバイル用：ズーム中にアイテムをタップした際のツールチップピル */}
+        {tappedItem && !customizingDesk && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-20 z-30 flex justify-center px-3">
+            <div
+              className={`rounded-2xl px-3.5 py-2 shadow-[0_8px_24px_rgba(15,23,42,0.22)] sm:backdrop-blur-md text-center ${
+                isDark
+                  ? 'bg-[#1E293B]/95 text-slate-50 ring-1 ring-white/12'
+                  : 'bg-white/95 text-slate-900 ring-1 ring-slate-900/10'
+              }`}
+            >
+              <p className="m-0 text-xs font-extrabold leading-tight">{tappedItem.name}</p>
+              <p
+                className={`m-0 mt-0.5 text-[10px] font-semibold leading-tight ${
+                  isDark ? 'text-slate-300' : 'text-slate-500'
+                }`}
+              >
+                {tappedItem.sub}
+              </p>
+            </div>
+          </div>
+        )}
 
         {displayMembers
           .filter((member) => member.status !== 'idle')

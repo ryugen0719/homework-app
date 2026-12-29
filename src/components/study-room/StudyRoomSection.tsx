@@ -19,6 +19,7 @@ import {
   Droplets,
   Flag,
   Footprints,
+  HelpCircle,
   Home,
   LayoutGrid,
   MapPin,
@@ -51,6 +52,7 @@ import {
   MAX_ROOM_STATUS_LENGTH,
   ROOM_STATUS_PRESETS,
   type DeskRoomStatus,
+  type DeskSlotId,
   type RoomStatusPresetId,
   type StudySpot,
 } from '../../lib/study-desk';
@@ -60,7 +62,7 @@ import {
   formatTimerClock,
   type LiveTimerState,
 } from '../../hooks/useLiveTimer';
-import type { CameraPresetId, ZoomCommand } from './StudyRoom3D';
+import type { CameraPresetId, EditorCameraAngle, ZoomCommand } from './StudyRoom3D';
 import type { LibraryRaceBoardData } from './textures';
 import {
   computeBookStackCount,
@@ -212,6 +214,8 @@ interface StudyRoomSectionProps {
   showControls: boolean;
   paused?: boolean;
   customizingDesk?: boolean;
+  selectedEditSlot?: DeskSlotId | null;
+  onSelectEditSlot?: (slot: DeskSlotId) => void;
   pendingChestCount?: number;
   myRoomStatus?: DeskRoomStatus | null;
   onToggleCustomizeDesk?: () => void;
@@ -246,6 +250,8 @@ function StudyRoomSection({
   showControls,
   paused = false,
   customizingDesk = false,
+  selectedEditSlot = null,
+  onSelectEditSlot,
   pendingChestCount = 0,
   myRoomStatus = null,
   onToggleCustomizeDesk,
@@ -359,6 +365,13 @@ function StudyRoomSection({
   const [focusedPersonalRoomId, setFocusedPersonalRoomId] = useState<string | null>(null);
   const [zoomCommand, setZoomCommand] = useState<ZoomCommand>({ seq: 0, action: 'reset' });
   const [activePresetIdx, setActivePresetIdx] = useState<number>(0);
+  const [editorAngleCommand, setEditorAngleCommand] = useState<{
+    seq: number;
+    angle: EditorCameraAngle;
+  } | null>(null);
+  const [activeEditorAngle, setActiveEditorAngle] = useState<EditorCameraAngle>('front');
+  const [cameraModified, setCameraModified] = useState(false);
+  const [cameraHelpOpen, setCameraHelpOpen] = useState(false);
   const [entryNoteDraft, setEntryNoteDraft] = useState('');
   const [activeNoteDraft, setActiveNoteDraft] = useState('');
   const [notePopoverOpen, setNotePopoverOpen] = useState(false);
@@ -371,8 +384,20 @@ function StudyRoomSection({
   const [movePopoverOpen, setMovePopoverOpen] = useState(false);
   const dockContainerRef = useRef<HTMLDivElement | null>(null);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
+  const cameraHelpRef = useRef<HTMLDivElement | null>(null);
   const activityRef = useRef<HTMLDivElement | null>(null);
   const topMoreRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (customizingDesk) {
+      setActiveEditorAngle('front');
+    }
+  }, [customizingDesk]);
+
+  const selectEditorAngle = (angle: EditorCameraAngle) => {
+    setActiveEditorAngle(angle);
+    setEditorAngleCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, angle }));
+  };
   const bubblePresets: Array<{ text: string; bg: string; border: string; textColor: string; tilt: string }> = [
     { text: '集中中', bg: '#FFF3B0', border: '#E8CC58', textColor: '#4A3908', tilt: '-1.2deg' },
     { text: 'あと少し！', bg: '#FFDCD1', border: '#E9A38E', textColor: '#5B2518', tilt: '1.0deg' },
@@ -420,15 +445,19 @@ function StudyRoomSection({
   }, [activityOpen, topMoreOpen, dockMoreOpen, movePopoverOpen, statusPopoverOpen]);
 
   useEffect(() => {
-    if (!presetMenuOpen) return;
+    if (!presetMenuOpen && !cameraHelpOpen) return;
     const onPointerDown = (e: PointerEvent) => {
-      if (presetMenuRef.current && !presetMenuRef.current.contains(e.target as Node)) {
+      if (presetMenuOpen && presetMenuRef.current && !presetMenuRef.current.contains(e.target as Node)) {
         setPresetMenuOpen(false);
+      }
+      if (cameraHelpOpen && cameraHelpRef.current && !cameraHelpRef.current.contains(e.target as Node)) {
+        setCameraHelpOpen(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPresetMenuOpen(false);
+        setCameraHelpOpen(false);
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
@@ -437,7 +466,7 @@ function StudyRoomSection({
       document.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [presetMenuOpen]);
+  }, [presetMenuOpen, cameraHelpOpen]);
 
   useEffect(() => {
     if (!notePopoverOpen) return;
@@ -875,6 +904,10 @@ function StudyRoomSection({
           paused={paused}
           compact={compact}
           customizingDesk={customizingDesk}
+          selectedEditSlot={selectedEditSlot}
+          onSelectEditSlot={onSelectEditSlot}
+          editorAngleCommand={editorAngleCommand}
+          onCameraStateChange={({ isModified }) => setCameraModified(isModified)}
           weather={isDemo ? null : weather}
           boardSummary={boardSummary}
           raceBoardData={computedRaceBoard}
@@ -904,6 +937,7 @@ function StudyRoomSection({
       )}
 
       {/* 上部フローティング HUD */}
+      {!customizingDesk && (
       <div
         className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 ${
           compact ? 'p-2' : 'p-3 sm:p-4'
@@ -1172,6 +1206,63 @@ function StudyRoomSection({
           )}
         </div>
       </div>
+      )}
+
+      {/* 模様替えモード用フローティング・エディタバー */}
+      {effective3D && customizingDesk && (
+        <div className="pointer-events-none absolute inset-x-0 top-3 sm:top-4 z-30 flex justify-center px-3 md:pr-[396px]">
+          <div
+            className={`pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 rounded-2xl px-2.5 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}
+          >
+            <span className="inline-flex items-center gap-1.5 px-1.5 text-[11px] font-extrabold whitespace-nowrap">
+              <Palette size={13} className="text-amber-500 shrink-0" />
+              <span>マイルーム模様替え</span>
+            </span>
+            <div
+              role="group"
+              aria-label="カメラ角度"
+              className={`inline-flex items-center gap-0.5 rounded-xl p-0.5 ${
+                isDark ? 'bg-white/10' : 'bg-slate-900/6'
+              }`}
+            >
+              {(
+                [
+                  { id: 'front', label: '正面' },
+                  { id: 'iso', label: '斜め' },
+                  { id: 'top', label: '真上' },
+                ] as const
+              ).map((ang) => {
+                const active = activeEditorAngle === ang.id;
+                return (
+                  <button
+                    key={ang.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => selectEditorAngle(ang.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-[#3E5870] text-white shadow-xs'
+                        : `${mutedTextClass} hover:bg-current/5`
+                    }`}
+                  >
+                    {ang.label}
+                  </button>
+                );
+              })}
+            </div>
+            {onToggleCustomizeDesk && (
+              <button
+                type="button"
+                onClick={onToggleCustomizeDesk}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer active:scale-95 transition-all whitespace-nowrap"
+              >
+                <Check size={12} strokeWidth={2.5} />
+                <span>完了</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* 個人ルーム棟閲覧時のメンバー切替ピル */}
       {effective3D &&
@@ -1226,6 +1317,21 @@ function StudyRoomSection({
                   </button>
                 );
               })}
+              {showControls && onToggleCustomizeDesk && (
+                <button
+                  type="button"
+                  onClick={onToggleCustomizeDesk}
+                  className="relative inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 bg-amber-500/18 text-amber-800 dark:text-amber-200 hover:bg-amber-500/28 transition-colors"
+                >
+                  <Palette size={12} />
+                  <span>マイルームを飾る</span>
+                  {pendingChestCount > 0 && (
+                    <span className="inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
+                      {pendingChestCount}
+                    </span>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => selectCameraPreset('overview')}
@@ -1240,7 +1346,7 @@ function StudyRoomSection({
         )}
 
       {/* 席フォーカス時の詳細ガラスカード */}
-      {focusedMember && (() => {
+      {!customizingDesk && focusedMember && (() => {
         const spotLabel = getStudySpotLabel(focusedMember.studySpot);
         const roomLv = focusedMember.deskConfig?.level ?? 1;
         const postItStyle = getStickyNotePalette(focusedMember.studentId);
@@ -1406,12 +1512,12 @@ function StudyRoomSection({
         );
       })()}
 
-      {/* 右中央：ズームコントロール（3D時のみ・下部ドック/付箋と干渉しない位置） */}
+      {/* 右中央：ズーム・視点コントロール（模様替え時はドロワー左へシフト） */}
       {effective3D && (
         <div
-          className={`absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5 transition-opacity duration-500 ${
-            hudQuiet ? 'opacity-25 hover:opacity-100' : 'opacity-100'
-          }`}
+          className={`absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5 transition-all duration-300 ${
+            customizingDesk ? 'md:right-[388px]' : ''
+          } ${hudQuiet ? 'opacity-25 hover:opacity-100' : 'opacity-100'}`}
         >
           <button
             type="button"
@@ -1444,9 +1550,7 @@ function StudyRoomSection({
               aria-label={`視点を選択（現在: ${CAMERA_PRESETS[activePresetIdx].label}）`}
             >
               <RotateCcw size={12} />
-              <span className="text-[8.5px] font-bold leading-tight whitespace-nowrap">
-                {CAMERA_PRESETS[activePresetIdx].shortLabel}
-              </span>
+              <span className="text-[8.5px] font-bold leading-tight whitespace-nowrap">視点</span>
             </button>
 
             {presetMenuOpen && (
@@ -1478,12 +1582,78 @@ function StudyRoomSection({
               </div>
             )}
           </div>
+          {(cameraModified ||
+            activePresetIdx !== 0 ||
+            Boolean(focusedStudentId) ||
+            Boolean(focusedPersonalRoomId)) && (
+            <button
+              type="button"
+              onClick={() => selectCameraPreset('overview')}
+              className={`flex flex-col items-center justify-center w-11 sm:w-10 min-h-[38px] py-1 gap-0.5 rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${surfaceClass}`}
+              title="全体表示に戻す（Rキー）"
+              aria-label="全体表示に戻す"
+            >
+              <Maximize2 size={11} />
+              <span className="text-[8.5px] font-bold leading-tight whitespace-nowrap">全体</span>
+            </button>
+          )}
+          <div ref={cameraHelpRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setCameraHelpOpen((v) => !v)}
+              aria-expanded={cameraHelpOpen}
+              aria-label="カメラ操作ガイド"
+              title="カメラ操作ガイド"
+              className={`grid size-10 sm:size-9 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${
+                cameraHelpOpen ? 'bg-[#536C80] text-white' : surfaceClass
+              }`}
+            >
+              <HelpCircle size={15} />
+            </button>
+            {cameraHelpOpen && (
+              <div
+                role="dialog"
+                aria-label="カメラ操作ガイド"
+                className={`absolute right-full top-1/2 -translate-y-1/2 mr-2 w-[236px] rounded-2xl p-3 space-y-2 sm:backdrop-blur-md z-30 ${surfaceClass}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-extrabold">カメラ操作</span>
+                  <button
+                    type="button"
+                    onClick={() => setCameraHelpOpen(false)}
+                    className={`grid size-5 place-items-center rounded-md cursor-pointer ${secondaryBtnClass}`}
+                    aria-label="閉じる"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+                <div className="space-y-1.5 text-[10.5px] leading-snug">
+                  <div>
+                    <p className="m-0 font-extrabold">PC</p>
+                    <p className={`m-0 ${mutedTextClass}`}>
+                      左ドラッグ回転 / 右ドラッグ・WASD移動 / ホイール拡大縮小 / R全体
+                    </p>
+                  </div>
+                  <div>
+                    <p className="m-0 font-extrabold">タッチ</p>
+                    <p className={`m-0 ${mutedTextClass}`}>
+                      1本指回転 / 2本指移動・ピンチ / ダブルタップ全体
+                    </p>
+                  </div>
+                  <p className={`m-0 pt-1 border-t border-current/10 font-bold text-emerald-600 dark:text-emerald-400`}>
+                    いつでも自由に拡大・縮小・移動できます
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
       {/* 左下の常時表示「最近の活動」カードは撤去し、左上ピルクリック時のドロップダウンへ集約 */}
 
-      {/* 下部中央：スリム固定高の操作ドック ＋ 分離された付箋ポップオーバー */}
+      {/* 下部中央：スリム固定高の操作ドック ＋ 分離された付箋ポップオーバー（模様替え中は非表示） */}
+      {!customizingDesk && (
       <div
         className={`pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-20 flex justify-center px-3 transition-opacity duration-500 ${
           hudQuiet ? 'opacity-45 hover:opacity-100' : 'opacity-100'
@@ -1905,6 +2075,22 @@ function StudyRoomSection({
                       <span>{getStudySpotLabel(myTimer.studySpot)}</span>
                       <ChevronUp size={12} className={`shrink-0 transition-transform ${movePopoverOpen ? 'rotate-180' : ''}`} />
                     </button>
+                    {onToggleCustomizeDesk && (
+                      <button
+                        type="button"
+                        onClick={onToggleCustomizeDesk}
+                        className={`relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                        title="マイルームを模様替え"
+                      >
+                        <Palette size={12} className="shrink-0" />
+                        <span>模様替え</span>
+                        {pendingChestCount > 0 && (
+                          <span className="inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
+                            {pendingChestCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
                     {onFinishLive && (
                       <button
                         type="button"
@@ -1956,6 +2142,22 @@ function StudyRoomSection({
                   <span>場所を選んで入室</span>
                   <ChevronUp size={13} className={`transition-transform ${movePopoverOpen ? 'rotate-180' : ''}`} />
                 </button>
+                {onToggleCustomizeDesk && (
+                  <button
+                    type="button"
+                    onClick={onToggleCustomizeDesk}
+                    className={`relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                    title="マイルームを模様替え"
+                  >
+                    <Palette size={13} className="shrink-0" />
+                    <span>模様替え</span>
+                    {pendingChestCount > 0 && (
+                      <span className="inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
+                        {pendingChestCount}
+                      </span>
+                    )}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -1987,6 +2189,7 @@ function StudyRoomSection({
           </div>
         </div>
       </div>
+      )}
     </section>
   );
 }
