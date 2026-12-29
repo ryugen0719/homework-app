@@ -7,6 +7,32 @@ const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ["motion/react", "firebase/auth", "@radix-ui/react-dialog"],
   },
+  async redirects() {
+    return [
+      {
+        source: "/",
+        has: [
+          {
+            type: "host",
+            value: "homework-app-roan.vercel.app",
+          },
+        ],
+        destination: "https://studynote.ryugenbox.com/",
+        permanent: true,
+      },
+      {
+        source: "/:path((?!api/).+)",
+        has: [
+          {
+            type: "host",
+            value: "homework-app-roan.vercel.app",
+          },
+        ],
+        destination: "https://studynote.ryugenbox.com/:path",
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [
       {
