@@ -17,7 +17,7 @@ export const RELEASE_NOTES: ReadonlyArray<ReleaseEntry> = [
   {
     version: '1.0.0',
     date: '2026-12-29',
-    title: '宿題ノート 1.0.0 正式リリース',
+    title: 'studynote 1.0.0 正式リリース',
     badge: 'latest',
     summary:
       '誰でもアカウントを作成して友達を招待できる公開版として正式リリースしました。3D自習室、複数デバイス認証、プライバシー制御を大幅に強化しています。',
@@ -100,7 +100,7 @@ export const RELEASE_NOTES: ReadonlyArray<ReleaseEntry> = [
     changes: [
       {
         category: 'new',
-        text: '全54種類のボクセルアイテムカタログと宝箱システム、デスクギャラリー（/desk-gallery）を追加',
+        text: '全54種類のボクセルアイテムカタログと宝箱システムを追加',
       },
       {
         category: 'new',

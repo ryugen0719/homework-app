@@ -1,31 +1,31 @@
 import type { Metadata, Viewport } from 'next';
-import { IBM_Plex_Sans, IBM_Plex_Sans_JP } from 'next/font/google';
+import { Plus_Jakarta_Sans, Zen_Kaku_Gothic_New } from 'next/font/google';
 import { Toaster } from 'sonner';
 import AppSoundProvider from '../components/sounds/AppSoundProvider';
 import './globals.css';
 
-const ibmPlexSans = IBM_Plex_Sans({
+const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+  weight: ['400', '500', '600', '700', '800'],
   display: 'swap',
-  variable: '--font-ibm-plex-sans',
+  variable: '--font-plus-jakarta',
 });
 
-const ibmPlexSansJp = IBM_Plex_Sans_JP({
+const zenKakuGothicNew = Zen_Kaku_Gothic_New({
   subsets: ['latin'],
-  weight: ['400', '500', '600', '700'],
+  weight: ['400', '500', '700', '900'],
   display: 'swap',
   preload: false,
-  variable: '--font-ibm-plex-sans-jp',
+  variable: '--font-zen-kaku',
 });
 export const metadata: Metadata = {
-  title: '宿題ノート',
+  title: 'studynote',
   description: '日々の勉強を記録し、みんなで共有して高め合う学習ノートです。',
   robots: { index: false, follow: false },
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
-    title: '宿題ノート',
+    title: 'studynote',
     statusBarStyle: 'default',
   },
   icons: {
@@ -41,7 +41,7 @@ export const metadata: Metadata = {
 export const viewport: Viewport = { width: 'device-width', initialScale: 1, viewportFit: 'cover' };
 export default function RootLayout({ children }: LayoutProps<'/'>) {
   return (
-    <html lang="ja" className={`${ibmPlexSans.variable} ${ibmPlexSansJp.variable}`} suppressHydrationWarning>
+    <html lang="ja" className={`${plusJakartaSans.variable} ${zenKakuGothicNew.variable}`} suppressHydrationWarning>
       <head>
         <script
           dangerouslySetInnerHTML={{

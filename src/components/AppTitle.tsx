@@ -22,7 +22,7 @@ function BrandMark({ size }: { size: number }) {
   );
 }
 
-const TITLE_CHARS = ['宿', '題', 'ノ', 'ー', 'ト'] as const;
+const TITLE_CHARS = ['s', 't', 'u', 'd', 'y', 'n', 'o', 't', 'e'] as const;
 
 export default function AppTitle({
   variant = 'header',
@@ -85,7 +85,7 @@ export default function AppTitle({
 
       <div className="flex items-baseline gap-2 min-w-0">
         <span className="font-extrabold text-[15px] sm:text-[17px] tracking-[-0.02em] text-ink leading-none whitespace-nowrap">
-          宿題ノート
+          studynote
         </span>
         {badge && (
           <span className="text-[11px] font-semibold text-muted leading-none shrink-0">

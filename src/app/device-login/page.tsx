@@ -114,7 +114,7 @@ function DeviceLoginContent() {
           </span>
           <div>
             <h1 className="m-0 text-lg font-bold tracking-tight text-ink">別端末ログイン承認</h1>
-            <p className="m-0 text-xs text-muted">宿題ノート · ワンタイム認証</p>
+            <p className="m-0 text-xs text-muted">studynote · ワンタイム認証</p>
           </div>
         </div>
 
@@ -126,7 +126,7 @@ function DeviceLoginContent() {
         ) : authState === 'unauthenticated' ? (
           <div className="space-y-4">
             <div className="rounded-2xl border border-line bg-canvas p-4 text-sm leading-relaxed text-muted">
-              先にこの端末で宿題ノートにログインしてから、もう一度QRコードを読み取るかコードを入力してください。
+              先にこの端末でstudynoteにログインしてから、もう一度QRコードを読み取るかコードを入力してください。
             </div>
             <Link
               href="/"
@@ -151,7 +151,7 @@ function DeviceLoginContent() {
               href="/"
               className="inline-flex items-center justify-center gap-2 rounded-xl border border-line bg-card px-5 py-2.5 text-xs font-semibold text-ink transition hover:bg-card-subtle"
             >
-              宿題ノートに戻る
+              studynoteに戻る
             </Link>
           </div>
         ) : (

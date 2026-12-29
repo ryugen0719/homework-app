@@ -213,9 +213,9 @@ html[data-theme="dark"] {
   --color-coral-soft: var(--error-soft);
   --color-coral-ink: var(--error-ink);
 
-  --font-body: var(--font-ibm-plex-sans-jp), var(--font-ibm-plex-sans), -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
-  --font-rounded: var(--font-ibm-plex-sans), var(--font-ibm-plex-sans-jp), sans-serif;
-  --font-numbers: var(--font-ibm-plex-sans), var(--font-ibm-plex-sans-jp), sans-serif;
+  --font-body: var(--font-plus-jakarta), var(--font-zen-kaku), -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif;
+  --font-rounded: var(--font-plus-jakarta), var(--font-zen-kaku), sans-serif;
+  --font-numbers: var(--font-plus-jakarta), var(--font-zen-kaku), sans-serif;
 }
 
 * {

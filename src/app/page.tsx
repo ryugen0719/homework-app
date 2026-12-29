@@ -92,7 +92,7 @@ const TabLoadingFallback = () => (
 const StatsView = dynamic(() => import('./StatsView'), { ssr: false, loading: TabLoadingFallback });
 const RankingView = dynamic(() => import('./RankingView'), { ssr: false, loading: TabLoadingFallback });
 const ChatView = dynamic(() => import('../components/ChatView'), { ssr: false, loading: TabLoadingFallback });
-const LoginView = dynamic(() => import('./LoginView'), { ssr: false, loading: TabLoadingFallback });
+const LandingView = dynamic(() => import('../components/LandingView'), { ssr: false, loading: TabLoadingFallback });
 const DeskRewardModal = dynamic(() => import('../components/study-room/DeskRewardModal'), { ssr: false });
 const ProfileModal = dynamic(() => import('../components/ProfileModal'), { ssr: false });
 const OnboardingModal = dynamic(() => import('../components/OnboardingModal'), { ssr: false });
@@ -1778,7 +1778,7 @@ export default function Home() {
   }
 
   if (sessionState === 'unauthenticated' || !token) {
-    return <LoginView onAuthenticated={handleAuthenticated} />;
+    return <LandingView />;
   }
 
   const isStudyRoomTab = role !== '先生' && currentTab === 'ranking';

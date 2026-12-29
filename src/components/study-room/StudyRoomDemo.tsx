@@ -474,7 +474,7 @@ export default function StudyRoomDemo() {
   return (
     <div className="w-full space-y-3">
       {/* 埋め込みプレビューカード */}
-      <div className="rounded-3xl border border-line bg-card p-3 sm:p-4 shadow-card space-y-3">
+      <div className="rounded-3xl bg-card p-3 sm:p-4 shadow-[0_12px_38px_-22px_rgba(15,23,42,0.16)] space-y-3">
         <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2 min-w-0">
             <span className="inline-flex items-center gap-1 rounded-full bg-[#536C80]/12 text-[#536C80] dark:bg-[#DCE8EF]/15 dark:text-[#DCE8EF] px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide shrink-0">
@@ -505,7 +505,7 @@ export default function StudyRoomDemo() {
         </div>
 
         {!expanded && (
-          <div className="relative h-[370px] sm:h-[420px] lg:h-[460px] w-full overflow-hidden rounded-2xl border border-line/70">
+          <div className="relative h-[370px] sm:h-[420px] lg:h-[460px] w-full overflow-hidden rounded-2xl">
             <StudyRoomSection
               groupName="放課後図書室（デモ）"
               periodLabel="今週（デモ）"

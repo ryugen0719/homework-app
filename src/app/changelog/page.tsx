@@ -52,7 +52,7 @@ export default function ChangelogPage() {
             className="inline-flex items-center gap-2 rounded-xl px-2 py-1.5 text-xs font-semibold text-muted transition hover:bg-card-subtle hover:text-ink"
           >
             <ArrowLeft size={15} />
-            <span>宿題ノートに戻る</span>
+            <span>studynoteに戻る</span>
           </Link>
 
           <div className="flex items-center gap-2 select-none">
@@ -74,7 +74,7 @@ export default function ChangelogPage() {
               </span>
               <div>
                 <h1 className="m-0 text-xl font-extrabold tracking-tight text-ink sm:text-2xl">
-                  宿題ノート
+                  studynote
                 </h1>
                 <p className="m-0 mt-0.5 text-xs text-muted">
                   バージョン情報・リリースノート
@@ -165,7 +165,7 @@ export default function ChangelogPage() {
             デモを体験
           </Link>
           <Link href="/" className="font-semibold text-primary hover:underline">
-            宿題ノートへ戻る
+            studynoteへ戻る
           </Link>
         </footer>
       </main>

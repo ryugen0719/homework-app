@@ -1,6 +1,6 @@
 {
-  "name": "宿題ノート",
-  "short_name": "宿題ノート",
+  "name": "studynote",
+  "short_name": "studynote",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#FFFFFF",
