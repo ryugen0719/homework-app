@@ -7,8 +7,10 @@ import { ArrowRight, Gift, Sparkles, X } from 'lucide-react';
 import {
   ALL_CHEST_CATEGORIES,
   DESK_LEVEL_META,
+  PROP_PLACEMENT_SLOTS,
   getCategoryLabel,
   getDeskItemById,
+  isPropPlacementSlot,
   type DeskChestCategory,
   type DeskRewardDelta,
   type DeskSlotId,
@@ -16,6 +18,15 @@ import {
 import { playAppSound } from '../sounds';
 
 const VoxelItemPreview = dynamic(() => import('./VoxelItemPreview'), { ssr: false });
+
+const SPOT_SHORT_LABELS: Record<DeskSlotId, string> = {
+  lamp: 'ライト',
+  symbol: '奥中央',
+  backRight: '右奥',
+  leftProp: '左手前',
+  mat: 'マット',
+  rightProp: '右手前',
+};
 
 interface DeskRewardModalProps {
   reward: DeskRewardDelta | null;
@@ -36,8 +47,9 @@ export default function DeskRewardModal({
   const [busy, setBusy] = useState(false);
   const [openedItems, setOpenedItems] = useState<string[]>([]);
   const [openedCounts, setOpenedCounts] = useState<Partial<Record<DeskChestCategory, number>>>({});
-  const [equippedIds, setEquippedIds] = useState<Set<string>>(new Set());
+  const [equippedSlotByItem, setEquippedSlotByItem] = useState<Record<string, DeskSlotId>>({});
 
+  void token;
   if (!reward) return null;
 
   const leveledUp = reward.newLevel > reward.previousLevel;
@@ -60,7 +72,7 @@ export default function DeskRewardModal({
       });
       if (res.ok) {
         playAppSound('clasp');
-        setEquippedIds((prev) => new Set(prev).add(itemId));
+        setEquippedSlotByItem((prev) => ({ ...prev, [itemId]: slot }));
       }
     } finally {
       setBusy(false);
@@ -136,34 +148,65 @@ export default function DeskRewardModal({
 
         {/* 獲得済みアイテム一覧 */}
         {displayItemIds.length > 0 && (
-          <div className="space-y-2 max-h-40 overflow-y-auto">
+          <div className="space-y-2 max-h-48 overflow-y-auto">
             {displayItemIds.map((id) => {
               const def = getDeskItemById(id);
               if (!def) return null;
-              const equipped = equippedIds.has(def.id);
+              const equippedSlot = equippedSlotByItem[def.id] ?? null;
+              const isProp = isPropPlacementSlot(def.slot);
               return (
                 <div
                   key={id}
-                  className="flex items-center justify-between gap-2 rounded-2xl border border-line/70 bg-card-subtle/60 px-3 py-2"
+                  className="rounded-2xl border border-line/70 bg-card-subtle/60 px-3 py-2 space-y-2"
                 >
-                  <div className="min-w-0">
-                    <p className="m-0 text-xs font-extrabold truncate">{def.name}</p>
-                    <p className="m-0 text-[10px] text-muted truncate">
-                      {getCategoryLabel(def.category)} · {def.rarity === 'milestone' ? 'マイルストーン解放' : def.rarity === 'special' ? 'スペシャル' : 'レア宝箱'}
-                    </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-extrabold truncate">{def.name}</p>
+                      <p className="m-0 text-[10px] text-muted truncate">
+                        {getCategoryLabel(def.category)} ·{' '}
+                        {def.rarity === 'milestone'
+                          ? 'マイルストーン解放'
+                          : def.rarity === 'special'
+                            ? 'スペシャル'
+                            : 'レア宝箱'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy || Boolean(equippedSlot)}
+                      onClick={() => void handleEquipNow(def.slot, def.id)}
+                      className={`rounded-xl px-2.5 py-1 text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                        equippedSlot
+                          ? 'bg-emerald-600 text-white'
+                          : 'bg-[#536C80] hover:bg-[#465C6E] text-white'
+                      }`}
+                    >
+                      {equippedSlot ? `${SPOT_SHORT_LABELS[equippedSlot]}に装備済み` : 'すぐ飾る'}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    disabled={busy || equipped}
-                    onClick={() => void handleEquipNow(def.slot, def.id)}
-                    className={`rounded-xl px-2.5 py-1 text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
-                      equipped
-                        ? 'bg-emerald-600 text-white'
-                        : 'bg-[#536C80] hover:bg-[#465C6E] text-white'
-                    }`}
-                  >
-                    {equipped ? '装備済み' : 'すぐ飾る'}
-                  </button>
+
+                  {isProp && (
+                    <div className="grid grid-cols-4 gap-1" role="group" aria-label={`${def.name}の配置場所を選択`}>
+                      {PROP_PLACEMENT_SLOTS.map((spot) => {
+                        const active = equippedSlot === spot;
+                        return (
+                          <button
+                            key={spot}
+                            type="button"
+                            disabled={busy}
+                            onClick={() => void handleEquipNow(spot, def.id)}
+                            className={`rounded-lg py-1 text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${
+                              active
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-card border border-line text-muted hover:text-ink hover:border-line-strong'
+                            }`}
+                          >
+                            {SPOT_SHORT_LABELS[spot]}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               );
             })}

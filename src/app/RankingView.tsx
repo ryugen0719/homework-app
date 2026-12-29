@@ -460,6 +460,7 @@ function RankingView({
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [raceSheetOpen, setRaceSheetOpen] = useState(false);
   const [deskDrawerOpen, setDeskDrawerOpen] = useState(false);
+  const [selectedEditSlot, setSelectedEditSlot] = useState<DeskSlotId>('leftProp');
   const [deskProgress, setDeskProgress] = useState<DeskProgressView | null>(null);
   const [deskLoading, setDeskLoading] = useState(false);
   const [deskBusy, setDeskBusy] = useState(false);
@@ -497,12 +498,18 @@ function RankingView({
     async (slot: DeskSlotId, itemId: string | null) => {
       if (!token) return;
       setDeskBusy(true);
-      // 楽観的更新で3D即座反映
+      // 楽観的更新で3D即座反映（別スロットにある同じアイテムは移動扱いにして重複防止）
       setDeskProgress((prev) => {
         if (!prev) return prev;
         const nextEq = { ...prev.equipped };
-        if (itemId) nextEq[slot] = itemId;
-        else delete nextEq[slot];
+        if (itemId) {
+          for (const key of Object.keys(nextEq) as DeskSlotId[]) {
+            if (nextEq[key] === itemId) delete nextEq[key];
+          }
+          nextEq[slot] = itemId;
+        } else {
+          delete nextEq[slot];
+        }
         return { ...prev, equipped: nextEq };
       });
       try {
@@ -1232,6 +1239,8 @@ function RankingView({
         showControls={showStudyRoomControls}
         paused={raceSheetOpen || fullscreenOpen}
         customizingDesk={deskDrawerOpen}
+        selectedEditSlot={deskDrawerOpen ? selectedEditSlot : null}
+        onSelectEditSlot={setSelectedEditSlot}
         pendingChestCount={deskProgress?.totalPendingChests ?? 0}
         myRoomStatus={deskProgress?.roomStatus ?? null}
         onToggleCustomizeDesk={
@@ -1301,6 +1310,8 @@ function RankingView({
           busy={deskBusy}
           progress={deskProgress}
           isDark={theme === 'dark'}
+          selectedSlot={selectedEditSlot}
+          onSelectSlot={setSelectedEditSlot}
           onClose={() => setDeskDrawerOpen(false)}
           onEquip={handleEquipDeskItem}
           onOpenChest={handleOpenDeskChest}

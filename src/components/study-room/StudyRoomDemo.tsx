@@ -69,6 +69,7 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
         leftProp: 'jp_left_fountain_pen',
         rightProp: 'ma_right_calc',
         symbol: 'sp_armillary',
+        backRight: 'ma_rare_cube',
       },
     },
   },
@@ -211,26 +212,38 @@ export default function StudyRoomDemo() {
   const [demoTimeMode, setDemoTimeMode] = useState<StudyRoomTimeMode>('day');
   const [demoRaceOpen, setDemoRaceOpen] = useState(false);
   const [demoCustomizeOpen, setDemoCustomizeOpen] = useState(false);
+  const [selectedEditSlot, setSelectedEditSlot] = useState<DeskSlotId>('leftProp');
   const [demoEquipped, setDemoEquipped] = useState<DeskEquipped>({
     mat: 'sp_mat_starry',
     lamp: 'ma_lamp_drafter',
     leftProp: 'jp_left_fountain_pen',
     rightProp: 'ma_right_calc',
     symbol: 'sp_armillary',
+    backRight: 'ma_rare_cube',
   });
   const [demoUnlocked, setDemoUnlocked] = useState<string[]>(() =>
-    DESK_ITEMS.filter((_, idx) => idx % 2 === 0).map((i) => i.id).concat([
-      'sp_mat_starry',
-      'ma_lamp_drafter',
-      'jp_left_fountain_pen',
-      'ma_right_calc',
-      'sp_armillary',
-      'ma_rare_cube',
-      'ma_rare_abacus',
-      'so_sym_globe',
-      'sc_rare_orrery',
-      'jp_sym_sakura_bonsai',
-    ])
+    Array.from(
+      new Set(
+        DESK_ITEMS.filter((_, idx) => idx % 2 === 0)
+          .map((i) => i.id)
+          .concat([
+            'sp_mat_starry',
+            'ma_lamp_drafter',
+            'jp_left_fountain_pen',
+            'ma_right_calc',
+            'sp_armillary',
+            'ma_rare_cube',
+            'ma_rare_abacus',
+            'so_sym_globe',
+            'sc_rare_orrery',
+            'jp_sym_sakura_bonsai',
+            'hw_rare_shiba',
+            'ot_rare_blackcat',
+            'en_rare_owl',
+            'sp_aquarium',
+          ])
+      )
+    )
   );
   const [demoPendingChests, setDemoPendingChests] = useState<Record<DeskChestCategory, number>>({
     japanese: 0,
@@ -609,6 +622,8 @@ export default function StudyRoomDemo() {
               showControls
               paused={demoRaceOpen}
               customizingDesk={demoCustomizeOpen}
+              selectedEditSlot={demoCustomizeOpen ? selectedEditSlot : null}
+              onSelectEditSlot={setSelectedEditSlot}
               pendingChestCount={demoProgress.totalPendingChests}
               myRoomStatus={myRoomStatus}
               onToggleCustomizeDesk={() => setDemoCustomizeOpen((v) => !v)}
@@ -639,12 +654,20 @@ export default function StudyRoomDemo() {
               busy={false}
               progress={demoProgress}
               isDark={demoTimeMode === 'evening' || demoTimeMode === 'night'}
+              selectedSlot={selectedEditSlot}
+              onSelectSlot={setSelectedEditSlot}
               onClose={() => setDemoCustomizeOpen(false)}
               onEquip={async (slot: DeskSlotId, itemId: string | null) => {
                 setDemoEquipped((prev) => {
                   const next = { ...prev };
-                  if (itemId) next[slot] = itemId;
-                  else delete next[slot];
+                  if (itemId) {
+                    for (const key of Object.keys(next) as DeskSlotId[]) {
+                      if (next[key] === itemId) delete next[key];
+                    }
+                    next[slot] = itemId;
+                  } else {
+                    delete next[slot];
+                  }
                   return next;
                 });
               }}
