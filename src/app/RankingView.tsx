@@ -47,6 +47,8 @@ import type {
   DeskProgressView,
   DeskPublicConfig,
   DeskSlotId,
+  RoomStatusPresetId,
+  StudySpot,
 } from '../lib/study-desk';
 import { playAppSound } from '../components/sounds';
 import { formatDuration } from '../lib/format-duration';
@@ -176,11 +178,12 @@ interface RankingViewProps {
   liveBusy?: boolean;
   theme?: 'light' | 'dark';
   onToggleTheme?: () => void;
-  onStartLive?: (studyNote?: string) => void;
+  onStartLive?: (studyNote?: string, studySpot?: StudySpot) => void;
   onPauseLive?: () => void;
   onResumeLive?: () => void;
   onFinishLive?: () => void;
   onUpdateLiveNote?: (studyNote: string) => void;
+  onUpdateLiveSpot?: (studySpot: StudySpot) => void;
 }
 
 const PERIOD_OPTIONS = [
@@ -407,6 +410,7 @@ function RankingView({
   onResumeLive,
   onFinishLive,
   onUpdateLiveNote,
+  onUpdateLiveSpot,
 }: RankingViewProps) {
   const [period, setPeriod] = useState<RankingPeriod>('this-week');
   const [detailWeekStart, setDetailWeekStart] = useState<string>('');
@@ -508,6 +512,46 @@ function RankingView({
         void fetchDeskProgress();
       } finally {
         setDeskBusy(false);
+      }
+    },
+    [token, fetchDeskProgress]
+  );
+
+  const handleSetRoomStatus = useCallback(
+    async (status: { preset?: RoomStatusPresetId; text?: string } | null) => {
+      if (!token) return;
+      // 楽観更新で3D掛札を即時反映
+      setDeskProgress((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          roomStatus: status
+            ? {
+                preset: status.preset,
+                text: status.text || '',
+                updatedAt: new Date().toISOString(),
+              }
+            : null,
+        };
+      });
+      try {
+        const res = await fetch('/api/desk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+          body: JSON.stringify(
+            status
+              ? { action: 'set-status', preset: status.preset, text: status.text }
+              : { action: 'set-status', clear: true }
+          ),
+        });
+        const json = (await res.json().catch(() => null)) as { progress?: DeskProgressView } | null;
+        if (res.ok && json?.progress) {
+          setDeskProgress(json.progress);
+        } else {
+          void fetchDeskProgress();
+        }
+      } catch {
+        void fetchDeskProgress();
       }
     },
     [token, fetchDeskProgress]
@@ -887,10 +931,12 @@ function RankingView({
                 level: deskProgress.level,
                 totalMinutes: deskProgress.totalMinutes,
                 equipped: deskProgress.equipped,
+                roomStatus: deskProgress.roomStatus ?? null,
               }
             : m.deskConfig,
         isMe: Boolean(m.isMe),
         status: live ? live.status : 'idle',
+        studySpot: live?.studySpot,
         liveElapsedSec: live ? live.liveElapsedSec : 0,
         startedAt: live?.startedAt,
         studyNote: live?.studyNote || '',
@@ -1179,6 +1225,7 @@ function RankingView({
         paused={raceSheetOpen || fullscreenOpen}
         customizingDesk={deskDrawerOpen}
         pendingChestCount={deskProgress?.totalPendingChests ?? 0}
+        myRoomStatus={deskProgress?.roomStatus ?? null}
         onToggleCustomizeDesk={
           isStudent
             ? () => {
@@ -1190,6 +1237,7 @@ function RankingView({
               }
             : undefined
         }
+        onSetRoomStatus={isStudent ? handleSetRoomStatus : undefined}
         myTimer={myTimer}
         myElapsedSec={myElapsedSec}
         liveBusy={liveBusy}
@@ -1198,6 +1246,7 @@ function RankingView({
         onResumeLive={onResumeLive}
         onFinishLive={onFinishLive}
         onUpdateLiveNote={onUpdateLiveNote}
+        onUpdateLiveSpot={onUpdateLiveSpot}
         onOpenRaceSheet={() => setRaceSheetOpen(true)}
       />
 

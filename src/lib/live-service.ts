@@ -22,6 +22,7 @@ import {
   upsertGroupLiveEntry,
 } from './homework-server';
 import { invalidateRankingCache } from './server-cache';
+import { sanitizeStudySpot, type StudySpot } from './study-desk';
 
 export type LiveMemberPayload = {
   studentId: string;
@@ -38,6 +39,7 @@ export type LiveMemberPayload = {
   isStale: boolean;
   isCapped: boolean;
   studyNote: string;
+  studySpot?: StudySpot;
   sourceApp?: LiveTimerSourceApp;
   phase?: LiveTimerPhase;
   preset?: string;
@@ -105,6 +107,7 @@ export function buildLivePayloadFromEntries(
       isStale: state.isStale,
       isCapped: state.isCapped,
       studyNote: state.studyNote,
+      ...(state.studySpot ? { studySpot: state.studySpot } : {}),
       ...(state.sourceApp ? { sourceApp: state.sourceApp } : {}),
       ...(state.phase ? { phase: state.phase } : {}),
       ...(state.preset ? { preset: state.preset } : {}),
@@ -297,6 +300,7 @@ export async function mutateLiveTimerForStudent(
 
   if (action === 'start') {
     const studyNote = sanitizeStudyNote(body.studyNote);
+    const studySpot = sanitizeStudySpot(body.studySpot) || 'communal';
     const phase = sanitizeLivePhase(body.phase);
     const preset = sanitizeLivePreset(body.preset);
     const targetEndAt = body.targetEndAt !== undefined ? sanitizeIsoTimestamp(body.targetEndAt) : undefined;
@@ -320,6 +324,7 @@ export async function mutateLiveTimerForStudent(
         autoPausedReason: null,
         offlineSince: null,
         studyNote: studyNote || null,
+        studySpot,
         sourceApp: requestedSourceApp,
         ...(phase ? { phase } : {}),
         ...(preset ? { preset } : {}),
@@ -357,6 +362,7 @@ export async function mutateLiveTimerForStudent(
         autoPausedReason: null,
         offlineSince: null,
         studyNote: sanitizeStudyNote(raw.studyNote) || null,
+        ...(sanitizeStudySpot(raw.studySpot) ? { studySpot: sanitizeStudySpot(raw.studySpot) } : {}),
         ...(sanitizeLiveSourceApp(raw.sourceApp) ? { sourceApp: sanitizeLiveSourceApp(raw.sourceApp) } : {}),
         ...(nextPhase ? { phase: nextPhase } : sanitizeLivePhase(raw.phase) ? { phase: sanitizeLivePhase(raw.phase) } : {}),
         ...(sanitizeLivePreset(raw.preset) ? { preset: sanitizeLivePreset(raw.preset) } : {}),
@@ -403,6 +409,7 @@ export async function mutateLiveTimerForStudent(
       const current = computeLiveTimerState(raw, nowMs);
       const studyNote = sanitizeStudyNote(raw.studyNote) || null;
       const keptSourceApp = sanitizeLiveSourceApp(raw.sourceApp);
+      const keptSpot = sanitizeStudySpot(raw.studySpot);
       const keptPreset = sanitizeLivePreset(raw.preset);
       const keptPhase = nextPhase || sanitizeLivePhase(raw.phase);
       if (current.isCapped) {
@@ -414,6 +421,7 @@ export async function mutateLiveTimerForStudent(
           lastHeartbeatAt: nowIso,
           updatedAt: nowIso,
           studyNote,
+          ...(keptSpot ? { studySpot: keptSpot } : {}),
           ...(keptSourceApp ? { sourceApp: keptSourceApp } : {}),
           ...(keptPreset ? { preset: keptPreset } : {}),
           ...(keptPhase ? { phase: keptPhase } : {}),
@@ -431,6 +439,7 @@ export async function mutateLiveTimerForStudent(
         autoPausedReason: null,
         offlineSince: null,
         studyNote,
+        ...(keptSpot ? { studySpot: keptSpot } : {}),
         ...(keptSourceApp ? { sourceApp: keptSourceApp } : {}),
         ...(keptPreset ? { preset: keptPreset } : {}),
         ...(keptPhase ? { phase: keptPhase } : {}),
@@ -465,6 +474,33 @@ export async function mutateLiveTimerForStudent(
       };
       tx.update(timerRef, {
         studyNote: studyNote || null,
+        updatedAt: nowIso,
+      });
+      return { doc: updatedDoc, state: computeLiveTimerState(updatedDoc, nowMs) };
+    });
+    if (outcome) {
+      await upsertGroupLiveEntry(db, teacherId, studentId, outcome.doc).catch(() => undefined);
+      invalidateRankingCache();
+    }
+    return { ok: true, status: 200, payload: { serverNow: nowIso, myTimer: outcome?.state ?? null } };
+  }
+
+  if (action === 'update-spot') {
+    const studySpot = sanitizeStudySpot(body.studySpot);
+    if (!studySpot) {
+      return { ok: false, status: 400, error: '勉強場所を確認してください' };
+    }
+    const outcome = await db.runTransaction(async (tx) => {
+      const snap = await tx.get(timerRef);
+      if (!snap.exists) return null;
+      const raw = snap.data() as LiveTimerDoc;
+      const updatedDoc: LiveTimerDoc = {
+        ...raw,
+        studySpot,
+        updatedAt: nowIso,
+      };
+      tx.update(timerRef, {
+        studySpot,
         updatedAt: nowIso,
       });
       return { doc: updatedDoc, state: computeLiveTimerState(updatedDoc, nowMs) };

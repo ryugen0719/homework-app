@@ -28,7 +28,7 @@ import {
   setCachedRankingSnapshot,
 } from '../../../lib/server-cache';
 import { sanitizeAvatarConfig, type VoxelAvatarConfig } from '../../../lib/avatar-config';
-import { sanitizeDeskPublicConfig, type DeskPublicConfig } from '../../../lib/study-desk';
+import { sanitizeDeskPublicConfig, type DeskPublicConfig, type StudySpot } from '../../../lib/study-desk';
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -457,6 +457,7 @@ export async function GET(request: NextRequest) {
           isStale: boolean;
           isCapped: boolean;
           studyNote: string;
+          studySpot?: StudySpot;
         } | null = null;
 
         if (m.liveTimerDoc) {
@@ -478,6 +479,7 @@ export async function GET(request: NextRequest) {
               isStale: state.isStale,
               isCapped: state.isCapped,
               studyNote: state.studyNote,
+              ...(state.studySpot ? { studySpot: state.studySpot } : {}),
             };
           }
         }

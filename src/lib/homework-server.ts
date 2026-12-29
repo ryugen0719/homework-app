@@ -25,6 +25,7 @@ import {
   setCachedTeacherGroupId,
 } from './server-cache';
 import { sanitizeAvatarConfig, type VoxelAvatarConfig } from './avatar-config';
+import { sanitizeStudySpot, type StudySpot } from './study-desk';
 
 export type AppRole = 'teacher' | 'student';
 export type StudySession = {
@@ -139,6 +140,7 @@ export type LiveTimerDoc = {
   autoPausedReason?: 'stale' | 'capped' | null;
   offlineSince?: string | null;
   studyNote?: string | null;
+  studySpot?: StudySpot;
   sourceApp?: LiveTimerSourceApp;
   phase?: LiveTimerPhase;
   preset?: string;
@@ -153,7 +155,9 @@ export const LIVE_MAX_SESSION_SEC = 4 * 60 * 60;
 export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
   const baseAccumulated = Math.max(0, Math.floor(Number(doc.accumulatedSec) || 0));
   const studyNote = sanitizeStudyNote(doc.studyNote);
+  const studySpot = sanitizeStudySpot(doc.studySpot);
   const meta = {
+    ...(studySpot ? { studySpot } : {}),
     ...(sanitizeLiveSourceApp(doc.sourceApp) ? { sourceApp: sanitizeLiveSourceApp(doc.sourceApp) } : {}),
     ...(sanitizeLivePhase(doc.phase) ? { phase: sanitizeLivePhase(doc.phase) } : {}),
     ...(sanitizeLivePreset(doc.preset) ? { preset: sanitizeLivePreset(doc.preset) } : {}),

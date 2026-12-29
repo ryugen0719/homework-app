@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import {
   getDeskItemById,
+  getRoomStatusPreset,
   serializeDeskPublicConfig,
   type DeskLevel,
+  type DeskRoomStatus,
 } from '../../lib/study-desk';
 import {
   buildDeskUpgradeStructure,
@@ -11,20 +13,39 @@ import {
   disposeNonSharedObjectTree,
   type DeskAnimatedNode,
 } from './deskItemBuilders';
-import { createSoftBoxGeometry } from './geometryBuilders';
+import {
+  buildSelfCafeCounter,
+  buildVoxelPlant,
+  createSoftBoxGeometry,
+} from './geometryBuilders';
 import { getDeskMatTexture } from './textures';
 import type { StudyRoomMember } from './types';
 
-export const PERSONAL_ROOM_W = 2.02;
-export const PERSONAL_ROOM_D = 1.92;
-export const PERSONAL_ROOM_H = 1.88;
-export const PERSONAL_ANNEX_GAP = 1.05;
+export const STAIR_BAY_W = 2.08;
+export const FLOOR_2_Y = 2.10;
+export const PERSONAL_ROOM_W = 2.04;
+export const PERSONAL_ROOM_D = 1.88;
+export const REAR_ROOM_WALL_H = 1.78;
+export const FRONT_ROOM_WALL_H = 1.38;
+
+export interface PersonalStairWaypoint {
+  x: number;
+  y: number;
+  z: number;
+  onStairs?: boolean;
+}
 
 export interface PersonalRoomRuntime {
   studentId: string;
   isMe: boolean;
   displayName: string;
+  floorY: number;
   worldCenter: THREE.Vector3;
+  seatWorldPos: THREE.Vector3;
+  standWorldPos: THREE.Vector3;
+  seatY: number;
+  seatRotY: number;
+  isFrontRow: boolean;
   roomGroup: THREE.Group;
   deskCustomGroup: THREE.Group;
   deskLevelGroup: THREE.Group;
@@ -33,6 +54,8 @@ export interface PersonalRoomRuntime {
   deskMatMeshMat: THREE.MeshStandardMaterial;
   nameplateCanvas: HTMLCanvasElement;
   nameplateTex: THREE.CanvasTexture;
+  statusCanvas: HTMLCanvasElement;
+  statusTex: THREE.CanvasTexture;
   animatedDecorNodes: DeskAnimatedNode[];
   lastSig: string;
   tabletopSurfaceY: number;
@@ -43,9 +66,19 @@ export interface PersonalAnnexResult {
   rooms: PersonalRoomRuntime[];
   hitboxes: THREE.Mesh[];
   annexCenter: THREE.Vector3;
+  stairCenter: THREE.Vector3;
+  portalWorldX: number;
+  portalWorldZ: number;
+  stairBottomWp: PersonalStairWaypoint;
+  stairMidWp: PersonalStairWaypoint;
+  stairTopWp: PersonalStairWaypoint;
+  galleryWalkZ: number;
   annexWidth: number;
   annexMaxX: number;
   disposables: THREE.CanvasTexture[];
+  backWallFadeRefs: THREE.Object3D[];
+  frontWallFadeRefs: THREE.Object3D[];
+  rightWallFadeRefs: THREE.Object3D[];
 }
 
 function drawRoomNameplate(
@@ -63,23 +96,20 @@ function drawRoomNameplate(
   ctx.fillStyle = isMe ? '#24364B' : '#FAF6EE';
   ctx.fillRect(0, 0, w, h);
 
-  // 左アクセント帯
   ctx.fillStyle = accentColor || '#536C80';
-  ctx.fillRect(0, 0, 14, h);
+  ctx.fillRect(0, 0, 12, h);
 
-  // 名前
   ctx.fillStyle = isMe ? '#F8FAFC' : '#1E293B';
   ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'left';
-  ctx.fillText(displayName.slice(0, 8), 26, h / 2 + 1);
+  ctx.fillText(displayName.slice(0, 7), 22, h / 2 + 1);
 
-  // Lvバッジ
   const badgeText = `Lv.${level}`;
   ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
-  const badgeW = 68;
+  const badgeW = 66;
   const badgeH = 34;
-  const bx = w - badgeW - 14;
+  const bx = w - badgeW - 12;
   const by = (h - badgeH) / 2;
   ctx.fillStyle = level >= 4 ? '#E5BD67' : level >= 3 ? '#829E91' : '#536C80';
   ctx.beginPath();
@@ -90,15 +120,96 @@ function drawRoomNameplate(
   ctx.fillText(badgeText, bx + badgeW / 2, h / 2 + 1);
 }
 
+function resolveStatusDisplay(
+  member: StudyRoomMember | undefined,
+  roomStatus: DeskRoomStatus | null | undefined
+): { label: string; bgColor: string; textColor: string; dotColor: string } {
+  if (member?.status === 'running' && member.studySpot === 'personal') {
+    return {
+      label: '📚 個室で勉強中',
+      bgColor: '#1E4638',
+      textColor: '#ECFDF5',
+      dotColor: '#34D399',
+    };
+  }
+  if (member?.status === 'running') {
+    return {
+      label: '✏️ 1F大机で勉強中',
+      bgColor: '#243E5C',
+      textColor: '#EFF6FF',
+      dotColor: '#60A5FA',
+    };
+  }
+  if (member?.status === 'paused') {
+    return {
+      label: '☕ ラウンジ休憩',
+      bgColor: '#5C4321',
+      textColor: '#FFFBEB',
+      dotColor: '#FBBF24',
+    };
+  }
+  if (roomStatus && roomStatus.text) {
+    const presetMeta = getRoomStatusPreset(roomStatus.preset);
+    const emoji = presetMeta?.emoji || '📌';
+    return {
+      label: `${emoji} ${roomStatus.text}`,
+      bgColor: presetMeta?.color || '#536C80',
+      textColor: '#FFFFFF',
+      dotColor: '#FFFFFF',
+    };
+  }
+  return {
+    label: '空室',
+    bgColor: '#E8E2D5',
+    textColor: '#57606A',
+    dotColor: '#9CA3AF',
+  };
+}
+
+function drawStatusPlaque(
+  canvas: HTMLCanvasElement,
+  member: StudyRoomMember | undefined,
+  roomStatus: DeskRoomStatus | null | undefined
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  const st = resolveStatusDisplay(member, roomStatus);
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = st.bgColor;
+  ctx.beginPath();
+  ctx.roundRect(4, 4, w - 8, h - 8, 18);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, w - 12, h - 12, 16);
+  ctx.stroke();
+
+  ctx.fillStyle = st.textColor;
+  ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.fillText(st.label.slice(0, 12), w / 2, h / 2 + 1);
+}
+
 /**
- * 本館（みんなの自習室）の右隣 (+X) に配置する「個人ルーム棟（1F最大3室＋2F最大2室）」を構築する。
- * すべての部屋が前面 (+Z) 開放のドールハウス建築模型スタイルになっており、
- * クラス全員が互いの個人スペースを見渡したりクリックで訪問できる。
+ * 横ずらし2層＋中央オープン階段＋1Fピロティ中庭＋2F個人ルーム階（全5室）を構築する。
+ *
+ * 断面・平面構成：
+ * - x = platformW/2 .. platformW/2 + STAIR_BAY_W : 中央階段室（1Fポータル → 踊り場付きオープン階段9段 → 2Fギャラリー）
+ * - x = platformW/2 + STAIR_BAY_W .. annexMaxX :
+ *     - 1F (y = 0)        : ピロティ中庭テラス（鉄骨ピロティ柱6本・ウッドデッキ・植栽・ベンチ・カフェカウンター）
+ *     - 2F (y = 2.10m)    : 個人ルーム階（奥列3室 + 手前列2室低背板1.38m + 手前ガラス手すりギャラリー）
  */
 export function buildPersonalRoomsAnnex(params: {
   members: StudyRoomMember[];
   platformW: number;
-  loungeCenterZ: number;
+  platformD: number;
+  portalCenterZ: number;
   floorTopMat: THREE.Material;
   floorEdgeMat: THREE.Material;
   wallColor: string;
@@ -107,15 +218,25 @@ export function buildPersonalRoomsAnnex(params: {
   tableFrameMat: THREE.Material;
   lampMetalMat: THREE.Material;
   lampBrassMat: THREE.Material;
+  mugMat: THREE.Material;
+  plantPotMat: THREE.Material;
+  plantLeafMatA: THREE.Material;
+  plantLeafMatB: THREE.Material;
+  stemMat: THREE.Material;
   rugTex: THREE.Texture;
+  birchTex: THREE.Texture;
   unitBoxGeo: THREE.BufferGeometry;
   hitboxMat: THREE.Material;
   isDark: boolean;
+  registerBackFade: <T extends THREE.Material>(m: T) => T;
+  registerFrontFade: <T extends THREE.Material>(m: T) => T;
+  registerRightFade: <T extends THREE.Material>(m: T) => T;
 }): PersonalAnnexResult {
   const {
     members,
     platformW,
-    loungeCenterZ,
+    platformD,
+    portalCenterZ,
     floorTopMat,
     floorEdgeMat,
     wallColor,
@@ -124,201 +245,454 @@ export function buildPersonalRoomsAnnex(params: {
     tableFrameMat,
     lampMetalMat,
     lampBrassMat,
+    mugMat,
+    plantPotMat,
+    plantLeafMatA,
+    plantLeafMatB,
+    stemMat,
     rugTex,
+    birchTex,
     unitBoxGeo,
     hitboxMat,
     isDark,
+    registerBackFade,
+    registerFrontFade,
+    registerRightFade,
   } = params;
 
   const annexGroup = new THREE.Group();
   const rooms: PersonalRoomRuntime[] = [];
   const hitboxes: THREE.Mesh[] = [];
   const disposables: THREE.CanvasTexture[] = [];
+  const backWallFadeRefs: THREE.Object3D[] = [];
+  const frontWallFadeRefs: THREE.Object3D[] = [];
+  const rightWallFadeRefs: THREE.Object3D[] = [];
 
   const count = Math.max(1, members.length);
-  const colsFirstFloor = Math.min(3, count);
-  const hasSecondFloor = count > 3;
-
-  const annexW = colsFirstFloor * PERSONAL_ROOM_W + 0.32;
-  const annexD = PERSONAL_ROOM_D + 0.56;
-  const annexStartX = platformW / 2 + PERSONAL_ANNEX_GAP;
+  const rearCount = Math.min(3, count);
+  const deckW = Math.max(2, rearCount) * PERSONAL_ROOM_W + 0.44;
+  const annexW = STAIR_BAY_W + deckW;
+  const annexStartX = platformW / 2;
+  const deckStartX = annexStartX + STAIR_BAY_W;
   const annexCenterX = annexStartX + annexW / 2;
-  const annexCenterZ = loungeCenterZ;
+  const deckCenterX = deckStartX + deckW / 2;
+  const annexMaxX = annexStartX + annexW;
 
-  // 本館と個人ルーム棟を繋ぐウッドデッキ渡り廊下
-  const bridgeW = PERSONAL_ANNEX_GAP + 0.16;
-  const bridge = new THREE.Mesh(
-    createSoftBoxGeometry(bridgeW, 0.16, 1.32, 0.02),
-    tableTopMat
-  );
-  bridge.position.set(platformW / 2 + PERSONAL_ANNEX_GAP / 2, -0.08, annexCenterZ + 0.2);
-  bridge.receiveShadow = true;
-  bridge.castShadow = true;
-  annexGroup.add(bridge);
-
-  // 渡り廊下の手すり（奥側のみ）
-  const bridgeRail = new THREE.Mesh(
-    new THREE.BoxGeometry(bridgeW - 0.08, 0.04, 0.04),
-    tableFrameMat
-  );
-  bridgeRail.position.set(platformW / 2 + PERSONAL_ANNEX_GAP / 2, 0.56, annexCenterZ - 0.42);
-  annexGroup.add(bridgeRail);
-  for (const px of [-0.36, 0.36]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.56, 0.036), tableFrameMat);
-    post.position.set(platformW / 2 + PERSONAL_ANNEX_GAP / 2 + px, 0.28, annexCenterZ - 0.42);
-    annexGroup.add(post);
-  }
-
-  // 個人ルーム棟のベース床台座（本館と同じ2段建築エッジ）
+  // ── 1. 本館と完全連続する1F床台座（隙間ゼロ・統一2段エッジ） ──
   const baseSlab = new THREE.Mesh(
-    new THREE.BoxGeometry(annexW, 0.28, annexD),
+    new THREE.BoxGeometry(annexW, 0.28, platformD),
     floorTopMat
   );
-  baseSlab.position.set(annexCenterX, -0.14, annexCenterZ);
+  baseSlab.position.set(annexCenterX, -0.14, 0);
   baseSlab.receiveShadow = true;
   annexGroup.add(baseSlab);
 
   const baseLip = new THREE.Mesh(
-    new THREE.BoxGeometry(annexW - 0.16, 0.14, annexD - 0.16),
+    new THREE.BoxGeometry(annexW - 0.16, 0.15, platformD - 0.16),
     floorEdgeMat
   );
-  baseLip.position.set(annexCenterX, -0.35, annexCenterZ);
+  baseLip.position.set(annexCenterX, -0.355, 0);
   annexGroup.add(baseLip);
 
-  const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.90 });
+  const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.91 });
   const trimMat = new THREE.MeshStandardMaterial({ color: wallTrimColor, roughness: 0.84 });
+  const steelMat = new THREE.MeshStandardMaterial({
+    color: '#536C80',
+    roughness: 0.56,
+    metalness: 0.24,
+  });
+  const glassRailMat = new THREE.MeshStandardMaterial({
+    color: '#DCEBFA',
+    transparent: true,
+    opacity: 0.28,
+    roughness: 0.20,
+    metalness: 0.10,
+    depthWrite: false,
+  });
+  const woodDeckMat = new THREE.MeshStandardMaterial({
+    color: '#E0D0B4',
+    map: birchTex,
+    roughness: 0.78,
+  });
+
+  // ── 2. 中央オープン階段（1Fポータル → 右方向へ9段上昇 → 踊り場 → 2Fギャラリー直結） ──
+  const stairZ = portalCenterZ;
+  const stairWidth = 0.92;
+  const stairRunStartX = annexStartX + 0.42;
+  const stairRunEndX = deckStartX + 0.22;
+  const totalRun = stairRunEndX - stairRunStartX;
+  const steps = 9;
+  const stepRise = FLOOR_2_Y / (steps + 1);
+  const stepRun = totalRun / steps;
+
+  // スレート鉄骨の双子ささら桁（斜め構造ビーム）
+  const beamLen = Math.hypot(totalRun, FLOOR_2_Y);
+  const beamAngle = Math.atan2(FLOOR_2_Y, totalRun);
+  const stringerGeo = new THREE.BoxGeometry(beamLen, 0.09, 0.06);
+  for (const szOff of [-stairWidth / 2 + 0.08, stairWidth / 2 - 0.08]) {
+    const stringer = new THREE.Mesh(stringerGeo, steelMat);
+    stringer.position.set(
+      (stairRunStartX + stairRunEndX) / 2,
+      FLOOR_2_Y / 2 - 0.06,
+      stairZ + szOff
+    );
+    stringer.rotation.z = beamAngle;
+    stringer.castShadow = true;
+    annexGroup.add(stringer);
+  }
+
+  // バーチ材のオープン踏み板（9段）＋手すり支柱
+  const treadGeo = createSoftBoxGeometry(Math.max(0.24, stepRun + 0.04), 0.048, stairWidth, 0.01);
+  const balusterGeo = new THREE.BoxGeometry(0.022, 0.78, 0.022);
+  for (let s = 0; s < steps; s += 1) {
+    const sx = stairRunStartX + (s + 0.5) * stepRun;
+    const sy = (s + 1) * stepRise;
+    const tread = new THREE.Mesh(treadGeo, woodDeckMat);
+    tread.position.set(sx, sy, stairZ);
+    tread.castShadow = true;
+    tread.receiveShadow = true;
+    annexGroup.add(tread);
+
+    // 手すり縦桟（1段おき）
+    if (s % 2 === 0 || s === steps - 1) {
+      for (const szOff of [-stairWidth / 2 + 0.02, stairWidth / 2 - 0.02]) {
+        const bal = new THREE.Mesh(balusterGeo, steelMat);
+        bal.position.set(sx, sy + 0.39, stairZ + szOff);
+        annexGroup.add(bal);
+      }
+    }
+  }
+
+  // 斜めトップハンドレール（両側）
+  const handrailGeo = new THREE.BoxGeometry(beamLen + 0.14, 0.036, 0.044);
+  for (const szOff of [-stairWidth / 2 + 0.02, stairWidth / 2 - 0.02]) {
+    const rail = new THREE.Mesh(handrailGeo, woodDeckMat);
+    rail.position.set(
+      (stairRunStartX + stairRunEndX) / 2,
+      FLOOR_2_Y / 2 + 0.76,
+      stairZ + szOff
+    );
+    rail.rotation.z = beamAngle;
+    annexGroup.add(rail);
+  }
+
+  // 階段下の小さな屋内プランターコーナー（空間を無駄なく活かす建築ディテール）
+  const underStairPlant = buildVoxelPlant(
+    1.15,
+    plantPotMat,
+    plantLeafMatA,
+    plantLeafMatB,
+    stemMat
+  );
+  underStairPlant.position.set(stairRunEndX - 0.25, 0, stairZ - 1.35);
+  annexGroup.add(underStairPlant);
+
+  // ── 3. 右側1Fピロティ中庭テラス（鉄骨柱6本・ウッドデッキ・ベンチ・移設カフェカウンター） ──
+  const pilotiDeck = new THREE.Mesh(
+    createSoftBoxGeometry(deckW - 0.36, 0.06, platformD - 1.0, 0.015),
+    woodDeckMat
+  );
+  pilotiDeck.position.set(deckCenterX, 0.03, 0);
+  pilotiDeck.receiveShadow = true;
+  annexGroup.add(pilotiDeck);
+
+  // 2Fスラブを支えるスレート鉄骨ピロティ柱（2列 × 3本 = 6本）
+  const colGeo = new THREE.BoxGeometry(0.14, FLOOR_2_Y, 0.14);
+  const colXs = [deckStartX + 0.20, deckCenterX, annexMaxX - 0.24];
+  const colZs = [-platformD / 2 + 0.42, platformD / 2 - 0.42];
+  for (const cx of colXs) {
+    for (const cz of colZs) {
+      const col = new THREE.Mesh(colGeo, steelMat);
+      col.position.set(cx, FLOOR_2_Y / 2, cz);
+      col.castShadow = true;
+      col.receiveShadow = true;
+      annexGroup.add(col);
+    }
+  }
+  // ピロティ梁（桁）
+  for (const cz of colZs) {
+    const girder = new THREE.Mesh(new THREE.BoxGeometry(deckW, 0.14, 0.14), steelMat);
+    girder.position.set(deckCenterX, FLOOR_2_Y - 0.07, cz);
+    annexGroup.add(girder);
+  }
+
+  // ピロティ中庭の観葉植物2鉢＆ウッドベンチ2脚
+  const courtyardPlant1 = buildVoxelPlant(
+    1.55,
+    plantPotMat,
+    plantLeafMatA,
+    plantLeafMatB,
+    stemMat
+  );
+  courtyardPlant1.position.set(deckStartX + 1.0, 0.06, -1.65);
+  annexGroup.add(courtyardPlant1);
+
+  const courtyardPlant2 = buildVoxelPlant(
+    1.28,
+    plantPotMat,
+    plantLeafMatA,
+    plantLeafMatB,
+    stemMat
+  );
+  courtyardPlant2.position.set(annexMaxX - 1.15, 0.06, -2.15);
+  annexGroup.add(courtyardPlant2);
+
+  for (const bx of [deckCenterX - 0.85, deckCenterX + 0.65]) {
+    const bench = new THREE.Group();
+    bench.position.set(bx, 0.06, -0.35);
+    const bSeat = new THREE.Mesh(createSoftBoxGeometry(1.18, 0.06, 0.44, 0.015), tableTopMat);
+    bSeat.position.y = 0.40;
+    bSeat.castShadow = true;
+    bSeat.receiveShadow = true;
+    bench.add(bSeat);
+    for (const lx of [-0.46, 0.46]) {
+      const bLeg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.38, 0.36), steelMat);
+      bLeg.position.set(lx, 0.19, 0);
+      bench.add(bLeg);
+    }
+    annexGroup.add(bench);
+  }
+
+  // 本館から移設したセルフ・カフェカウンター（ピロティ右奥コーナー）
+  const cafeCounter = buildSelfCafeCounter(
+    woodDeckMat,
+    steelMat,
+    lampBrassMat,
+    mugMat,
+    (m) => m
+  );
+  cafeCounter.position.set(annexMaxX - 0.56, 0.06, 0.85);
+  annexGroup.add(cafeCounter);
+
+  // ── 4. 右側2F「個人ルーム階」床スラブ＆手前ギャラリー廊下（y = FLOOR_2_Y） ──
+  const f2SlabThick = 0.14;
+  const f2Slab = new THREE.Mesh(
+    createSoftBoxGeometry(deckW, f2SlabThick, platformD, 0.02),
+    floorTopMat
+  );
+  f2Slab.position.set(deckCenterX, FLOOR_2_Y - f2SlabThick / 2, 0);
+  f2Slab.castShadow = true;
+  f2Slab.receiveShadow = true;
+  annexGroup.add(f2Slab);
+
+  const f2EdgeTrim = new THREE.Mesh(
+    new THREE.BoxGeometry(deckW + 0.04, 0.06, platformD + 0.04),
+    steelMat
+  );
+  f2EdgeTrim.position.set(deckCenterX, FLOOR_2_Y - f2SlabThick - 0.01, 0);
+  annexGroup.add(f2EdgeTrim);
+
+  // 2F手前エッジのガラス＆スレート手すり（階段入口の幅だけ開放）
+  const railZ = platformD / 2 - 0.12;
+  const railH = 0.82;
+  const frontGlass = new THREE.Mesh(
+    new THREE.BoxGeometry(deckW - 0.4, railH - 0.08, 0.03),
+    glassRailMat
+  );
+  frontGlass.position.set(deckCenterX, FLOOR_2_Y + (railH - 0.08) / 2, railZ);
+  annexGroup.add(frontGlass);
+  const frontTopRail = new THREE.Mesh(
+    new THREE.BoxGeometry(deckW - 0.2, 0.04, 0.05),
+    woodDeckMat
+  );
+  frontTopRail.position.set(deckCenterX, FLOOR_2_Y + railH, railZ);
+  annexGroup.add(frontTopRail);
+  for (let p = 0; p <= 4; p += 1) {
+    const px = deckStartX + 0.16 + (p / 4) * (deckW - 0.32);
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.04, railH, 0.04), steelMat);
+    post.position.set(px, FLOOR_2_Y + railH / 2, railZ);
+    annexGroup.add(post);
+  }
+
+  // 2F外壁（本館の4面スマートカットアウェイに完全登録）
+  const wallT = 0.10;
+  const f2WallH = 2.15;
+  const backWallMat = registerBackFade(
+    new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.91 })
+  );
+  const backTrimMat = registerBackFade(
+    new THREE.MeshStandardMaterial({ color: wallTrimColor, roughness: 0.84 })
+  );
+  const f2BackWall = new THREE.Mesh(
+    new THREE.BoxGeometry(deckW, f2WallH, wallT),
+    backWallMat
+  );
+  f2BackWall.position.set(deckCenterX, FLOOR_2_Y + f2WallH / 2, -platformD / 2 + wallT / 2);
+  f2BackWall.receiveShadow = true;
+  f2BackWall.castShadow = true;
+  annexGroup.add(f2BackWall);
+  backWallFadeRefs.push(f2BackWall);
+
+  // 背面高窓スリット（光が入る北欧デザインアクセント）
+  const clerestoryMat = registerBackFade(
+    new THREE.MeshStandardMaterial({
+      color: isDark ? '#3A5378' : '#BCE0FA',
+      emissive: new THREE.Color(isDark ? '#1D2D4A' : '#CFEAFF'),
+      emissiveIntensity: isDark ? 0.35 : 0.45,
+      roughness: 0.25,
+    })
+  );
+  const clerestory = new THREE.Mesh(
+    new THREE.BoxGeometry(deckW - 0.72, 0.26, 0.04),
+    clerestoryMat
+  );
+  clerestory.position.set(deckCenterX, FLOOR_2_Y + f2WallH - 0.26, -platformD / 2 + wallT + 0.01);
+  annexGroup.add(clerestory);
+  backWallFadeRefs.push(clerestory);
+
+  const f2BackCap = new THREE.Mesh(
+    new THREE.BoxGeometry(deckW + 0.04, 0.06, wallT + 0.04),
+    backTrimMat
+  );
+  f2BackCap.position.set(deckCenterX, FLOOR_2_Y + f2WallH + 0.03, -platformD / 2 + wallT / 2);
+  annexGroup.add(f2BackCap);
+  backWallFadeRefs.push(f2BackCap);
+
+  // 2F最右外壁（rightWallFadeMats に登録して斜め右カメラから自然に透過）
+  const rightWallMat = registerRightFade(
+    new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.91 })
+  );
+  const rightTrimMat = registerRightFade(
+    new THREE.MeshStandardMaterial({ color: wallTrimColor, roughness: 0.84 })
+  );
+  const f2RightWall = new THREE.Mesh(
+    new THREE.BoxGeometry(wallT, f2WallH, platformD),
+    rightWallMat
+  );
+  f2RightWall.position.set(annexMaxX - wallT / 2, FLOOR_2_Y + f2WallH / 2, 0);
+  f2RightWall.receiveShadow = true;
+  annexGroup.add(f2RightWall);
+  rightWallFadeRefs.push(f2RightWall);
+
+  const f2RightCap = new THREE.Mesh(
+    new THREE.BoxGeometry(wallT + 0.04, 0.06, platformD + 0.04),
+    rightTrimMat
+  );
+  f2RightCap.position.set(annexMaxX - wallT / 2, FLOOR_2_Y + f2WallH + 0.03, 0);
+  annexGroup.add(f2RightCap);
+  rightWallFadeRefs.push(f2RightCap);
+
+  // 2F左側の低い手すり（階段到着口から奥側を安全に囲む）
+  const leftGuard = new THREE.Mesh(
+    new THREE.BoxGeometry(0.06, railH, platformD * 0.62),
+    glassRailMat
+  );
+  leftGuard.position.set(deckStartX + 0.04, FLOOR_2_Y + railH / 2, -platformD * 0.16);
+  annexGroup.add(leftGuard);
+  const leftGuardRail = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, 0.04, platformD * 0.62),
+    woodDeckMat
+  );
+  leftGuardRail.position.set(deckStartX + 0.04, FLOOR_2_Y + railH, -platformD * 0.16);
+  annexGroup.add(leftGuardRail);
+
+  // 2F天井ルーバー梁（手前ではなく背面寄りに軽く渡し視線を邪魔しない）
+  for (let i = 0; i < 4; i += 1) {
+    const lx = deckStartX + 0.5 + (i / 3) * (deckW - 1.0);
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 1.8), tableTopMat);
+    beam.position.set(lx, FLOOR_2_Y + f2WallH + 0.04, -platformD / 2 + 1.0);
+    annexGroup.add(beam);
+    backWallFadeRefs.push(beam);
+  }
+
+  // 未使用 warn 回避用の参照
+  void registerFrontFade;
+
+  // ── 5. 2F個人ルーム5室（奥列3室 + 手前列2室・低背板1.38mで遮蔽ゼロ） ──
   const deskGeo = createSoftBoxGeometry(1.42, 0.056, 0.78, 0.016);
   const deskMatGeo = createSoftBoxGeometry(0.92, 0.012, 0.52, 0.006);
   const legGeo = new THREE.CylinderGeometry(0.024, 0.018, 0.72, 8);
   const chairSeatGeo = createSoftBoxGeometry(0.42, 0.048, 0.40, 0.014);
   const chairBackGeo = createSoftBoxGeometry(0.42, 0.28, 0.048, 0.014);
   const chairLegGeo = new THREE.CylinderGeometry(0.018, 0.014, 0.40, 8);
-  const wallT = 0.08;
   const tabletopSurfaceY = 0.75;
+  const galleryWalkZ = platformD / 2 - 0.68;
 
-  // 2Fスラブ＆外階段（4名以上のとき）
-  if (hasSecondFloor) {
-    const f2Count = count - 3;
-    const f2W = f2Count * PERSONAL_ROOM_W + 0.16;
-    const f2StartX = annexStartX + 0.16;
-    const f2Slab = new THREE.Mesh(
-      createSoftBoxGeometry(f2W, 0.12, annexD - 0.12, 0.016),
-      floorTopMat
-    );
-    f2Slab.position.set(f2StartX + f2W / 2 - 0.08, PERSONAL_ROOM_H + 0.06, annexCenterZ);
-    f2Slab.castShadow = true;
-    f2Slab.receiveShadow = true;
-    annexGroup.add(f2Slab);
-
-    // 2Fへの外階段（1F右外壁の外側に独立配置してどの個室とも干渉させない）
-    const stairX = annexStartX + annexW + 0.36;
-    const steps = 6;
-    for (let s = 0; s < steps; s += 1) {
-      const sy = (s + 1) * (PERSONAL_ROOM_H / (steps + 1));
-      const sz = annexCenterZ + 0.64 - s * 0.22;
-      const tread = new THREE.Mesh(
-        createSoftBoxGeometry(0.56, 0.055, 0.20, 0.01),
-        tableTopMat
-      );
-      tread.position.set(stairX, sy, sz);
-      tread.castShadow = true;
-      tread.receiveShadow = true;
-      annexGroup.add(tread);
-    }
-    // 2F踊り場＆渡り廊下（外階段トップ → 2F各部屋前へ接続）
-    const landingW = annexW - f2W + 0.62;
-    const landing = new THREE.Mesh(
-      createSoftBoxGeometry(landingW, 0.09, 0.68, 0.014),
-      floorTopMat
-    );
-    landing.position.set(
-      f2StartX + f2W + landingW / 2 - 0.12,
-      PERSONAL_ROOM_H + 0.045,
-      annexCenterZ - 0.56
-    );
-    landing.castShadow = true;
-    landing.receiveShadow = true;
-    annexGroup.add(landing);
-  }
+  const rearRowZ = -platformD / 2 + wallT + PERSONAL_ROOM_D / 2 + 0.04;
+  const frontRowZ = 1.06; // 奥列と Δz ≈ 3.4m 離れて視線完全クリア
 
   members.forEach((member, idx) => {
-    const floorIdx = idx < 3 ? 0 : 1;
-    const colIdx = idx < 3 ? idx : idx - 3;
-    const floorY = floorIdx === 0 ? 0 : PERSONAL_ROOM_H + 0.12;
+    const isFrontRow = idx >= 3;
+    const colIdx = isFrontRow ? idx - 3 : idx;
     const roomCenterX =
-      annexStartX + 0.16 + colIdx * PERSONAL_ROOM_W + PERSONAL_ROOM_W / 2;
-    const roomCenterZ = annexCenterZ;
+      deckStartX + 0.22 + colIdx * PERSONAL_ROOM_W + PERSONAL_ROOM_W / 2;
+    const roomCenterZ = isFrontRow ? frontRowZ : rearRowZ;
+    const partH = isFrontRow ? FRONT_ROOM_WALL_H : REAR_ROOM_WALL_H;
 
     const roomGroup = new THREE.Group();
-    roomGroup.position.set(roomCenterX, floorY, roomCenterZ);
+    roomGroup.position.set(roomCenterX, FLOOR_2_Y, roomCenterZ);
     annexGroup.add(roomGroup);
 
-    // 背面壁 (-Z)
-    const backW = new THREE.Mesh(
-      new THREE.BoxGeometry(PERSONAL_ROOM_W, PERSONAL_ROOM_H, wallT),
+    // 背面パーティション（手前列は低背板 1.38m で奥列の視線を完全に抜く）
+    const backPart = new THREE.Mesh(
+      new THREE.BoxGeometry(PERSONAL_ROOM_W, partH, 0.06),
       wallMat
     );
-    backW.position.set(0, PERSONAL_ROOM_H / 2, -PERSONAL_ROOM_D / 2 + wallT / 2);
-    backW.receiveShadow = true;
-    backW.castShadow = true;
-    roomGroup.add(backW);
+    backPart.position.set(0, partH / 2, -PERSONAL_ROOM_D / 2 + 0.03);
+    backPart.receiveShadow = true;
+    backPart.castShadow = true;
+    roomGroup.add(backPart);
 
-    // 左壁 (-X)
-    const leftW = new THREE.Mesh(
-      new THREE.BoxGeometry(wallT, PERSONAL_ROOM_H, PERSONAL_ROOM_D),
-      wallMat
+    const backCap = new THREE.Mesh(
+      new THREE.BoxGeometry(PERSONAL_ROOM_W + 0.02, 0.038, 0.09),
+      woodDeckMat
     );
-    leftW.position.set(-PERSONAL_ROOM_W / 2 + wallT / 2, PERSONAL_ROOM_H / 2, 0);
-    leftW.receiveShadow = true;
-    leftW.castShadow = true;
-    roomGroup.add(leftW);
+    backCap.position.set(0, partH + 0.019, -PERSONAL_ROOM_D / 2 + 0.03);
+    roomGroup.add(backCap);
 
-    // 右端の部屋のみ右壁 (+X) を立てて綺麗に閉じる
-    const isRightmostOnFloor =
-      (floorIdx === 0 && colIdx === colsFirstFloor - 1) ||
-      (floorIdx === 1 && colIdx === count - 4);
-    if (isRightmostOnFloor) {
-      const rightW = new THREE.Mesh(
-        new THREE.BoxGeometry(wallT, PERSONAL_ROOM_H, PERSONAL_ROOM_D),
-        wallMat
-      );
-      rightW.position.set(PERSONAL_ROOM_W / 2 - wallT / 2, PERSONAL_ROOM_H / 2, 0);
-      rightW.receiveShadow = true;
-      rightW.castShadow = true;
-      roomGroup.add(rightW);
-    }
-
-    // 上部笠木トリム
-    const topTrim = new THREE.Mesh(
-      new THREE.BoxGeometry(PERSONAL_ROOM_W + 0.02, 0.05, wallT + 0.03),
+    // 側面仕切りパーティション（左側、右端のみ右側も）
+    const leftPart = new THREE.Mesh(
+      new THREE.BoxGeometry(0.055, partH, isFrontRow ? 1.15 : PERSONAL_ROOM_D - 0.16),
       trimMat
     );
-    topTrim.position.set(0, PERSONAL_ROOM_H + 0.025, -PERSONAL_ROOM_D / 2 + wallT / 2);
-    roomGroup.add(topTrim);
+    leftPart.position.set(
+      -PERSONAL_ROOM_W / 2 + 0.028,
+      partH / 2,
+      isFrontRow ? -0.34 : -0.06
+    );
+    leftPart.receiveShadow = true;
+    leftPart.castShadow = true;
+    roomGroup.add(leftPart);
 
-    // 個室ラグ（メンバーのテーマカラー寄りの柔らかな色調）
+    const isLastInRow = isFrontRow
+      ? colIdx === count - 4
+      : colIdx === rearCount - 1;
+    if (isLastInRow) {
+      const rightPart = new THREE.Mesh(
+        new THREE.BoxGeometry(0.055, partH, isFrontRow ? 1.15 : PERSONAL_ROOM_D - 0.16),
+        trimMat
+      );
+      rightPart.position.set(
+        PERSONAL_ROOM_W / 2 - 0.028,
+        partH / 2,
+        isFrontRow ? -0.34 : -0.06
+      );
+      rightPart.receiveShadow = true;
+      roomGroup.add(rightPart);
+    }
+
+    // ラグ
     const rugMat = new THREE.MeshStandardMaterial({
       color: member.isMe ? '#D6E4EE' : '#DDE4DF',
       map: rugTex,
       roughness: 0.96,
     });
     const rug = new THREE.Mesh(
-      new THREE.BoxGeometry(PERSONAL_ROOM_W - 0.34, 0.012, PERSONAL_ROOM_D - 0.38),
+      new THREE.BoxGeometry(PERSONAL_ROOM_W - 0.30, 0.012, PERSONAL_ROOM_D - 0.34),
       rugMat
     );
-    rug.position.set(0, 0.006, 0.04);
+    rug.position.set(0, 0.006, 0.02);
     rug.receiveShadow = true;
     roomGroup.add(rug);
 
-    // 背面壁上部の木製ネームプレート（名前＋Lv.X）
+    // 木製ネームプレート（名前 + Lv.X）
     const npCanvas = document.createElement('canvas');
     npCanvas.width = 256;
     npCanvas.height = 64;
-    const initLevel: DeskLevel = member.deskConfig?.level ?? 1;
     drawRoomNameplate(
       npCanvas,
       member.displayName,
-      initLevel,
+      member.deskConfig?.level ?? 1,
       member.isMe ? '#3B82F6' : member.color || '#536C80',
       member.isMe
     );
@@ -327,14 +701,38 @@ export function buildPersonalRoomsAnnex(params: {
     disposables.push(npTex);
 
     const npMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(0.92, 0.23),
+      new THREE.PlaneGeometry(0.86, 0.215),
       new THREE.MeshBasicMaterial({ map: npTex })
     );
-    npMesh.position.set(0, PERSONAL_ROOM_H - 0.22, -PERSONAL_ROOM_D / 2 + wallT + 0.012);
+    npMesh.position.set(
+      -0.36,
+      isFrontRow ? partH - 0.18 : partH - 0.16,
+      -PERSONAL_ROOM_D / 2 + 0.068
+    );
     roomGroup.add(npMesh);
 
-    // 専用バーチ勉強デスク（背面壁に寄せて配置）
-    const deskZ = -0.36;
+    // 3D木製ステータス掛札（🍽️ ご飯中 / 🚶 外出中 / 📚 個室で勉強中 など）
+    const stCanvas = document.createElement('canvas');
+    stCanvas.width = 320;
+    stCanvas.height = 72;
+    drawStatusPlaque(stCanvas, member, member.deskConfig?.roomStatus);
+    const stTex = new THREE.CanvasTexture(stCanvas);
+    stTex.colorSpace = THREE.SRGBColorSpace;
+    disposables.push(stTex);
+
+    const stMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.88, 0.20),
+      new THREE.MeshBasicMaterial({ map: stTex, transparent: true })
+    );
+    stMesh.position.set(
+      0.44,
+      isFrontRow ? partH - 0.18 : partH - 0.16,
+      -PERSONAL_ROOM_D / 2 + 0.068
+    );
+    roomGroup.add(stMesh);
+
+    // 専用バーチ勉強デスク
+    const deskZ = -0.34;
     const deskTop = new THREE.Mesh(deskGeo, tableTopMat);
     deskTop.position.set(0, tabletopSurfaceY - 0.028, deskZ);
     deskTop.castShadow = true;
@@ -363,9 +761,10 @@ export function buildPersonalRoomsAnnex(params: {
     deskMatMesh.receiveShadow = true;
     roomGroup.add(deskMatMesh);
 
-    // 北欧チェア（デスク手前に配置）
+    // 北欧チェア（デスク手前・アバター着席基準）
+    const chairLocalZ = deskZ + 0.56;
     const chair = new THREE.Group();
-    chair.position.set(0, 0, deskZ + 0.62);
+    chair.position.set(0, 0, chairLocalZ);
     const cSeat = new THREE.Mesh(chairSeatGeo, tableTopMat);
     cSeat.position.y = 0.40;
     cSeat.castShadow = true;
@@ -387,9 +786,8 @@ export function buildPersonalRoomsAnnex(params: {
     }
     roomGroup.add(chair);
 
-    // 装飾・成長・ランプ用の動的コンテナ（デスク座標オフセット済み）
+    // 装飾・成長・ランプ用コンテナ
     const deskAnchor = new THREE.Group();
-    // 既存 deskItemBuilders の座標系 (z ≈ -0.66..-1.39) を個人デスク (deskZ = -0.36) へ合わせるため +0.62 平行移動
     deskAnchor.position.set(0.10, 0, 0.62);
     roomGroup.add(deskAnchor);
 
@@ -411,19 +809,32 @@ export function buildPersonalRoomsAnnex(params: {
 
     // クリック訪問用ヒットボックス
     const hit = new THREE.Mesh(
-      new THREE.BoxGeometry(PERSONAL_ROOM_W - 0.12, PERSONAL_ROOM_H - 0.1, PERSONAL_ROOM_D - 0.1),
+      new THREE.BoxGeometry(PERSONAL_ROOM_W - 0.10, partH, PERSONAL_ROOM_D - 0.10),
       hitboxMat
     );
-    hit.position.set(0, PERSONAL_ROOM_H / 2, 0);
+    hit.position.set(0, partH / 2, 0);
     hit.userData.personalRoomStudentId = member.studentId;
     roomGroup.add(hit);
     hitboxes.push(hit);
+
+    const seatWorldPos = new THREE.Vector3(roomCenterX, FLOOR_2_Y, roomCenterZ + chairLocalZ);
+    const standWorldPos = new THREE.Vector3(
+      roomCenterX,
+      FLOOR_2_Y,
+      roomCenterZ + PERSONAL_ROOM_D / 2 + 0.10
+    );
 
     const runtime: PersonalRoomRuntime = {
       studentId: member.studentId,
       isMe: member.isMe,
       displayName: member.displayName,
-      worldCenter: new THREE.Vector3(roomCenterX, floorY + 0.92, roomCenterZ - 0.16),
+      floorY: FLOOR_2_Y,
+      worldCenter: new THREE.Vector3(roomCenterX, FLOOR_2_Y + 0.88, roomCenterZ - 0.12),
+      seatWorldPos,
+      standWorldPos,
+      seatY: FLOOR_2_Y + 0.425,
+      seatRotY: 0, // ローカル -Z がデスク向き
+      isFrontRow,
       roomGroup,
       deskCustomGroup,
       deskLevelGroup,
@@ -432,6 +843,8 @@ export function buildPersonalRoomsAnnex(params: {
       deskMatMeshMat,
       nameplateCanvas: npCanvas,
       nameplateTex: npTex,
+      statusCanvas: stCanvas,
+      statusTex: stTex,
       animatedDecorNodes: [],
       lastSig: '',
       tabletopSurfaceY,
@@ -448,23 +861,49 @@ export function buildPersonalRoomsAnnex(params: {
     rooms.push(runtime);
   });
 
+  // 手前列が2室以下の場合、右端スロットに観葉植物＋ベンチの2Fグリーンテラスを配置
+  if (count === 5 || count === 4) {
+    const emptyCol = count === 5 ? 2 : 1;
+    const tx = deckStartX + 0.22 + emptyCol * PERSONAL_ROOM_W + PERSONAL_ROOM_W / 2;
+    const greenNook = buildVoxelPlant(
+      1.35,
+      plantPotMat,
+      plantLeafMatA,
+      plantLeafMatB,
+      stemMat
+    );
+    greenNook.position.set(tx, FLOOR_2_Y, frontRowZ - 0.2);
+    annexGroup.add(greenNook);
+  }
+
   return {
     annexGroup,
     rooms,
     hitboxes,
-    annexCenter: new THREE.Vector3(
-      annexCenterX,
-      hasSecondFloor ? PERSONAL_ROOM_H * 0.85 : 0.92,
-      annexCenterZ
-    ),
+    annexCenter: new THREE.Vector3(deckCenterX, FLOOR_2_Y + 0.92, -0.35),
+    stairCenter: new THREE.Vector3((stairRunStartX + stairRunEndX) / 2, FLOOR_2_Y * 0.55, stairZ),
+    portalWorldX: annexStartX - 0.10,
+    portalWorldZ: portalCenterZ,
+    stairBottomWp: { x: stairRunStartX - 0.16, y: 0, z: stairZ },
+    stairMidWp: {
+      x: (stairRunStartX + stairRunEndX) / 2,
+      y: FLOOR_2_Y * 0.5,
+      z: stairZ,
+      onStairs: true,
+    },
+    stairTopWp: { x: stairRunEndX + 0.16, y: FLOOR_2_Y, z: stairZ, onStairs: true },
+    galleryWalkZ,
     annexWidth: annexW,
-    annexMaxX: annexStartX + annexW,
+    annexMaxX,
     disposables,
+    backWallFadeRefs,
+    frontWallFadeRefs,
+    rightWallFadeRefs,
   };
 }
 
 /**
- * 個人ルーム内の装備5スロット＋デスク成長Lv.1〜4を WebGL 再生成なしで即時差し替える
+ * 個人ルーム内の装備5スロット＋デスク成長Lv.1〜4＋3Dステータス掛札を即時差し替える
  */
 export function rebuildPersonalRoomCustomization(
   room: PersonalRoomRuntime,
@@ -477,7 +916,8 @@ export function rebuildPersonalRoomCustomization(
   const cfg = member?.deskConfig;
   const level: DeskLevel = cfg?.level ?? 1;
   const eq = cfg?.equipped || {};
-  const sig = `${serializeDeskPublicConfig(cfg)}:${isDark ? 1 : 0}:${member?.displayName || room.displayName}`;
+  const liveStatusSig = `${member?.status || 'idle'}:${member?.studySpot || 'communal'}`;
+  const sig = `${serializeDeskPublicConfig(cfg)}:${liveStatusSig}:${isDark ? 1 : 0}:${member?.displayName || room.displayName}`;
   if (sig === room.lastSig) return;
   room.lastSig = sig;
 
@@ -508,6 +948,10 @@ export function rebuildPersonalRoomCustomization(
   );
   room.nameplateTex.needsUpdate = true;
 
+  // 3Dステータス掛札更新
+  drawStatusPlaque(room.statusCanvas, member, cfg?.roomStatus);
+  room.statusTex.needsUpdate = true;
+
   // 1. デスクマット
   const matItem = eq.mat ? getDeskItemById(eq.mat) : undefined;
   if (matItem && matItem.matPattern) {
@@ -534,7 +978,12 @@ export function rebuildPersonalRoomCustomization(
   );
   room.lampContainer.add(lampBuilt.group);
   room.lampBulbMat.emissive.set(lampBuilt.lightColor);
-  room.lampBulbMat.emissiveIntensity = isDark ? 0.95 : 0.42;
+  const isStudyingHere = member?.status === 'running' && member.studySpot === 'personal';
+  room.lampBulbMat.emissiveIntensity = isStudyingHere
+    ? 1.05
+    : isDark
+      ? 0.72
+      : 0.30;
   room.animatedDecorNodes.push(...lampBuilt.animatedNodes);
 
   // 3. デスク成長構造物 (Lv.1〜4)

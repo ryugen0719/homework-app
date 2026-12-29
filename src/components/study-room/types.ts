@@ -1,5 +1,5 @@
 import type { VoxelAvatarConfig } from '../../lib/avatar-config';
-import type { DeskPublicConfig } from '../../lib/study-desk';
+import type { DeskPublicConfig, StudySpot } from '../../lib/study-desk';
 
 export type StudyRoomTimeMode =
   | 'dawn'     // 早朝 (05:00 - 06:59 / 日の出前後)
@@ -501,6 +501,7 @@ export interface StudyRoomMember {
   deskConfig?: DeskPublicConfig;
   isMe: boolean;
   status: 'idle' | 'running' | 'paused';
+  studySpot?: StudySpot;
   liveElapsedSec: number;
   startedAt?: string;
   studyNote?: string;

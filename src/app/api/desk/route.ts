@@ -1,9 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { equipDeskItem, getDeskProgressView, openDeskChest } from '../../../lib/desk-server';
+import {
+  equipDeskItem,
+  getDeskProgressView,
+  openDeskChest,
+  setDeskRoomStatus,
+} from '../../../lib/desk-server';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
 import { authenticateOrQuota, database } from '../../../lib/homework-server';
 import { invalidateRankingCache } from '../../../lib/server-cache';
-import { isValidChestCategory, isValidDeskSlotId } from '../../../lib/study-desk';
+import {
+  isValidChestCategory,
+  isValidDeskSlotId,
+  isValidRoomStatusPreset,
+} from '../../../lib/study-desk';
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -92,6 +101,19 @@ export async function POST(request: NextRequest) {
         if (msg === 'ALL_UNLOCKED') return respondError('すべてのレアアイテムを獲得済みです', 400);
         throw err;
       }
+    }
+
+    if (action === 'set-status') {
+      const preset = isValidRoomStatusPreset(body.preset) ? body.preset : undefined;
+      const text = typeof body.text === 'string' ? body.text : undefined;
+      const clear = body.clear === true || (!preset && !(text && text.trim()));
+      const progress = await setDeskRoomStatus(
+        db,
+        auth.studentId,
+        clear ? null : { preset, text }
+      );
+      invalidateRankingCache();
+      return json({ ok: true, progress });
     }
 
     return respondError('操作内容を確認してください', 400);

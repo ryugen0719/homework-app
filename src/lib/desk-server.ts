@@ -12,13 +12,16 @@ import {
   getMilestoneThresholdsForCategory,
   getNextDeskLevelInfo,
   sanitizeDeskEquipped,
+  sanitizeDeskRoomStatus,
   type DeskCategoryProgress,
   type DeskChestCategory,
   type DeskEquipped,
   type DeskProgressView,
   type DeskPublicConfig,
   type DeskRewardDelta,
+  type DeskRoomStatus,
   type DeskSlotId,
+  type RoomStatusPresetId,
 } from './study-desk';
 import {
   isValidSchoolLevel,
@@ -46,6 +49,7 @@ interface DeskProgressDoc {
   pendingChests: Record<DeskChestCategory, number>;
   unlockedItems: string[];
   equipped: DeskEquipped;
+  roomStatus?: DeskRoomStatus | null;
   updatedAt: string;
 }
 
@@ -160,6 +164,7 @@ function parseDeskDoc(raw: unknown, nowIso: string): DeskProgressDoc {
     pendingChests,
     unlockedItems,
     equipped,
+    roomStatus: sanitizeDeskRoomStatus(d.roomStatus),
     updatedAt: typeof d.updatedAt === 'string' && d.updatedAt ? d.updatedAt : nowIso,
   };
 }
@@ -169,6 +174,7 @@ function buildPublicConfig(doc: DeskProgressDoc): DeskPublicConfig {
     level: computeDeskLevel(doc.totalMinutes),
     totalMinutes: doc.totalMinutes,
     equipped: doc.equipped,
+    ...(doc.roomStatus ? { roomStatus: doc.roomStatus } : {}),
   };
 }
 
@@ -248,6 +254,7 @@ function buildProgressView(doc: DeskProgressDoc, started: boolean): DeskProgress
     totalPendingChests,
     unlockedItems: doc.unlockedItems,
     equipped: doc.equipped,
+    roomStatus: doc.roomStatus ?? null,
     categories,
     specialUnlockedCount,
     specialTotalCount: specialPool.length,
@@ -521,6 +528,38 @@ export async function equipDeskItem(
         throw new Error('ITEM_LOCKED');
       }
       doc.equipped[slot] = def.id;
+    }
+
+    doc.updatedAt = nowIso;
+    tx.set(dRef, doc);
+    tx.set(sRef, { deskConfig: buildPublicConfig(doc) }, { merge: true });
+
+    return buildProgressView(doc, true);
+  });
+}
+
+export async function setDeskRoomStatus(
+  db: FirebaseFirestore.Firestore,
+  studentId: string,
+  input: { preset?: RoomStatusPresetId; text?: string } | null
+): Promise<DeskProgressView> {
+  const sRef = studentDocRef(db, studentId);
+  const dRef = deskDocRef(db, studentId);
+  const nowIso = new Date().toISOString();
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(dRef);
+    const doc = snap.exists ? parseDeskDoc(snap.data(), nowIso) : createInitialDoc(nowIso);
+
+    if (!input) {
+      doc.roomStatus = null;
+    } else {
+      const sanitized = sanitizeDeskRoomStatus({
+        preset: input.preset,
+        text: input.text,
+        updatedAt: nowIso,
+      });
+      doc.roomStatus = sanitized;
     }
 
     doc.updatedAt = nowIso;

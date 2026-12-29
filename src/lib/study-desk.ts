@@ -85,10 +85,80 @@ export interface DeskEquipped {
   symbol?: string | null;
 }
 
+export type StudySpot = 'communal' | 'personal';
+
+export type RoomStatusPresetId =
+  | 'meal'
+  | 'out'
+  | 'break'
+  | 'club'
+  | 'bath'
+  | 'sleep'
+  | 'free';
+
+export interface RoomStatusPresetMeta {
+  id: RoomStatusPresetId;
+  emoji: string;
+  label: string;
+  color: string;
+}
+
+export const MAX_ROOM_STATUS_LENGTH = 12;
+
+export const ROOM_STATUS_PRESETS: readonly RoomStatusPresetMeta[] = [
+  { id: 'meal', emoji: '🍽️', label: 'ご飯中', color: '#D97706' },
+  { id: 'out', emoji: '🚶', label: '外出中', color: '#2563EB' },
+  { id: 'break', emoji: '☕', label: '休憩中', color: '#0F766E' },
+  { id: 'club', emoji: '🎒', label: '部活・塾', color: '#7C3AED' },
+  { id: 'bath', emoji: '🛁', label: 'お風呂', color: '#0284C7' },
+  { id: 'sleep', emoji: '🌙', label: '睡眠中', color: '#475569' },
+  { id: 'free', emoji: '✨', label: '待機中', color: '#059669' },
+] as const;
+
+export interface DeskRoomStatus {
+  preset?: RoomStatusPresetId;
+  text: string;
+  updatedAt: string;
+}
+
+export function sanitizeStudySpot(raw: unknown): StudySpot | undefined {
+  return raw === 'communal' || raw === 'personal' ? raw : undefined;
+}
+
+export function isValidRoomStatusPreset(raw: unknown): raw is RoomStatusPresetId {
+  return typeof raw === 'string' && ROOM_STATUS_PRESETS.some((p) => p.id === raw);
+}
+
+export function getRoomStatusPreset(id?: RoomStatusPresetId): RoomStatusPresetMeta | undefined {
+  if (!id) return undefined;
+  return ROOM_STATUS_PRESETS.find((p) => p.id === id);
+}
+
+export function sanitizeDeskRoomStatus(raw: unknown): DeskRoomStatus | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const obj = raw as Record<string, unknown>;
+  const preset = isValidRoomStatusPreset(obj.preset) ? obj.preset : undefined;
+  const presetMeta = getRoomStatusPreset(preset);
+  const rawText = typeof obj.text === 'string'
+    ? obj.text.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim()
+    : '';
+  const text = Array.from(rawText || presetMeta?.label || '').slice(0, MAX_ROOM_STATUS_LENGTH).join('');
+  if (!text) return null;
+  const updatedAt = typeof obj.updatedAt === 'string' && obj.updatedAt
+    ? obj.updatedAt
+    : new Date().toISOString();
+  return {
+    ...(preset ? { preset } : {}),
+    text,
+    updatedAt,
+  };
+}
+
 export interface DeskPublicConfig {
   level: DeskLevel;
   totalMinutes: number;
   equipped: DeskEquipped;
+  roomStatus?: DeskRoomStatus | null;
 }
 
 export interface DeskRewardDelta {
@@ -121,6 +191,7 @@ export interface DeskProgressView {
   totalPendingChests: number;
   unlockedItems: string[];
   equipped: DeskEquipped;
+  roomStatus?: DeskRoomStatus | null;
   categories: DeskCategoryProgress[];
   specialUnlockedCount: number;
   specialTotalCount: number;
@@ -863,16 +934,23 @@ export function sanitizeDeskPublicConfig(raw: unknown): DeskPublicConfig | undef
       ? (Math.max(rawLevel, computedLevel) as DeskLevel)
       : computedLevel;
   const equipped = sanitizeDeskEquipped(obj.equipped);
-  if (level === 1 && totalMinutes === 0 && Object.keys(equipped).length === 0) {
+  const roomStatus = sanitizeDeskRoomStatus(obj.roomStatus);
+  if (level === 1 && totalMinutes === 0 && Object.keys(equipped).length === 0 && !roomStatus) {
     return undefined;
   }
-  return { level, totalMinutes, equipped };
+  return {
+    level,
+    totalMinutes,
+    equipped,
+    ...(roomStatus ? { roomStatus } : {}),
+  };
 }
 
 export function serializeDeskPublicConfig(config: DeskPublicConfig | undefined): string {
   if (!config) return 'lv1';
   const e = config.equipped || {};
-  return `lv${config.level}:${e.mat || ''}|${e.lamp || ''}|${e.leftProp || ''}|${e.rightProp || ''}|${e.symbol || ''}`;
+  const st = config.roomStatus ? `${config.roomStatus.preset || ''}:${config.roomStatus.text}` : '';
+  return `lv${config.level}:${e.mat || ''}|${e.lamp || ''}|${e.leftProp || ''}|${e.rightProp || ''}|${e.symbol || ''}|${st}`;
 }
 
 export function createEmptySubjectMinutes(): Record<SubjectCategoryId, number> {

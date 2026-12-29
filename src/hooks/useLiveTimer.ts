@@ -8,6 +8,7 @@ import {
   useQuotaState,
 } from '../lib/quota-state';
 import { loadLocalTimer, saveLocalTimer } from '../lib/offline-queue';
+import type { StudySpot } from '../lib/study-desk';
 
 export const LIVE_LAP_SECONDS = 30 * 60; // 30分 = 1周
 export const LIVE_MAX_SESSION_SEC = 4 * 60 * 60; // 4時間上限
@@ -24,6 +25,7 @@ export interface LiveTimerState {
   autoPausedReason?: 'stale' | 'capped' | null;
   offlineSince?: string | null;
   studyNote?: string;
+  studySpot?: StudySpot;
   sourceApp?: 'homework' | 'studyquest';
   phase?: 'work' | 'overtime' | 'rest';
   preset?: string;
@@ -45,6 +47,7 @@ export interface LiveMember {
   isStale: boolean;
   isCapped: boolean;
   studyNote?: string;
+  studySpot?: StudySpot;
   sourceApp?: 'homework' | 'studyquest';
   phase?: 'work' | 'overtime' | 'rest';
   preset?: string;
@@ -332,7 +335,11 @@ export function useLiveTimer(
   const estimatedServerNowMs = tickNow + serverOffsetMs;
 
   const applyLocalTransition = useCallback(
-    (action: 'start' | 'pause' | 'resume' | 'cancel', studyNote?: string): LiveTimerState | null => {
+    (
+      action: 'start' | 'pause' | 'resume' | 'cancel',
+      studyNote?: string,
+      studySpot?: StudySpot
+    ): LiveTimerState | null => {
       if (!token) return null;
       const nowIso = new Date().toISOString();
       const nowServerMs = estimatedServerNowMs || Date.now();
@@ -350,6 +357,7 @@ export function useLiveTimer(
           isStale: false,
           isCapped: false,
           studyNote: Array.from(cleanedNote).slice(0, 24).join(''),
+          studySpot: studySpot || 'communal',
         };
       } else if (action === 'pause' && myTimer) {
         const currentSec = computeInterpolatedSec(myTimer, nowServerMs);
@@ -363,6 +371,7 @@ export function useLiveTimer(
           isStale: false,
           isCapped: currentSec >= LIVE_MAX_SESSION_SEC,
           studyNote: myTimer.studyNote || '',
+          studySpot: myTimer.studySpot,
         };
       } else if (action === 'resume' && myTimer) {
         const currentSec = computeInterpolatedSec(myTimer, nowServerMs);
@@ -376,6 +385,7 @@ export function useLiveTimer(
           isStale: false,
           isCapped: currentSec >= LIVE_MAX_SESSION_SEC,
           studyNote: myTimer.studyNote || '',
+          studySpot: myTimer.studySpot,
         };
       } else if (action === 'cancel') {
         next = null;
@@ -503,18 +513,18 @@ export function useLiveTimer(
   );
 
   const start = useCallback(
-    async (studyNote?: string) => {
+    async (studyNote?: string, studySpot: StudySpot = 'communal') => {
       const cleaned = (studyNote || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
       const clipped = Array.from(cleaned).slice(0, 24).join('');
       const prevTimer = myTimerRef.current;
       const prevMembers = rawMembersRef.current;
-      const optimistic = applyLocalTransition('start', clipped);
+      const optimistic = applyLocalTransition('start', clipped, studySpot);
       if (isQuotaExceededNow()) {
         return Boolean(optimistic);
       }
       const res = await postAction(
         'start',
-        clipped ? { studyNote: clipped } : undefined,
+        { ...(clipped ? { studyNote: clipped } : {}), studySpot },
         { skipRefresh: true }
       );
       if (res.ok) return true;
@@ -523,6 +533,31 @@ export function useLiveTimer(
       return false;
     },
     [applyLocalTransition, postAction, rollbackLocal]
+  );
+
+  const updateSpot = useCallback(
+    async (studySpot: StudySpot) => {
+      if (!myTimer || !token) return false;
+      const prevTimer = myTimerRef.current;
+      const prevMembers = rawMembersRef.current;
+      const optimistic: LiveTimerState = { ...myTimer, studySpot };
+      setMyTimer(optimistic);
+      saveLocalTimer(token, optimistic);
+      setRawMembers((prev) =>
+        prev.map((m) => (m.isMe ? { ...m, studySpot } : m))
+      );
+      setTickNow(Date.now());
+      if (isQuotaExceededNow()) return true;
+      const res = await postAction(
+        'update-spot',
+        { studySpot },
+        { silent: true, skipRefresh: true }
+      );
+      if (res.ok || res.fallbackEligible) return true;
+      if (!res.stale) rollbackLocal(prevTimer, prevMembers);
+      return false;
+    },
+    [myTimer, token, postAction, rollbackLocal]
   );
 
   const updateNote = useCallback(
@@ -654,10 +689,10 @@ export function useLiveTimer(
   // 誰かのライブ状態（開始・一時停止・再開・終了・付箋メモ）が変化したことを検知するための署名
   const liveSignature = useMemo(() => {
     const myPart = myTimer
-      ? `me:${myTimer.status}:${myTimer.startedAt}:${myTimer.resumedAt || ''}:${myTimer.accumulatedSec}:${myTimer.studyNote || ''}`
+      ? `me:${myTimer.status}:${myTimer.startedAt}:${myTimer.resumedAt || ''}:${myTimer.accumulatedSec}:${myTimer.studyNote || ''}:${myTimer.studySpot || ''}`
       : 'me:none';
     const membersPart = rawMembers
-      .map((m) => `${m.studentId}:${m.status}:${m.startedAt}:${m.resumedAt || ''}:${m.accumulatedSec}:${m.studyNote || ''}`)
+      .map((m) => `${m.studentId}:${m.status}:${m.startedAt}:${m.resumedAt || ''}:${m.accumulatedSec}:${m.studyNote || ''}:${m.studySpot || ''}`)
       .sort()
       .join(',');
     return `${myPart}|${membersPart}`;
@@ -691,6 +726,7 @@ export function useLiveTimer(
     resume,
     cancel,
     updateNote,
+    updateSpot,
     prepareFinish,
     refresh,
     clearLocalTimer,

@@ -61,7 +61,7 @@ import {
   saveStudentsCache,
 } from '../lib/offline-queue';
 import { formatDuration, formatDurationCompact } from '../lib/format-duration';
-import type { DeskRewardDelta } from '../lib/study-desk';
+import type { DeskRewardDelta, StudySpot } from '../lib/study-desk';
 import { calculateSavePointsBreakdown, PHOTO_DAILY_BONUS } from '../lib/points';
 import {
   normalizeSubjectName,
@@ -1310,12 +1310,12 @@ export default function Home() {
     setShowPastComposer(true);
   }
 
-  async function handleStartLiveStudy(studyNote?: string) {
+  async function handleStartLiveStudy(studyNote?: string, studySpot: StudySpot = 'communal') {
     if (live.busy) return;
-    const ok = await live.start(studyNote);
+    const ok = await live.start(studyNote, studySpot);
     if (ok) {
       playAppSound('uplink');
-      notify('自習室に入室しました');
+      notify(studySpot === 'personal' ? '2F個人ルームに入室しました' : '自習室に入室しました');
     } else {
       setError('入室できませんでした。通信状況を確認してください。');
     }
@@ -2340,7 +2340,7 @@ export default function Home() {
             liveBusy={live.busy}
             theme={theme}
             onToggleTheme={toggleTheme}
-            onStartLive={(studyNote) => void handleStartLiveStudy(studyNote)}
+            onStartLive={(studyNote, studySpot) => void handleStartLiveStudy(studyNote, studySpot)}
             onPauseLive={() => {
               playAppSound('unclasp');
               void live.pause();
@@ -2351,6 +2351,7 @@ export default function Home() {
             }}
             onFinishLive={() => void handleFinishLiveStudy()}
             onUpdateLiveNote={(studyNote) => void live.updateNote(studyNote)}
+            onUpdateLiveSpot={(studySpot) => void live.updateSpot(studySpot)}
           />
         </div>
       )}

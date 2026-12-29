@@ -15,7 +15,10 @@ import {
   type DeskChestCategory,
   type DeskEquipped,
   type DeskProgressView,
+  type DeskRoomStatus,
   type DeskSlotId,
+  type RoomStatusPresetId,
+  type StudySpot,
 } from '../../lib/study-desk';
 import { formatDuration } from '../../lib/format-duration';
 import { useModalBackgroundLock } from '../../hooks/useModalBackgroundLock';
@@ -40,6 +43,7 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
     icon: '📘',
     isMe: true,
     status: 'running',
+    studySpot: 'personal',
     liveElapsedSec: 2520,
     studyNote: '数学Ⅰ · 二次関数',
     studyMinutes: 215,
@@ -164,6 +168,7 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
     deskConfig: {
       level: 2,
       totalMinutes: 120,
+      roomStatus: { preset: 'break', text: '休憩中', updatedAt: '2026-12-29T12:00:00Z' },
       equipped: {
         mat: 'so_mat_parchment',
         lamp: 'so_lamp_amber',
@@ -199,6 +204,7 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
     deskConfig: {
       level: 2,
       totalMinutes: 85,
+      roomStatus: { preset: 'meal', text: 'ご飯中', updatedAt: '2026-12-29T12:00:00Z' },
       equipped: {
         mat: 'in_mat_circuit',
         lamp: 'in_lamp_ledbar',
@@ -271,6 +277,8 @@ export default function StudyRoomDemo() {
     special: 1,
   });
   const [myStatus, setMyStatus] = useState<'idle' | 'running' | 'paused'>('running');
+  const [mySpot, setMySpot] = useState<StudySpot>('personal');
+  const [myRoomStatus, setMyRoomStatus] = useState<DeskRoomStatus | null>(null);
   const [myNote, setMyNote] = useState('数学Ⅰ · 二次関数');
   const [elapsedTick, setElapsedTick] = useState(0);
   const [baseEpochMs] = useState(() => Date.now());
@@ -304,6 +312,7 @@ export default function StudyRoomDemo() {
         return {
           ...m,
           status: myStatus,
+          studySpot: mySpot,
           liveElapsedSec: liveSec,
           startedAt: myStatus === 'idle' ? undefined : startedIso,
           studyNote: myStatus === 'idle' ? '' : myNote,
@@ -311,6 +320,7 @@ export default function StudyRoomDemo() {
             level: 4,
             totalMinutes: 640,
             equipped: demoEquipped,
+            roomStatus: myRoomStatus,
           },
         };
       }
@@ -329,7 +339,7 @@ export default function StudyRoomDemo() {
       }
       return { ...m };
     });
-  }, [baseEpochMs, myStatus, myNote, elapsedTick, demoEquipped]);
+  }, [baseEpochMs, myStatus, mySpot, myNote, elapsedTick, demoEquipped, myRoomStatus]);
 
   const demoProgress = useMemo<DeskProgressView>(() => {
     const unlockedSet = new Set(demoUnlocked);
@@ -394,8 +404,9 @@ export default function StudyRoomDemo() {
       isStale: false,
       isCapped: false,
       studyNote: myNote,
+      studySpot: mySpot,
     };
-  }, [myStatus, myElapsedSec, baseEpochMs, myNote]);
+  }, [myStatus, myElapsedSec, baseEpochMs, myNote, mySpot]);
 
   const demoEvents = useMemo<StudyRoomEvent[]>(() => {
     return [
@@ -585,18 +596,28 @@ export default function StudyRoomDemo() {
               paused={demoRaceOpen}
               customizingDesk={demoCustomizeOpen}
               pendingChestCount={demoProgress.totalPendingChests}
+              myRoomStatus={myRoomStatus}
               onToggleCustomizeDesk={() => setDemoCustomizeOpen((v) => !v)}
+              onSetRoomStatus={(st: { preset?: RoomStatusPresetId; text?: string } | null) => {
+                setMyRoomStatus(
+                  st
+                    ? { preset: st.preset, text: st.text || '', updatedAt: new Date().toISOString() }
+                    : null
+                );
+              }}
               myTimer={myTimer}
               myElapsedSec={myElapsedSec}
               liveBusy={false}
-              onStartLive={(note) => {
+              onStartLive={(note, spot) => {
                 setMyNote(note || '数学Ⅰ · 二次関数');
+                if (spot) setMySpot(spot);
                 setMyStatus('running');
               }}
               onPauseLive={() => setMyStatus('paused')}
               onResumeLive={() => setMyStatus('running')}
               onFinishLive={() => setMyStatus('idle')}
               onUpdateLiveNote={(note) => setMyNote(note)}
+              onUpdateLiveSpot={(spot) => setMySpot(spot)}
               onOpenRaceSheet={() => setDemoRaceOpen(true)}
             />
             <DeskCustomizeDrawer
