@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import { getAuth } from 'firebase-admin/auth';
-import { getAdminApp } from './homework-server';
 
 export const SESSION_COOKIE_NAME = 'hw_session';
 export const LEGACY_GATE_COOKIE_NAME = 'hw_gate';
@@ -143,23 +141,72 @@ export function buildClearLegacyGateCookie(): string {
   return `${LEGACY_GATE_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`;
 }
 
+/**
+ * Verify a Firebase ID token via the Identity Toolkit REST API.
+ * Avoids bundling firebase-admin/auth and eliminates any circular import with homework-server.ts.
+ */
 export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFirebaseUser> {
   const trimmed = idToken.trim();
   if (!trimmed || trimmed.length < 40) {
     throw new Error('INVALID_ID_TOKEN');
   }
-  const decoded = await getAuth(getAdminApp()).verifyIdToken(trimmed);
-  const provider =
-    decoded.firebase && typeof decoded.firebase.sign_in_provider === 'string'
-      ? decoded.firebase.sign_in_provider
-      : 'unknown';
-  const email = (decoded.email || '').trim().toLowerCase();
-  const emailVerified = provider === 'google.com' ? true : Boolean(decoded.email_verified);
-  const displayName = typeof decoded.name === 'string' ? decoded.name.trim() : '';
-  const photoURL = typeof decoded.picture === 'string' ? decoded.picture.trim() : '';
+
+  const apiKey =
+    process.env.FIREBASE_WEB_API_KEY || process.env.NEXT_PUBLIC_FIREBASE_API_KEY || '';
+  if (!apiKey) {
+    throw new Error('FIREBASE_API_KEY_NOT_CONFIGURED');
+  }
+
+  const res = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: trimmed }),
+      cache: 'no-store',
+    }
+  );
+
+  if (!res.ok) {
+    throw new Error(`IDENTITY_TOOLKIT_ERROR_${res.status}`);
+  }
+
+  const data = (await res.json()) as {
+    users?: Array<{
+      localId?: string;
+      email?: string;
+      emailVerified?: boolean;
+      displayName?: string;
+      photoUrl?: string;
+      disabled?: boolean;
+      providerUserInfo?: Array<{ providerId?: string }>;
+    }>;
+  };
+
+  const user = data.users?.[0];
+  if (!user || !user.localId) {
+    throw new Error('USER_NOT_FOUND');
+  }
+  if (user.disabled) {
+    throw new Error('USER_DISABLED');
+  }
+
+  const providers = (user.providerUserInfo || [])
+    .map((p) => p.providerId || '')
+    .filter(Boolean);
+  const provider = providers.includes('google.com')
+    ? 'google.com'
+    : providers.includes('password')
+      ? 'password'
+      : providers[0] || 'unknown';
+
+  const email = (user.email || '').trim().toLowerCase();
+  const emailVerified = provider === 'google.com' ? true : Boolean(user.emailVerified);
+  const displayName = typeof user.displayName === 'string' ? user.displayName.trim() : '';
+  const photoURL = typeof user.photoUrl === 'string' ? user.photoUrl.trim() : '';
 
   return {
-    uid: decoded.uid,
+    uid: user.localId,
     email,
     emailVerified,
     provider,

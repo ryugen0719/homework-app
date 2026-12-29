@@ -214,7 +214,8 @@ export async function POST(request: Request) {
   let verified;
   try {
     verified = await verifyFirebaseIdToken(body.idToken);
-  } catch {
+  } catch (err) {
+    console.error('[api/auth/session] verifyFirebaseIdToken failed:', err);
     return jsonWithCookies({ error: '認証を確認できませんでした。もう一度お試しください' }, 401);
   }
 
@@ -364,6 +365,7 @@ export async function POST(request: Request) {
       [buildSessionCookie(token), buildClearLegacyGateCookie()]
     );
   } catch (error) {
+    console.error('[api/auth/session] POST failed:', error);
     if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return jsonWithCookies({ error: 'ログイン処理に失敗しました' }, 503);
   }
