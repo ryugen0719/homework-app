@@ -3234,9 +3234,9 @@ export default function StudyRoom3D({
     const ISO_AZIMUTH = 0.66;
     const ISO_ELEVATION = 0.50;
     const MIN_ZOOM = 0.55;
-    const MAX_ZOOM = 5.2;
-    const MIN_PAN_Y = -0.5;
-    const MAX_PAN_Y = 4.0;
+    const MAX_ZOOM = 8.0;
+    const MIN_PAN_Y = -2.0;
+    const MAX_PAN_Y = 4.5;
     const MIN_ELEVATION = 0.08;
     let azimuth = ISO_AZIMUTH;
     let elevation = ISO_ELEVATION;
@@ -3464,21 +3464,29 @@ export default function StudyRoom3D({
       const isDesktop = currentWidth >= 768;
       let az = 0.14;
       let el = 0.42;
-      let zm = isDesktop ? 3.15 : 2.65;
+      let targetHalfH = 2.95;
+      let zm = 3.15;
       if (angle === 'iso') {
-        az = 0.56;
+        // 左斜め前（Room 1 の右仕切り壁で右奥・右手前が隠れないように）
+        az = -0.38;
         el = 0.48;
-        zm = isDesktop ? 2.9 : 2.4;
+        targetHalfH = 3.15;
+        zm = 2.9;
       } else if (angle === 'top') {
         az = 0.04;
         el = 1.02;
-        zm = isDesktop ? 3.0 : 2.5;
+        targetHalfH = 3.05;
+        zm = 3.0;
+      }
+      if (!isDesktop) {
+        zm = clamp(baseFrustumHalfH / targetHalfH, 2.4, MAX_ZOOM);
       }
       targetAzimuth = az;
       targetElevation = el;
       targetZoom = clamp(zm, MIN_ZOOM, MAX_ZOOM);
+      const visibleHalfH = baseFrustumHalfH / targetZoom;
       const tx = deskCenter.x + (isDesktop ? 0.34 * Math.cos(az) : 0);
-      const ty = deskCenter.y + (isDesktop ? 0 : -0.48);
+      const ty = deskCenter.y + (isDesktop ? 0 : -visibleHalfH * 0.42);
       const tz = deskCenter.z + (isDesktop ? -0.34 * Math.sin(az) : 0);
       targetPanOffset.set(
         clamp(tx - baseTarget.x, -maxPanX, maxPanX),

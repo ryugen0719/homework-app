@@ -388,11 +388,13 @@ function StudyRoomSection({
   const activityRef = useRef<HTMLDivElement | null>(null);
   const topMoreRef = useRef<HTMLDivElement | null>(null);
 
-  useEffect(() => {
+  const [prevCustomizingDesk, setPrevCustomizingDesk] = useState(customizingDesk);
+  if (customizingDesk !== prevCustomizingDesk) {
+    setPrevCustomizingDesk(customizingDesk);
     if (customizingDesk) {
       setActiveEditorAngle('front');
     }
-  }, [customizingDesk]);
+  }
 
   const selectEditorAngle = (angle: EditorCameraAngle) => {
     setActiveEditorAngle(angle);
@@ -1512,11 +1514,13 @@ function StudyRoomSection({
         );
       })()}
 
-      {/* 右中央：ズーム・視点コントロール（模様替え時はドロワー左へシフト） */}
+      {/* 右中央：ズーム・視点コントロール（模様替え時はPCはドロワー左、モバイルは上側へシフト） */}
       {effective3D && (
         <div
-          className={`absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-20 flex flex-col gap-1.5 transition-all duration-300 ${
-            customizingDesk ? 'md:right-[388px]' : ''
+          className={`absolute right-3 sm:right-4 z-20 flex flex-col transition-all duration-300 ${
+            customizingDesk
+              ? 'top-24 sm:top-20 translate-y-0 gap-1 md:top-1/2 md:-translate-y-1/2 md:gap-1.5 md:right-[388px]'
+              : 'top-1/2 -translate-y-1/2 gap-1.5'
           } ${hudQuiet ? 'opacity-25 hover:opacity-100' : 'opacity-100'}`}
         >
           <button
