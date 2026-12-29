@@ -3,10 +3,14 @@ import path from 'node:path';
 
 const root = process.cwd();
 const deskSrc = fs.readFileSync(path.join(root, 'src/lib/study-desk.ts'), 'utf8');
-const buildersSrc = fs.readFileSync(path.join(root, 'src/components/study-room/deskItemBuilders.ts'), 'utf8');
+const pack2Path = path.join(root, 'src/components/study-room/deskItemPack2.ts');
+const buildersSrc = [
+  fs.readFileSync(path.join(root, 'src/components/study-room/deskItemBuilders.ts'), 'utf8'),
+  fs.existsSync(pack2Path) ? fs.readFileSync(pack2Path, 'utf8') : '',
+].join('\n');
 const texturesSrc = fs.readFileSync(path.join(root, 'src/components/study-room/textures.ts'), 'utf8');
 
-const VALID_SLOTS = new Set(['mat', 'lamp', 'leftProp', 'rightProp', 'symbol']);
+const VALID_SLOTS = new Set(['mat', 'lamp', 'leftProp', 'rightProp', 'symbol', 'wall']);
 const VALID_CATEGORIES = new Set([
   'japanese',
   'math',

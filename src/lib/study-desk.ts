@@ -1,8 +1,16 @@
 import { SUBJECT_CATEGORIES, type SubjectCategoryId } from './subject-classifier';
 
-export type DeskItemSlotType = 'mat' | 'lamp' | 'leftProp' | 'rightProp' | 'symbol';
+export type DeskItemSlotType = 'mat' | 'lamp' | 'leftProp' | 'rightProp' | 'symbol' | 'wall';
 
-export type DeskSlotId = DeskItemSlotType | 'backRight';
+export type DeskSlotId =
+  | 'mat'
+  | 'lamp'
+  | 'leftProp'
+  | 'rightProp'
+  | 'symbol'
+  | 'backRight'
+  | 'wallLeft'
+  | 'wallRight';
 
 export type DeskLevel = 1 | 2 | 3 | 4;
 
@@ -34,6 +42,8 @@ export const DESK_SLOTS: readonly DeskSlotMeta[] = [
   { id: 'rightProp', label: '机の右手前', shortLabel: '右手前' },
   { id: 'symbol', label: '奥中央・棚の上', shortLabel: '奥中央' },
   { id: 'backRight', label: '机の右奥', shortLabel: '右奥' },
+  { id: 'wallLeft', label: '壁（左）', shortLabel: '壁・左' },
+  { id: 'wallRight', label: '壁（右）', shortLabel: '壁・右' },
 ] as const;
 
 export const PROP_PLACEMENT_SLOTS: readonly DeskSlotId[] = [
@@ -41,6 +51,11 @@ export const PROP_PLACEMENT_SLOTS: readonly DeskSlotId[] = [
   'rightProp',
   'symbol',
   'backRight',
+] as const;
+
+export const WALL_PLACEMENT_SLOTS: readonly DeskSlotId[] = [
+  'wallLeft',
+  'wallRight',
 ] as const;
 
 export const DESK_LEVEL_THRESHOLDS = [0, 60, 300, 600] as const;
@@ -109,6 +124,8 @@ export interface DeskEquipped {
   rightProp?: string | null;
   symbol?: string | null;
   backRight?: string | null;
+  wallLeft?: string | null;
+  wallRight?: string | null;
 }
 
 export type StudySpot = 'communal' | 'personal' | 'lounge' | 'courtyard';
@@ -246,7 +263,7 @@ export interface DeskProgressView {
 }
 
 /**
- * アイテムカタログ（初期54種・今後も追記するだけで自動拡張可能）
+ * アイテムカタログ（初期82種・今後も追記するだけで自動拡張可能）
  *
  * 【将来のアイテム追加手順（2ステップ）】
  * 1. 下の DESK_ITEMS にアイテム定義を追加（id / slot / category / rarity / unlockMinutes）
@@ -874,6 +891,311 @@ export const DESK_ITEMS: readonly DeskItemDef[] = [
     accentColor: '#E5BD67',
     hasAnimation: true,
   },
+
+  // ── 壁掛けマイルストーン（各教科90分・8種） ──
+  {
+    id: 'jp_wall_kakejiku',
+    name: 'ミニ書道掛け軸',
+    slot: 'wall',
+    category: 'japanese',
+    rarity: 'milestone',
+    unlockMinutes: 90,
+    description: '墨の濃淡が凛と映える、和紙表装の小さな掛け軸。',
+    color: '#F3ECE0',
+    accentColor: '#4A3F35',
+  },
+  {
+    id: 'ma_wall_clock',
+    name: '北欧ミニ掛け時計',
+    slot: 'wall',
+    category: 'math',
+    rarity: 'milestone',
+    unlockMinutes: 90,
+    description: 'すっきりした白木フレームと青い針の静かな壁掛け時計。',
+    color: '#EAE3D5',
+    accentColor: '#4A729B',
+  },
+  {
+    id: 'en_wall_pennant',
+    name: 'カレッジペナント旗',
+    slot: 'wall',
+    category: 'english',
+    rarity: 'milestone',
+    unlockMinutes: 90,
+    description: '海外の学生部屋を思わせる深緑フェルトの三角旗。',
+    color: '#2F6652',
+    accentColor: '#E6CFA8',
+  },
+  {
+    id: 'sc_wall_botanical',
+    name: 'ボタニカル標本額',
+    slot: 'wall',
+    category: 'science',
+    rarity: 'milestone',
+    unlockMinutes: 90,
+    description: '押し花とシダ葉を木製フレームに収めた観察アート。',
+    color: '#E7E2F2',
+    accentColor: '#5B806B',
+  },
+  {
+    id: 'so_wall_tapestry',
+    name: '世界地図タペストリー',
+    slot: 'wall',
+    category: 'social',
+    rarity: 'milestone',
+    unlockMinutes: 90,
+    description: '旅心をくすぐる生成り布のクラシカルな世界地図。',
+    color: '#ECE0C6',
+    accentColor: '#A6783F',
+  },
+  {
+    id: 'in_wall_neon',
+    name: 'ネオンサイン「FOCUS」',
+    slot: 'wall',
+    category: 'info',
+    rarity: 'milestone',
+    unlockMinutes: 90,
+    description: '淡いシアンで集中モードを灯す壁掛けネオンチューブ。',
+    color: '#38BDF8',
+    accentColor: '#0EA5E9',
+    hasAnimation: true,
+  },
+  {
+    id: 'hw_wall_succulent',
+    name: '壁掛け多肉プランター',
+    slot: 'wall',
+    category: 'homework',
+    rarity: 'milestone',
+    unlockMinutes: 90,
+    description: '小さな多肉植物がちょこんと並ぶ木箱の壁飾り。',
+    color: '#7EA886',
+    accentColor: '#D97B8D',
+  },
+  {
+    id: 'ot_wall_wreath',
+    name: 'ドライフラワーリース',
+    slot: 'wall',
+    category: 'other',
+    rarity: 'milestone',
+    unlockMinutes: 90,
+    description: 'ユーカリと木の実を編んだナチュラルな円形リース。',
+    color: '#8FA88B',
+    accentColor: '#C98A63',
+  },
+
+  // ── スペシャル壁掛け（2種） ──
+  {
+    id: 'sp_wall_garland',
+    name: '星屑フェアリーガーランド',
+    slot: 'wall',
+    category: 'special',
+    rarity: 'special',
+    description: '小さな星ライトがやさしくきらめく壁掛けガーランド。',
+    color: '#FFE599',
+    accentColor: '#E5BD67',
+    hasAnimation: true,
+  },
+  {
+    id: 'sp_wall_moonphase',
+    name: '黄金のムーンフェイズ飾り',
+    slot: 'wall',
+    category: 'special',
+    rarity: 'special',
+    description: '月の満ち欠けを真鍮チェーンで連ねた幻想的な壁飾り。',
+    color: '#E5BD67',
+    accentColor: '#365475',
+    hasAnimation: true,
+  },
+
+  // ── 教科レア卓上小物（16種） ──
+  {
+    id: 'jp_rare_matcha',
+    name: '抹茶茶碗セット',
+    slot: 'leftProp',
+    category: 'japanese',
+    rarity: 'rare',
+    description: '黒楽茶碗と竹の茶筅が並ぶ、心を整える一服セット。',
+    color: '#5C8A58',
+    accentColor: '#3B3632',
+  },
+  {
+    id: 'jp_rare_manekineko',
+    name: '招き猫の置物',
+    slot: 'rightProp',
+    category: 'japanese',
+    rarity: 'rare',
+    description: '赤い首輪と金鈴をつけた、集中運を呼び込む小さな招き猫。',
+    color: '#F6F1E7',
+    accentColor: '#C94747',
+  },
+  {
+    id: 'ma_rare_cradle',
+    name: 'ニュートンのゆりかご',
+    slot: 'symbol',
+    category: 'math',
+    rarity: 'rare',
+    description: '銀の鉄球が心地よいリズムで揺れる運動量保存の模型。',
+    color: '#94A3B8',
+    accentColor: '#4A729B',
+    hasAnimation: true,
+  },
+  {
+    id: 'ma_rare_prism',
+    name: '光学ガラスプリズム',
+    slot: 'leftProp',
+    category: 'math',
+    rarity: 'rare',
+    description: '光を虹色のスペクトルに分ける透き通った三角柱プリズム。',
+    color: '#DCEEF5',
+    accentColor: '#76A6C8',
+  },
+  {
+    id: 'en_rare_teapot',
+    name: '英国ティーポット',
+    slot: 'rightProp',
+    category: 'english',
+    rarity: 'rare',
+    description: '深いセージグリーンの磁器に金縁をあしらったティーポット。',
+    color: '#5B806B',
+    accentColor: '#D6B368',
+  },
+  {
+    id: 'en_rare_vinyl',
+    name: 'ミニレコードプレーヤー',
+    slot: 'symbol',
+    category: 'english',
+    rarity: 'rare',
+    description: '黒い盤がゆっくり回る、勉強BGM気分を高めるターンテーブル。',
+    color: '#2F3640',
+    accentColor: '#C9A45C',
+    hasAnimation: true,
+  },
+  {
+    id: 'sc_rare_telescope',
+    name: 'ミニ天体望遠鏡',
+    slot: 'symbol',
+    category: 'science',
+    rarity: 'rare',
+    description: '真鍮三脚に載った、夜空の星を探したくなるミニ望遠鏡。',
+    color: '#4F5C70',
+    accentColor: '#D4B475',
+  },
+  {
+    id: 'sc_rare_dna',
+    name: 'DNA二重らせん模型',
+    slot: 'leftProp',
+    category: 'science',
+    rarity: 'rare',
+    description: 'カラフルな塩基対が緩やかに回転する生命科学の立体模型。',
+    color: '#8069B8',
+    accentColor: '#74C2B5',
+    hasAnimation: true,
+  },
+  {
+    id: 'so_rare_shipbottle',
+    name: 'ボトルシップ',
+    slot: 'rightProp',
+    category: 'social',
+    rarity: 'rare',
+    description: '透明なガラス瓶に帆船を閉じ込めた大航海時代のロマン。',
+    color: '#C29B59',
+    accentColor: '#DCEEF2',
+  },
+  {
+    id: 'so_rare_pocketwatch',
+    name: 'アンティーク懐中時計',
+    slot: 'leftProp',
+    category: 'social',
+    rarity: 'rare',
+    description: '蓋を開いた真鍮の懐中時計が静かに歴史を刻む小物。',
+    color: '#C29B59',
+    accentColor: '#F5EFE4',
+  },
+  {
+    id: 'in_rare_headphone',
+    name: 'ヘッドホンスタンド',
+    slot: 'rightProp',
+    category: 'info',
+    rarity: 'rare',
+    description: '木製スタンドに掛けたスリムなワイヤレスヘッドホン。',
+    color: '#3B566E',
+    accentColor: '#4BA6D4',
+  },
+  {
+    id: 'in_rare_handheld',
+    name: '携帯レトロゲーム機',
+    slot: 'leftProp',
+    category: 'info',
+    rarity: 'rare',
+    description: '十字キーと淡い液晶が懐かしいポケットサイズのゲーム機。',
+    color: '#5C6F82',
+    accentColor: '#8ED6F5',
+  },
+  {
+    id: 'hw_rare_pencils',
+    name: 'カラフル色鉛筆立て',
+    slot: 'leftProp',
+    category: 'homework',
+    rarity: 'rare',
+    description: '白木カップに色とりどりの色鉛筆をぎゅっと収めたペン立て。',
+    color: '#F6C8D6',
+    accentColor: '#D66B95',
+  },
+  {
+    id: 'hw_rare_alarm',
+    name: 'ツインベル目覚まし時計',
+    slot: 'rightProp',
+    category: 'homework',
+    rarity: 'rare',
+    description: 'ころんと可愛いコーラルピンクのレトロな置き時計。',
+    color: '#D97B8D',
+    accentColor: '#E5BD67',
+  },
+  {
+    id: 'ot_rare_candle',
+    name: 'アロマキャンドル',
+    slot: 'leftProp',
+    category: 'other',
+    rarity: 'rare',
+    description: '琥珀ガラスの中で小さな炎が静かに揺れる癒やしの灯り。',
+    color: '#E6D5B8',
+    accentColor: '#FFB347',
+    hasAnimation: true,
+  },
+  {
+    id: 'ot_rare_monstera',
+    name: 'ミニ鉢植えモンステラ',
+    slot: 'rightProp',
+    category: 'other',
+    rarity: 'rare',
+    description: '切れ込みの入った瑞々しい葉を広げた小さな観葉植物。',
+    color: '#4E8A5B',
+    accentColor: '#D9C8AE',
+  },
+
+  // ── スペシャル卓上小物（2種） ──
+  {
+    id: 'sp_snowglobe',
+    name: '冬の街スノードーム',
+    slot: 'leftProp',
+    category: 'special',
+    rarity: 'special',
+    description: 'ガラスドームの中に粉雪がきらめく、小さな冬の街並み。',
+    color: '#DCEEF8',
+    accentColor: '#E5BD67',
+    hasAnimation: true,
+  },
+  {
+    id: 'sp_musicbox',
+    name: '星空オルゴール宝石箱',
+    slot: 'rightProp',
+    category: 'special',
+    rarity: 'special',
+    description: '開いた蓋の中で金の星が静かに回る特別なオルゴール箱。',
+    color: '#365475',
+    accentColor: '#E5BD67',
+    hasAnimation: true,
+  },
 ] as const;
 
 const ITEM_MAP = new Map<string, DeskItemDef>(DESK_ITEMS.map((item) => [item.id, item]));
@@ -942,15 +1264,21 @@ export function isPropPlacementSlot(slot: DeskSlotId): boolean {
   return PROP_PLACEMENT_SLOTS.includes(slot);
 }
 
+export function isWallPlacementSlot(slot: DeskSlotId): boolean {
+  return WALL_PLACEMENT_SLOTS.includes(slot);
+}
+
 export function canPlaceItemInSlot(item: DeskItemDef, slot: DeskSlotId): boolean {
   if (slot === 'mat') return item.slot === 'mat';
   if (slot === 'lamp') return item.slot === 'lamp';
+  if (slot === 'wallLeft' || slot === 'wallRight') return item.slot === 'wall';
   return item.slot === 'leftProp' || item.slot === 'rightProp' || item.slot === 'symbol';
 }
 
 export function getCompatibleSlotsForItem(item: DeskItemDef): readonly DeskSlotId[] {
   if (item.slot === 'mat') return ['mat'];
   if (item.slot === 'lamp') return ['lamp'];
+  if (item.slot === 'wall') return WALL_PLACEMENT_SLOTS;
   return PROP_PLACEMENT_SLOTS;
 }
 
@@ -976,7 +1304,9 @@ export function isValidDeskSlotId(value: unknown): value is DeskSlotId {
     value === 'leftProp' ||
     value === 'rightProp' ||
     value === 'symbol' ||
-    value === 'backRight'
+    value === 'backRight' ||
+    value === 'wallLeft' ||
+    value === 'wallRight'
   );
 }
 
@@ -1032,7 +1362,7 @@ export function serializeDeskPublicConfig(config: DeskPublicConfig | undefined):
   if (!config) return 'lv1';
   const e = config.equipped || {};
   const st = config.roomStatus ? `${config.roomStatus.preset || ''}:${config.roomStatus.text}` : '';
-  return `lv${config.level}:${e.mat || ''}|${e.lamp || ''}|${e.leftProp || ''}|${e.rightProp || ''}|${e.symbol || ''}|${e.backRight || ''}|${st}`;
+  return `lv${config.level}:${e.mat || ''}|${e.lamp || ''}|${e.leftProp || ''}|${e.rightProp || ''}|${e.symbol || ''}|${e.backRight || ''}|${e.wallLeft || ''}|${e.wallRight || ''}|${st}`;
 }
 
 export function createEmptySubjectMinutes(): Record<SubjectCategoryId, number> {

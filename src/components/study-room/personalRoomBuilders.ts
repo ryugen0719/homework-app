@@ -81,6 +81,7 @@ export interface PersonalRoomRuntime {
   roomGroup: THREE.Group;
   chairGroup: THREE.Group;
   deskCustomGroup: THREE.Group;
+  wallCustomGroup: THREE.Group;
   deskLevelGroup: THREE.Group;
   lampContainer: THREE.Group;
   matHitboxGroup: THREE.Group;
@@ -98,6 +99,9 @@ export interface PersonalRoomRuntime {
   itemHitboxes: THREE.Mesh[];
   slotMarkers: PersonalRoomSlotMarker[];
   currentSymbolOffsetY: number;
+  backFaceLocalZ: number;
+  popInEntries: Array<{ object: THREE.Object3D; progress: number }>;
+  lastSlotItems: Partial<Record<DeskSlotId, string>>;
   lastSig: string;
   tabletopSurfaceY: number;
 }
@@ -1674,6 +1678,8 @@ export function buildPersonalRoomsAnnex(params: {
 
     const deskCustomGroup = new THREE.Group();
     deskAnchor.add(deskCustomGroup);
+    const wallCustomGroup = new THREE.Group();
+    roomGroup.add(wallCustomGroup);
     const deskLevelGroup = new THREE.Group();
     deskAnchor.add(deskLevelGroup);
 
@@ -1804,13 +1810,75 @@ export function buildPersonalRoomsAnnex(params: {
         return { slot: 'mat', group, ringMat, padMat, hitbox };
       };
 
+      const createWallSlotMarker = (
+        slot: DeskSlotId,
+        pos: [number, number, number]
+      ): PersonalRoomSlotMarker => {
+        const group = new THREE.Group();
+        group.position.set(pos[0], pos[1], pos[2]);
+        group.visible = false;
+
+        const w = 0.40;
+        const h = 0.40;
+        const border = 0.022;
+
+        const padMat = new THREE.MeshBasicMaterial({
+          color: '#3B82F6',
+          transparent: true,
+          opacity: 0.14,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        const pad = new THREE.Mesh(new THREE.PlaneGeometry(w, h), padMat);
+        group.add(pad);
+
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: '#3B82F6',
+          transparent: true,
+          opacity: 0.65,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -3,
+          polygonOffsetUnits: -3,
+        });
+        const topEdge = new THREE.Mesh(new THREE.PlaneGeometry(w, border), ringMat);
+        topEdge.position.set(0, (h - border) / 2, 0.001);
+        group.add(topEdge);
+        const botEdge = new THREE.Mesh(new THREE.PlaneGeometry(w, border), ringMat);
+        botEdge.position.set(0, -(h - border) / 2, 0.001);
+        group.add(botEdge);
+        const leftEdge = new THREE.Mesh(new THREE.PlaneGeometry(border, h - border * 2), ringMat);
+        leftEdge.position.set(-(w - border) / 2, 0, 0.001);
+        group.add(leftEdge);
+        const rightEdge = new THREE.Mesh(new THREE.PlaneGeometry(border, h - border * 2), ringMat);
+        rightEdge.position.set((w - border) / 2, 0, 0.001);
+        group.add(rightEdge);
+
+        const hitbox = new THREE.Mesh(
+          new THREE.BoxGeometry(w + 0.04, h + 0.04, 0.14),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        hitbox.position.z = 0.06;
+        hitbox.userData = { editSlotId: slot, isMyEditSlot: true };
+        group.add(hitbox);
+
+        roomGroup.add(group);
+        return { slot, group, ringMat, padMat, hitbox };
+      };
+
       slotMarkers.push(
         createMatSlotMarker(),
         createCircularSlotMarker('lamp', 0.16, [-0.62, tabletopSurfaceY + 0.012, -1.16]),
         createCircularSlotMarker('leftProp', 0.15, [-0.50, tabletopSurfaceY + 0.012, -0.78]),
         createCircularSlotMarker('rightProp', 0.15, [0.34, tabletopSurfaceY + 0.012, -0.74]),
         createCircularSlotMarker('symbol', 0.17, [-0.26, tabletopSurfaceY + 0.012, -1.22]),
-        createCircularSlotMarker('backRight', 0.15, [0.36, tabletopSurfaceY + 0.012, -1.16])
+        createCircularSlotMarker('backRight', 0.15, [0.36, tabletopSurfaceY + 0.012, -1.16]),
+        createWallSlotMarker('wallLeft', [-0.68, 1.44, backFaceLocalZ + 0.022]),
+        createWallSlotMarker('wallRight', [0.68, 1.24, backFaceLocalZ + 0.022])
       );
     }
 
@@ -1834,7 +1902,7 @@ export function buildPersonalRoomsAnnex(params: {
       floorY: FLOOR_2_Y,
       isAlcove,
       worldCenter: new THREE.Vector3(roomCenterX, FLOOR_2_Y + 0.95, roomCenterZ - 0.10),
-      deskCenterWorld: new THREE.Vector3(roomCenterX, FLOOR_2_Y + 0.90, roomCenterZ - 0.82),
+      deskCenterWorld: new THREE.Vector3(roomCenterX, FLOOR_2_Y + 1.02, roomCenterZ - 0.86),
       seatWorldPos,
       standWorldPos,
       doorwayWorldPos,
@@ -1843,6 +1911,7 @@ export function buildPersonalRoomsAnnex(params: {
       roomGroup,
       chairGroup: chair,
       deskCustomGroup,
+      wallCustomGroup,
       deskLevelGroup,
       lampContainer,
       matHitboxGroup,
@@ -1860,6 +1929,9 @@ export function buildPersonalRoomsAnnex(params: {
       itemHitboxes: [],
       slotMarkers,
       currentSymbolOffsetY: 0,
+      backFaceLocalZ,
+      popInEntries: [],
+      lastSlotItems: {},
       lastSig: '',
       tabletopSurfaceY,
     };
@@ -1986,6 +2058,7 @@ export function updatePersonalRoomEditMarkers(
       );
     }
 
+    const isWall = marker.slot === 'wallLeft' || marker.slot === 'wallRight';
     const isSelected = selectedSlot === marker.slot;
     const isHovered = hoveredSlot === marker.slot;
     if (isSelected) {
@@ -1994,19 +2067,42 @@ export function updatePersonalRoomEditMarkers(
       marker.ringMat.opacity = 0.85 + 0.15 * pulse;
       marker.padMat.opacity = 0.24 + 0.12 * pulse;
       const s = 1.04 + 0.05 * pulse;
-      marker.group.scale.set(s, 1, s);
+      marker.group.scale.set(s, isWall ? s : 1, isWall ? 1 : s);
     } else if (isHovered) {
       marker.ringMat.color.set('#2563EB');
       marker.padMat.color.set('#60A5FA');
       marker.ringMat.opacity = 0.90;
       marker.padMat.opacity = 0.26;
-      marker.group.scale.set(1.03, 1, 1.03);
+      marker.group.scale.set(1.03, isWall ? 1.03 : 1, isWall ? 1 : 1.03);
     } else {
       marker.ringMat.color.set('#3B82F6');
       marker.padMat.color.set('#3B82F6');
       marker.ringMat.opacity = 0.48 + 0.22 * pulse;
       marker.padMat.opacity = 0.10 + 0.06 * pulse;
       marker.group.scale.set(1, 1, 1);
+    }
+  }
+}
+
+/**
+ * 新規配置・差し替え直後のアイテムを 0.84 -> 1.0 にポップイン補間する
+ */
+export function updatePersonalRoomPopIns(room: PersonalRoomRuntime, dt: number): void {
+  if (room.popInEntries.length === 0) return;
+  const duration = 0.28;
+  for (let i = room.popInEntries.length - 1; i >= 0; i -= 1) {
+    const entry = room.popInEntries[i];
+    entry.progress = Math.min(1, entry.progress + Math.max(0, dt) / duration);
+    const t = entry.progress;
+    // easeOutBack: subtle tactile bounce settling cleanly at 1.0
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    const eased = 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    const s = 0.84 + (1.0 - 0.84) * eased;
+    entry.object.scale.setScalar(s);
+    if (entry.progress >= 1) {
+      entry.object.scale.setScalar(1);
+      room.popInEntries.splice(i, 1);
     }
   }
 }
@@ -2028,6 +2124,8 @@ export function rebuildPersonalRoomCustomization(
   const eq = cfg?.equipped || {};
   const liveStatusSig = `${member?.status || 'idle'}:${member?.studySpot || 'communal'}:${member?.studyNote || ''}`;
   const sig = `${serializeDeskPublicConfig(cfg)}:${liveStatusSig}:${isDark ? 1 : 0}:${member?.displayName || room.displayName}`;
+  const hadPrevSig = room.lastSig !== '';
+  const prevSlotItems = room.lastSlotItems;
   if (sig === room.lastSig) return;
   room.lastSig = sig;
 
@@ -2035,6 +2133,11 @@ export function rebuildPersonalRoomCustomization(
     const ch = room.deskCustomGroup.children[0];
     disposeNonSharedObjectTree(ch);
     room.deskCustomGroup.remove(ch);
+  }
+  while (room.wallCustomGroup.children.length > 0) {
+    const ch = room.wallCustomGroup.children[0];
+    disposeNonSharedObjectTree(ch);
+    room.wallCustomGroup.remove(ch);
   }
   while (room.deskLevelGroup.children.length > 0) {
     const ch = room.deskLevelGroup.children[0];
@@ -2053,6 +2156,15 @@ export function rebuildPersonalRoomCustomization(
   }
   room.animatedDecorNodes = [];
   room.itemHitboxes = [];
+  room.popInEntries = [];
+
+  const maybePopIn = (slot: DeskSlotId, itemId: string | null | undefined, obj: THREE.Object3D) => {
+    if (!hadPrevSig || !itemId) return;
+    if (prevSlotItems[slot] !== itemId) {
+      obj.scale.setScalar(0.84);
+      room.popInEntries.push({ object: obj, progress: 0 });
+    }
+  };
 
   // ネームプレート更新
   drawRoomNameplate(
@@ -2124,6 +2236,7 @@ export function rebuildPersonalRoomCustomization(
   if (eq.lamp) {
     const lampHb = createItemHitbox(lampBuilt.group, eq.lamp, 'lamp', room, member);
     if (lampHb) room.itemHitboxes.push(lampHb);
+    maybePopIn('lamp', eq.lamp, lampBuilt.group);
   }
   room.lampContainer.add(lampBuilt.group);
   room.lampBulbMat.emissive.set(lampBuilt.lightColor);
@@ -2151,6 +2264,7 @@ export function rebuildPersonalRoomCustomization(
     const leftHb = createItemHitbox(leftBuilt.group, eq.leftProp, 'leftProp', room, member);
     if (leftHb) room.itemHitboxes.push(leftHb);
     leftBuilt.group.position.set(-0.50, room.tabletopSurfaceY, -0.78);
+    maybePopIn('leftProp', eq.leftProp, leftBuilt.group);
     room.deskCustomGroup.add(leftBuilt.group);
     room.animatedDecorNodes.push(...leftBuilt.animatedNodes);
   }
@@ -2161,6 +2275,7 @@ export function rebuildPersonalRoomCustomization(
     const rightHb = createItemHitbox(rightBuilt.group, eq.rightProp, 'rightProp', room, member);
     if (rightHb) room.itemHitboxes.push(rightHb);
     rightBuilt.group.position.set(0.34, room.tabletopSurfaceY, -0.74);
+    maybePopIn('rightProp', eq.rightProp, rightBuilt.group);
     room.deskCustomGroup.add(rightBuilt.group);
     room.animatedDecorNodes.push(...rightBuilt.animatedNodes);
   }
@@ -2175,6 +2290,7 @@ export function rebuildPersonalRoomCustomization(
       room.tabletopSurfaceY + upgrade.symbolOffsetY,
       upgrade.symbolOffsetY > 0 ? -1.26 : -1.22
     );
+    maybePopIn('symbol', eq.symbol, symBuilt.group);
     room.deskCustomGroup.add(symBuilt.group);
     room.animatedDecorNodes.push(...symBuilt.animatedNodes);
   }
@@ -2185,7 +2301,55 @@ export function rebuildPersonalRoomCustomization(
     const backRightHb = createItemHitbox(backRightBuilt.group, eq.backRight, 'backRight', room, member);
     if (backRightHb) room.itemHitboxes.push(backRightHb);
     backRightBuilt.group.position.set(0.36, room.tabletopSurfaceY, -1.16);
+    maybePopIn('backRight', eq.backRight, backRightBuilt.group);
     room.deskCustomGroup.add(backRightBuilt.group);
     room.animatedDecorNodes.push(...backRightBuilt.animatedNodes);
   }
+
+  // 8. 壁（左）
+  if (eq.wallLeft) {
+    const wallLeftBuilt = buildVoxelDeskItem(eq.wallLeft, unitBoxGeo, onAssetLoaded);
+    const wallLeftHb = createItemHitbox(
+      wallLeftBuilt.group,
+      eq.wallLeft,
+      'wallLeft',
+      room,
+      member,
+      { x: 0.36, y: 0.36, z: 0.14 }
+    );
+    if (wallLeftHb) room.itemHitboxes.push(wallLeftHb);
+    wallLeftBuilt.group.position.set(-0.68, 1.44, room.backFaceLocalZ + 0.024);
+    maybePopIn('wallLeft', eq.wallLeft, wallLeftBuilt.group);
+    room.wallCustomGroup.add(wallLeftBuilt.group);
+    room.animatedDecorNodes.push(...wallLeftBuilt.animatedNodes);
+  }
+
+  // 9. 壁（右）
+  if (eq.wallRight) {
+    const wallRightBuilt = buildVoxelDeskItem(eq.wallRight, unitBoxGeo, onAssetLoaded);
+    const wallRightHb = createItemHitbox(
+      wallRightBuilt.group,
+      eq.wallRight,
+      'wallRight',
+      room,
+      member,
+      { x: 0.36, y: 0.36, z: 0.14 }
+    );
+    if (wallRightHb) room.itemHitboxes.push(wallRightHb);
+    wallRightBuilt.group.position.set(0.68, 1.24, room.backFaceLocalZ + 0.024);
+    maybePopIn('wallRight', eq.wallRight, wallRightBuilt.group);
+    room.wallCustomGroup.add(wallRightBuilt.group);
+    room.animatedDecorNodes.push(...wallRightBuilt.animatedNodes);
+  }
+
+  room.lastSlotItems = {
+    mat: eq.mat || undefined,
+    lamp: eq.lamp || undefined,
+    leftProp: eq.leftProp || undefined,
+    rightProp: eq.rightProp || undefined,
+    symbol: eq.symbol || undefined,
+    backRight: eq.backRight || undefined,
+    wallLeft: eq.wallLeft || undefined,
+    wallRight: eq.wallRight || undefined,
+  };
 }
