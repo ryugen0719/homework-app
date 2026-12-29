@@ -8,9 +8,11 @@ import {
   ALL_CHEST_CATEGORIES,
   DESK_LEVEL_META,
   PROP_PLACEMENT_SLOTS,
+  WALL_PLACEMENT_SLOTS,
   getCategoryLabel,
   getDeskItemById,
   isPropPlacementSlot,
+  isWallPlacementSlot,
   type DeskChestCategory,
   type DeskRewardDelta,
   type DeskSlotId,
@@ -20,6 +22,8 @@ import { playAppSound } from '../sounds';
 const VoxelItemPreview = dynamic(() => import('./VoxelItemPreview'), { ssr: false });
 
 const SPOT_SHORT_LABELS: Record<DeskSlotId, string> = {
+  wallLeft: '壁・左',
+  wallRight: '壁・右',
   lamp: 'ライト',
   symbol: '奥中央',
   backRight: '右奥',
@@ -111,22 +115,22 @@ export default function DeskRewardModal({
       role="dialog"
       aria-modal="true"
       aria-label="新しいアイテムを獲得しました"
-      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-4 backdrop-blur-[3px]"
+      className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-sm rounded-3xl border border-line bg-card p-5 text-ink shadow-2xl space-y-4"
+        className="w-full max-w-sm rounded-3xl bg-card p-5 text-ink shadow-2xl space-y-4"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-2">
           <div>
-            <div className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 text-amber-700 dark:text-amber-300 px-2.5 py-0.5 text-[10.5px] font-extrabold mb-1">
+            <div className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 text-amber-700 dark:text-amber-300 px-2.5 py-0.5 text-[10.5px] font-bold mb-1">
               <Sparkles size={12} />
-              <span>{leveledUp ? `デスク Lv.${reward.newLevel} に成長！` : 'ご褒美ゲット！'}</span>
+              <span>{leveledUp ? `デスク Lv.${reward.newLevel} に成長` : 'アイテム獲得'}</span>
             </div>
-            <h3 className="m-0 text-base font-extrabold">
+            <h3 className="m-0 text-base font-bold">
               {leveledUp
-                ? `${DESK_LEVEL_META[reward.newLevel].name}にアップグレード！`
+                ? `${DESK_LEVEL_META[reward.newLevel].name}にアップグレード`
                 : '自習室アイテムを獲得しました'}
             </h3>
           </div>
@@ -134,7 +138,7 @@ export default function DeskRewardModal({
             type="button"
             onClick={onClose}
             aria-label="閉じる"
-            className="grid size-8 place-items-center rounded-xl bg-card-subtle text-muted hover:text-ink cursor-pointer shrink-0"
+            className="grid size-8 place-items-center rounded-full bg-card-subtle text-muted hover:text-ink cursor-pointer shrink-0"
           >
             <X size={15} />
           </button>
@@ -148,46 +152,56 @@ export default function DeskRewardModal({
 
         {/* 獲得済みアイテム一覧 */}
         {displayItemIds.length > 0 && (
-          <div className="space-y-2 max-h-48 overflow-y-auto">
+          <div className="space-y-2 max-h-52 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {displayItemIds.map((id) => {
               const def = getDeskItemById(id);
               if (!def) return null;
               const equippedSlot = equippedSlotByItem[def.id] ?? null;
-              const isProp = isPropPlacementSlot(def.slot);
+              const isWall = def.slot === 'wall' || isWallPlacementSlot(def.slot);
+              const isProp = !isWall && isPropPlacementSlot(def.slot);
+              const defaultSlot: DeskSlotId = isWall ? 'wallLeft' : def.slot;
+              const quickSlots = isWall ? WALL_PLACEMENT_SLOTS : PROP_PLACEMENT_SLOTS;
+
               return (
                 <div
                   key={id}
-                  className="rounded-2xl border border-line/70 bg-card-subtle/60 px-3 py-2 space-y-2"
+                  className="rounded-2xl bg-card-subtle/75 px-3 py-2.5 space-y-2"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="m-0 text-xs font-extrabold truncate">{def.name}</p>
+                      <p className="m-0 text-xs font-bold truncate">{def.name}</p>
                       <p className="m-0 text-[10px] text-muted truncate">
                         {getCategoryLabel(def.category)} ·{' '}
                         {def.rarity === 'milestone'
-                          ? 'マイルストーン解放'
+                          ? 'マイルストーン'
                           : def.rarity === 'special'
                             ? 'スペシャル'
                             : 'レア宝箱'}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      disabled={busy || Boolean(equippedSlot)}
-                      onClick={() => void handleEquipNow(def.slot, def.id)}
-                      className={`rounded-xl px-2.5 py-1 text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
-                        equippedSlot
-                          ? 'bg-emerald-600 text-white'
-                          : 'bg-[#536C80] hover:bg-[#465C6E] text-white'
-                      }`}
-                    >
-                      {equippedSlot ? `${SPOT_SHORT_LABELS[equippedSlot]}に装備済み` : 'すぐ飾る'}
-                    </button>
+                    {!(isWall || isProp) && (
+                      <button
+                        type="button"
+                        disabled={busy || Boolean(equippedSlot)}
+                        onClick={() => void handleEquipNow(defaultSlot, def.id)}
+                        className={`rounded-xl px-2.5 py-1 text-[11px] font-bold shrink-0 cursor-pointer transition-colors ${
+                          equippedSlot
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-[#3E5870] hover:bg-[#32485C] text-white'
+                        }`}
+                      >
+                        {equippedSlot ? `${SPOT_SHORT_LABELS[equippedSlot]}に配置` : 'すぐ飾る'}
+                      </button>
+                    )}
                   </div>
 
-                  {isProp && (
-                    <div className="grid grid-cols-4 gap-1" role="group" aria-label={`${def.name}の配置場所を選択`}>
-                      {PROP_PLACEMENT_SLOTS.map((spot) => {
+                  {(isWall || isProp) && (
+                    <div
+                      className={`grid gap-1.5 ${isWall ? 'grid-cols-2' : 'grid-cols-4'}`}
+                      role="group"
+                      aria-label={`${def.name}の配置場所を選択`}
+                    >
+                      {quickSlots.map((spot) => {
                         const active = equippedSlot === spot;
                         return (
                           <button
@@ -195,10 +209,10 @@ export default function DeskRewardModal({
                             type="button"
                             disabled={busy}
                             onClick={() => void handleEquipNow(spot, def.id)}
-                            className={`rounded-lg py-1 text-[10px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${
+                            className={`rounded-xl py-1.5 text-[10.5px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${
                               active
                                 ? 'bg-emerald-600 text-white'
-                                : 'bg-card border border-line text-muted hover:text-ink hover:border-line-strong'
+                                : 'bg-card text-muted hover:text-ink'
                             }`}
                           >
                             {SPOT_SHORT_LABELS[spot]}
@@ -219,11 +233,11 @@ export default function DeskRewardModal({
             {pendingChestEntries.map((entry) => (
               <div
                 key={entry.category}
-                className="flex items-center justify-between gap-2 rounded-2xl border border-amber-300 bg-amber-50/80 dark:border-amber-400/35 dark:bg-amber-500/12 px-3 py-2.5"
+                className="flex items-center justify-between gap-2 rounded-2xl bg-amber-500/[0.12] px-3 py-2.5"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <Gift size={16} className="text-amber-500 shrink-0" />
-                  <span className="text-xs font-extrabold truncate">
+                  <span className="text-xs font-bold truncate">
                     {getCategoryLabel(entry.category)}の宝箱 ×{entry.count}
                   </span>
                 </div>
@@ -231,9 +245,9 @@ export default function DeskRewardModal({
                   type="button"
                   disabled={busy}
                   onClick={() => void handleOpenChestNow(entry.category)}
-                  className="rounded-xl bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 text-[11px] font-extrabold cursor-pointer active:scale-95 transition-all shrink-0"
+                  className="rounded-xl bg-amber-500 hover:bg-amber-600 text-white px-3 py-1.5 text-[11px] font-bold cursor-pointer active:scale-95 transition-all shrink-0"
                 >
-                  今すぐ開ける！
+                  開ける
                 </button>
               </div>
             ))}
@@ -244,7 +258,7 @@ export default function DeskRewardModal({
           <button
             type="button"
             onClick={onClose}
-            className="flex-1 rounded-xl bg-card-subtle py-2 text-xs font-bold text-ink cursor-pointer"
+            className="flex-1 rounded-xl bg-card-subtle py-2 text-xs font-semibold text-ink cursor-pointer"
           >
             閉じる
           </button>
@@ -254,7 +268,7 @@ export default function DeskRewardModal({
               onClose();
               onGoToStudyRoom();
             }}
-            className="flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-[#536C80] hover:bg-[#465C6E] text-white py-2 text-xs font-extrabold cursor-pointer"
+            className="flex-1 inline-flex items-center justify-center gap-1 rounded-xl bg-[#3E5870] hover:bg-[#32485C] text-white py-2 text-xs font-bold cursor-pointer"
           >
             <span>自習室で見る</span>
             <ArrowRight size={13} />

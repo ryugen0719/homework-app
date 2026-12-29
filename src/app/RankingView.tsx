@@ -47,13 +47,14 @@ const RaceFullscreenOverlay = dynamic(() => import('../components/RaceFullscreen
 import type { StudyRoomEvent, StudyRoomMember } from '../components/study-room/types';
 import type { LibraryRaceBoardData } from '../components/study-room/textures';
 import type { VoxelAvatarConfig } from '../lib/avatar-config';
-import type {
-  DeskChestCategory,
-  DeskProgressView,
-  DeskPublicConfig,
-  DeskSlotId,
-  RoomStatusPresetId,
-  StudySpot,
+import {
+  DESK_SLOTS,
+  type DeskChestCategory,
+  type DeskProgressView,
+  type DeskPublicConfig,
+  type DeskSlotId,
+  type RoomStatusPresetId,
+  type StudySpot,
 } from '../lib/study-desk';
 import { playAppSound } from '../components/sounds';
 import { formatDuration } from '../lib/format-duration';
@@ -503,8 +504,8 @@ function RankingView({
         if (!prev) return prev;
         const nextEq = { ...prev.equipped };
         if (itemId) {
-          for (const key of Object.keys(nextEq) as DeskSlotId[]) {
-            if (nextEq[key] === itemId) delete nextEq[key];
+          for (const meta of DESK_SLOTS) {
+            if (nextEq[meta.id] === itemId) delete nextEq[meta.id];
           }
           nextEq[slot] = itemId;
         } else {

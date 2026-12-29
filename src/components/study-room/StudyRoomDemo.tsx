@@ -10,6 +10,7 @@ import type { LiveTimerState } from '../../hooks/useLiveTimer';
 import {
   ALL_SUBJECT_CATEGORY_IDS,
   DESK_ITEMS,
+  DESK_SLOTS,
   getChestItemsForCategory,
   getNextDeskLevelInfo,
   type DeskChestCategory,
@@ -70,6 +71,8 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
         rightProp: 'ma_right_calc',
         symbol: 'sp_armillary',
         backRight: 'ma_rare_cube',
+        wallLeft: 'ma_wall_clock',
+        wallRight: 'sp_wall_garland',
       },
     },
   },
@@ -220,6 +223,8 @@ export default function StudyRoomDemo() {
     rightProp: 'ma_right_calc',
     symbol: 'sp_armillary',
     backRight: 'ma_rare_cube',
+    wallLeft: 'ma_wall_clock',
+    wallRight: 'sp_wall_garland',
   });
   const [demoUnlocked, setDemoUnlocked] = useState<string[]>(() =>
     Array.from(
@@ -241,6 +246,19 @@ export default function StudyRoomDemo() {
             'ot_rare_blackcat',
             'en_rare_owl',
             'sp_aquarium',
+            'ma_wall_clock',
+            'sp_wall_garland',
+            'in_wall_neon',
+            'sp_wall_moonphase',
+            'jp_wall_kakejiku',
+            'ot_wall_wreath',
+            'hw_wall_succulent',
+            'sp_snowglobe',
+            'sp_musicbox',
+            'ma_rare_cradle',
+            'en_rare_vinyl',
+            'sc_rare_dna',
+            'ot_rare_candle',
           ])
       )
     )
@@ -297,12 +315,13 @@ export default function StudyRoomDemo() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (demoRaceOpen) setDemoRaceOpen(false);
+        else if (demoCustomizeOpen) setDemoCustomizeOpen(false);
         else setExpanded(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [expanded, demoRaceOpen]);
+  }, [expanded, demoRaceOpen, demoCustomizeOpen]);
 
   const members = useMemo<StudyRoomMember[]>(() => {
     return BASE_DEMO_MEMBERS.map((m) => {
@@ -661,8 +680,8 @@ export default function StudyRoomDemo() {
                 setDemoEquipped((prev) => {
                   const next = { ...prev };
                   if (itemId) {
-                    for (const key of Object.keys(next) as DeskSlotId[]) {
-                      if (next[key] === itemId) delete next[key];
+                    for (const meta of DESK_SLOTS) {
+                      if (next[meta.id] === itemId) delete next[meta.id];
                     }
                     next[slot] = itemId;
                   } else {
