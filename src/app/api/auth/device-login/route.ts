@@ -1,24 +1,24 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { buildAuthenticatedSessionPayload } from '../../../../lib/account-switcher-server';
 import {
+  buildAccountsVaultCookie,
   buildClearLegacyGateCookie,
   buildSessionCookie,
   createSessionToken,
+  readSavedAccountsFromRequest,
+  upsertSavedAccount,
 } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import {
   authenticateOrQuota,
   database,
-  DEFAULT_STUDENT_COLORS,
-  DEFAULT_STUDENT_ICONS,
-  MAX_MEMBERS_PER_GROUP,
   resolveUserGroupId,
 } from '../../../../lib/homework-server';
 import {
   checkRateLimit,
   describeDeviceFromUserAgent,
 } from '../../../../lib/login-rate-limit';
-import { isValidSchoolLevel } from '../../../../lib/subject-classifier';
 
 const DEVICE_CODE_TTL_MS = 3 * 60 * 1000; // 3 minutes
 
@@ -244,59 +244,39 @@ export async function POST(request: Request) {
       }
 
       const groupId = await resolveUserGroupId(db, outcome.accountId);
-      const [studentSnap, groupSnap, membersSnap, authUserSnap] = await Promise.all([
-        db.collection('students').doc(outcome.accountId).get(),
-        db.collection('groups').doc(groupId).get(),
-        db.collection('groups').doc(groupId).collection('members').get(),
-        db.collection('authUsers').doc(outcome.uid).get(),
-      ]);
-      const student = studentSnap.exists ? studentSnap.data() || {} : {};
-      const group = groupSnap.exists ? groupSnap.data() || {} : {};
-      const authUser = authUserSnap.exists ? authUserSnap.data() || {} : {};
-      const activeMembersCount = membersSnap.docs.filter((d) => d.data()?.status !== 'suspended').length;
-
       const token = createSessionToken({
         uid: outcome.uid,
         accountId: outcome.accountId,
         email: outcome.email,
         provider: 'device-code',
       });
+      const existingSaved = readSavedAccountsFromRequest(request);
+      const nextSaved = upsertSavedAccount(existingSaved, {
+        uid: outcome.uid,
+        accountId: outcome.accountId,
+        email: outcome.email,
+        provider: 'device-code',
+      });
+      const sessionPayload = await buildAuthenticatedSessionPayload(db, {
+        uid: outcome.uid,
+        accountId: outcome.accountId,
+        email: outcome.email,
+        provider: 'device-code',
+        groupId,
+        savedEntries: nextSaved,
+      });
 
       return jsonWithCookies(
         {
           status: 'approved',
-          session: {
-            authenticated: true,
-            user: {
-              uid: outcome.uid,
-              accountId: outcome.accountId,
-              email: outcome.email,
-              provider: 'device-code',
-              loginId: typeof student.loginId === 'string' ? student.loginId : null,
-              hasLoginPassword: Boolean(student.loginPasswordHash && student.loginPasswordSalt),
-              displayName: (student.displayName as string) || (student.name as string) || 'ユーザー',
-              color: (student.color as string) || DEFAULT_STUDENT_COLORS[0],
-              icon: (student.icon as string) || DEFAULT_STUDENT_ICONS[0],
-              avatarUrl: (student.avatarUrl as string) || '',
-              schoolLevel: isValidSchoolLevel(student.schoolLevel) ? student.schoolLevel : 'high_school',
-              onboardingCompleted: student.onboardingCompleted !== false,
-              linkedLegacy: Boolean(authUser.linkedLegacyStudentId),
-              rankingOptOut: Boolean(student.rankingOptOut),
-            },
-            group: {
-              id: groupId,
-              name: (group.name as string) || '自習室',
-              ownerId: (group.ownerId as string) || outcome.accountId,
-              isOwner: (group.ownerId as string) === outcome.accountId,
-              inviteCode: (group.inviteCode as string) || '',
-              inviteExpiresAt: (group.inviteExpiresAt as string) || null,
-              memberCount: activeMembersCount,
-              maxMembers: MAX_MEMBERS_PER_GROUP,
-            },
-          },
+          session: sessionPayload,
         },
         200,
-        [buildSessionCookie(token), buildClearLegacyGateCookie()]
+        [
+          buildSessionCookie(token),
+          buildAccountsVaultCookie(nextSaved),
+          buildClearLegacyGateCookie(),
+        ]
       );
     }
 

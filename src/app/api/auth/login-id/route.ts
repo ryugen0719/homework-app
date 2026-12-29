@@ -1,15 +1,16 @@
 import { NextResponse } from 'next/server';
+import { buildAuthenticatedSessionPayload } from '../../../../lib/account-switcher-server';
 import {
+  buildAccountsVaultCookie,
   buildClearLegacyGateCookie,
   buildSessionCookie,
   createSessionToken,
+  readSavedAccountsFromRequest,
+  upsertSavedAccount,
 } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import {
   database,
-  DEFAULT_STUDENT_COLORS,
-  DEFAULT_STUDENT_ICONS,
-  MAX_MEMBERS_PER_GROUP,
   resolveUserGroupId,
   verifyPassword,
 } from '../../../../lib/homework-server';
@@ -18,7 +19,6 @@ import {
   isValidLoginId,
   normalizeLoginId,
 } from '../../../../lib/login-rate-limit';
-import { isValidSchoolLevel } from '../../../../lib/subject-classifier';
 
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
@@ -123,15 +123,9 @@ export async function POST(request: Request) {
     }
 
     const groupId = await resolveUserGroupId(db, accountId);
-    const [groupSnap, membersSnap, authUserSnap] = await Promise.all([
-      db.collection('groups').doc(groupId).get(),
-      db.collection('groups').doc(groupId).collection('members').get(),
-      db.collection('authUsers').doc(uid).get(),
-    ]);
-    const group = groupSnap.exists ? groupSnap.data() || {} : {};
+    const authUserSnap = await db.collection('authUsers').doc(uid).get();
     const authUser = authUserSnap.exists ? authUserSnap.data() || {} : {};
     const email = (authUser.email as string) || (idData.email as string) || (student.email as string) || '';
-    const activeMembersCount = membersSnap.docs.filter((d) => d.data()?.status !== 'suspended').length;
 
     const sessionToken = createSessionToken({
       uid,
@@ -139,39 +133,30 @@ export async function POST(request: Request) {
       email,
       provider: 'login-id',
     });
+    const existingSaved = readSavedAccountsFromRequest(request);
+    const nextSaved = upsertSavedAccount(existingSaved, {
+      uid,
+      accountId,
+      email,
+      provider: 'login-id',
+    });
+    const payload = await buildAuthenticatedSessionPayload(db, {
+      uid,
+      accountId,
+      email,
+      provider: 'login-id',
+      groupId,
+      savedEntries: nextSaved,
+    });
 
     return jsonWithCookies(
-      {
-        authenticated: true,
-        user: {
-          uid,
-          accountId,
-          email,
-          provider: 'login-id',
-          loginId,
-          hasLoginPassword: true,
-          displayName: (student.displayName as string) || (student.name as string) || 'ユーザー',
-          color: (student.color as string) || DEFAULT_STUDENT_COLORS[0],
-          icon: (student.icon as string) || DEFAULT_STUDENT_ICONS[0],
-          avatarUrl: (student.avatarUrl as string) || '',
-          schoolLevel: isValidSchoolLevel(student.schoolLevel) ? student.schoolLevel : 'high_school',
-          onboardingCompleted: student.onboardingCompleted !== false,
-          linkedLegacy: Boolean(authUser.linkedLegacyStudentId),
-          rankingOptOut: Boolean(student.rankingOptOut),
-        },
-        group: {
-          id: groupId,
-          name: (group.name as string) || '自習室',
-          ownerId: (group.ownerId as string) || accountId,
-          isOwner: (group.ownerId as string) === accountId,
-          inviteCode: (group.inviteCode as string) || '',
-          inviteExpiresAt: (group.inviteExpiresAt as string) || null,
-          memberCount: activeMembersCount,
-          maxMembers: MAX_MEMBERS_PER_GROUP,
-        },
-      },
+      payload,
       200,
-      [buildSessionCookie(sessionToken), buildClearLegacyGateCookie()]
+      [
+        buildSessionCookie(sessionToken),
+        buildAccountsVaultCookie(nextSaved),
+        buildClearLegacyGateCookie(),
+      ]
     );
   } catch (error) {
     console.error('[api/auth/login-id] POST failed:', error);

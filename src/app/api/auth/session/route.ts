@@ -1,10 +1,19 @@
 import { NextResponse } from 'next/server';
 import {
+  buildAuthenticatedSessionPayload,
+  hydrateSavedAccounts,
+} from '../../../../lib/account-switcher-server';
+import {
+  buildAccountsVaultCookie,
+  buildClearAccountsVaultCookie,
   buildClearLegacyGateCookie,
   buildClearSessionCookie,
   buildSessionCookie,
   createSessionToken,
+  readSavedAccountsFromRequest,
   readSessionFromRequest,
+  removeSavedAccount,
+  upsertSavedAccount,
   verifyFirebaseIdToken,
 } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
@@ -25,7 +34,6 @@ import {
   invalidateRankingCache,
   invalidateUserGroupCache,
 } from '../../../../lib/server-cache';
-import { isValidSchoolLevel } from '../../../../lib/subject-classifier';
 
 function jsonWithCookies(data: unknown, status = 200, cookies: string[] = []) {
   const headers = new Headers({ 'Cache-Control': 'no-store' });
@@ -38,57 +46,6 @@ function jsonWithCookies(data: unknown, status = 200, cookies: string[] = []) {
 function normalizeInviteCode(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12);
-}
-
-async function buildSessionResponsePayload(
-  db: FirebaseFirestore.Firestore,
-  uid: string,
-  accountId: string,
-  email: string,
-  provider: string,
-  groupId: string
-) {
-  const [authUserSnap, studentSnap, groupSnap, membersSnap] = await Promise.all([
-    db.collection('authUsers').doc(uid).get(),
-    db.collection('students').doc(accountId).get(),
-    db.collection('groups').doc(groupId).get(),
-    db.collection('groups').doc(groupId).collection('members').get(),
-  ]);
-
-  const authUser = authUserSnap.exists ? authUserSnap.data() || {} : {};
-  const student = studentSnap.exists ? studentSnap.data() || {} : {};
-  const group = groupSnap.exists ? groupSnap.data() || {} : {};
-  const activeMembersCount = membersSnap.docs.filter((d) => d.data()?.status !== 'suspended').length;
-
-  return {
-    authenticated: true,
-    user: {
-      uid,
-      accountId,
-      email: (authUser.email as string) || email || '',
-      provider: (authUser.provider as string) || provider || 'unknown',
-      loginId: typeof student.loginId === 'string' && student.loginId ? student.loginId : null,
-      hasLoginPassword: Boolean(student.loginPasswordHash && student.loginPasswordSalt),
-      displayName: (student.displayName as string) || (student.name as string) || 'ユーザー',
-      color: (student.color as string) || DEFAULT_STUDENT_COLORS[0],
-      icon: (student.icon as string) || DEFAULT_STUDENT_ICONS[0],
-      avatarUrl: (student.avatarUrl as string) || '',
-      schoolLevel: isValidSchoolLevel(student.schoolLevel) ? student.schoolLevel : 'high_school',
-      onboardingCompleted: student.onboardingCompleted !== false,
-      linkedLegacy: Boolean(authUser.linkedLegacyStudentId),
-      rankingOptOut: Boolean(student.rankingOptOut),
-    },
-    group: {
-      id: groupId,
-      name: (group.name as string) || '自習室',
-      ownerId: (group.ownerId as string) || accountId,
-      isOwner: (group.ownerId as string) === accountId,
-      inviteCode: (group.inviteCode as string) || '',
-      inviteExpiresAt: (group.inviteExpiresAt as string) || null,
-      memberCount: activeMembersCount,
-      maxMembers: MAX_MEMBERS_PER_GROUP,
-    },
-  };
 }
 
 async function tryJoinByInviteCode(
@@ -175,27 +132,37 @@ async function tryJoinByInviteCode(
 }
 
 export async function GET(request: Request) {
+  const savedEntries = readSavedAccountsFromRequest(request);
   const { auth, quotaResponse } = await authenticateOrQuota(request);
   if (quotaResponse) return quotaResponse;
   if (!auth) {
-    return jsonWithCookies({ authenticated: false }, 200);
+    if (savedEntries.length > 0) {
+      try {
+        const db = database();
+        const accounts = await hydrateSavedAccounts(db, savedEntries, null);
+        return jsonWithCookies({ authenticated: false, accounts }, 200);
+      } catch (error) {
+        if (isFirestoreQuotaError(error)) return quotaExceededResponse();
+      }
+    }
+    return jsonWithCookies({ authenticated: false, accounts: [] }, 200);
   }
 
   try {
     const db = database();
     const session = readSessionFromRequest(request);
-    const payload = await buildSessionResponsePayload(
-      db,
-      auth.uid,
-      auth.studentId,
-      auth.email,
-      session?.provider || 'unknown',
-      auth.groupId
-    );
+    const payload = await buildAuthenticatedSessionPayload(db, {
+      uid: auth.uid,
+      accountId: auth.studentId,
+      email: auth.email,
+      provider: session?.provider || 'unknown',
+      groupId: auth.groupId,
+      savedEntries,
+    });
     return jsonWithCookies(payload, 200);
   } catch (error) {
     if (isFirestoreQuotaError(error)) return quotaExceededResponse();
-    return jsonWithCookies({ authenticated: false }, 200);
+    return jsonWithCookies({ authenticated: false, accounts: [] }, 200);
   }
 }
 
@@ -352,19 +319,30 @@ export async function POST(request: Request) {
       email: verified.email,
       provider: verified.provider,
     });
-    const payload = await buildSessionResponsePayload(
-      db,
-      verified.uid,
+    const existingSaved = readSavedAccountsFromRequest(request);
+    const nextSaved = upsertSavedAccount(existingSaved, {
+      uid: verified.uid,
       accountId,
-      verified.email,
-      verified.provider,
-      groupId
-    );
+      email: verified.email,
+      provider: verified.provider,
+    });
+    const payload = await buildAuthenticatedSessionPayload(db, {
+      uid: verified.uid,
+      accountId,
+      email: verified.email,
+      provider: verified.provider,
+      groupId,
+      savedEntries: nextSaved,
+    });
 
     return jsonWithCookies(
       { ...payload, ...(joinResult ? { joinResult } : {}) },
       200,
-      [buildSessionCookie(token), buildClearLegacyGateCookie()]
+      [
+        buildSessionCookie(token),
+        buildAccountsVaultCookie(nextSaved),
+        buildClearLegacyGateCookie(),
+      ]
     );
   } catch (error) {
     console.error('[api/auth/session] POST failed:', error);
@@ -375,11 +353,37 @@ export async function POST(request: Request) {
 
 export async function DELETE(request: Request) {
   const session = readSessionFromRequest(request);
+  const clearAll = new URL(request.url).searchParams.get('all') === '1';
   if (session) {
     invalidateAuthCache(session.uid);
   }
-  return jsonWithCookies({ ok: true }, 200, [
+
+  if (clearAll) {
+    return jsonWithCookies({ ok: true, accounts: [] }, 200, [
+      buildClearSessionCookie(),
+      buildClearAccountsVaultCookie(),
+      buildClearLegacyGateCookie(),
+    ]);
+  }
+
+  const existingSaved = readSavedAccountsFromRequest(request);
+  const nextSaved = session
+    ? removeSavedAccount(existingSaved, session.accountId)
+    : existingSaved;
+
+  let accounts: Awaited<ReturnType<typeof hydrateSavedAccounts>> = [];
+  if (nextSaved.length > 0) {
+    try {
+      const db = database();
+      accounts = await hydrateSavedAccounts(db, nextSaved, null);
+    } catch {
+      accounts = [];
+    }
+  }
+
+  return jsonWithCookies({ ok: true, accounts }, 200, [
     buildClearSessionCookie(),
+    buildAccountsVaultCookie(nextSaved),
     buildClearLegacyGateCookie(),
   ]);
 }

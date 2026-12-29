@@ -22,7 +22,9 @@ import {
   Sparkles,
   Sun,
   Users,
+  X,
 } from 'lucide-react';
+import StudentAvatar from '../components/StudentAvatar';
 import {
   checkEmailVerifiedAndGetToken,
   consumeGoogleRedirectIdToken,
@@ -67,6 +69,18 @@ export interface InvitePreview {
   expired?: boolean;
 }
 
+export interface SavedAccountSummary {
+  accountId: string;
+  displayName: string;
+  email: string;
+  loginId: string | null;
+  provider: string;
+  color: string;
+  icon: string;
+  avatarUrl: string;
+  isActive: boolean;
+}
+
 export interface SessionPayloadResponse {
   authenticated: boolean;
   joinResult?: 'joined' | 'needs_confirm' | 'skipped';
@@ -96,11 +110,14 @@ export interface SessionPayloadResponse {
     memberCount: number;
     maxMembers: number;
   };
+  accounts?: SavedAccountSummary[];
 }
 
 interface LoginViewProps {
   inviteCode?: string;
   invitePreview?: InvitePreview | null;
+  addAccountMode?: boolean;
+  savedAccounts?: SavedAccountSummary[];
   onAuthenticated: (data: SessionPayloadResponse) => void;
 }
 
@@ -146,7 +163,17 @@ function formatCountdown(expiresAt: string, nowMs: number): string {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
-export default function LoginView({ inviteCode, invitePreview, onAuthenticated }: LoginViewProps) {
+export default function LoginView({
+  inviteCode,
+  invitePreview,
+  addAccountMode = false,
+  savedAccounts: initialSavedAccounts,
+  onAuthenticated,
+}: LoginViewProps) {
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountSummary[]>(
+    initialSavedAccounts ?? []
+  );
+  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(null);
   const [screen, setScreen] = useState<AuthScreen>('main');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -594,12 +621,25 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                         ? 'メールを確認してください'
                         : screen === 'reset'
                           ? 'パスワードを再設定'
-                          : 'studynoteにログイン'}
+                          : addAccountMode
+                            ? '別のアカウントを追加'
+                            : 'studynoteにログイン'}
               </h2>
               {screen === 'main' && (
                 <p className="m-0 mt-1 text-sm text-muted">
-                  毎日の学習記録と、友達と集まる3D自習室
+                  {addAccountMode
+                    ? '現在のアカウントを保ったまま、切り替え用のアカウントを追加できます。'
+                    : '毎日の学習記録と、友達と集まる3D自習室'}
                 </p>
+              )}
+              {addAccountMode && screen === 'main' && (
+                <Link
+                  href="/"
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-card px-3.5 py-1.5 text-xs font-semibold text-muted shadow-xs transition hover:bg-card-subtle hover:text-ink"
+                >
+                  <ArrowLeft size={13} aria-hidden="true" />
+                  <span>元の画面に戻る</span>
+                </Link>
               )}
             </div>
 
@@ -639,6 +679,98 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                   <p className="m-0 text-muted">
                     現在 {invitePreview.memberCount} / {invitePreview.maxMembers} 人
                   </p>
+                </div>
+              </div>
+            )}
+
+            {/* Saved accounts quick-switch (borderless tonal list) */}
+            {!addAccountMode && screen === 'main' && savedAccounts.length > 0 && (
+              <div className="mb-4 rounded-[24px] bg-card-elevated p-4 shadow-[0_12px_36px_-22px_rgba(15,23,42,0.16)] sm:p-5">
+                <p className="m-0 mb-2.5 px-1 text-[11px] font-bold text-muted">
+                  この端末のアカウント
+                </p>
+                <div className="space-y-1.5">
+                  {savedAccounts.map((acc) => {
+                    const isSwitching = switchingAccountId === acc.accountId;
+                    return (
+                      <div
+                        key={acc.accountId}
+                        className="group flex items-center gap-1 rounded-2xl bg-card-subtle/60 p-1.5 transition hover:bg-card-subtle"
+                      >
+                        <button
+                          type="button"
+                          disabled={Boolean(switchingAccountId)}
+                          onClick={async () => {
+                            setError('');
+                            setSwitchingAccountId(acc.accountId);
+                            try {
+                              const res = await fetch('/api/auth/accounts', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ action: 'switch', accountId: acc.accountId }),
+                              });
+                              const data = (await res.json().catch(() => ({}))) as SessionPayloadResponse & { error?: string };
+                              if (!res.ok || !data.authenticated) {
+                                setError(data.error || '切り替えに失敗しました');
+                                if (Array.isArray(data.accounts)) setSavedAccounts(data.accounts);
+                                return;
+                              }
+                              onAuthenticated(data);
+                            } catch {
+                              setError('通信エラーが発生しました');
+                            } finally {
+                              setSwitchingAccountId(null);
+                            }
+                          }}
+                          className="flex flex-1 min-w-0 items-center gap-2.5 rounded-xl px-1.5 py-1 text-left cursor-pointer disabled:opacity-60"
+                        >
+                          <StudentAvatar
+                            avatarUrl={acc.avatarUrl}
+                            icon={acc.icon}
+                            color={acc.color}
+                            name={acc.displayName}
+                            size="sm"
+                            shape="circle"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="m-0 truncate text-xs font-bold text-ink">
+                              {acc.displayName}
+                            </p>
+                            <p className="m-0 truncate text-[11px] text-muted">
+                              {acc.loginId ? `@${acc.loginId}` : acc.email || '登録アカウント'}
+                            </p>
+                          </div>
+                          {isSwitching && (
+                            <LoaderCircle size={15} className="shrink-0 animate-spin text-primary" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(switchingAccountId)}
+                          onClick={async () => {
+                            try {
+                              const res = await fetch('/api/auth/accounts', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ action: 'remove', accountId: acc.accountId }),
+                              });
+                              const data = (await res.json().catch(() => ({}))) as { accounts?: SavedAccountSummary[] };
+                              if (res.ok && Array.isArray(data.accounts)) {
+                                setSavedAccounts(data.accounts);
+                              }
+                            } catch {
+                              // ignore
+                            }
+                          }}
+                          aria-label={`${acc.displayName}をこの端末から削除`}
+                          title="この端末から削除"
+                          className="grid size-7 shrink-0 place-items-center rounded-xl text-muted transition hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
+                        >
+                          <X size={13} />
+                        </button>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

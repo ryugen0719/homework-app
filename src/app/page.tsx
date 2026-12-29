@@ -101,7 +101,7 @@ const ImageCropModal = dynamic(() => import('../components/ImageCropModal'), { s
 const StudyComposerModal = dynamic(() => import('../components/StudyComposerModal'), { ssr: false });
 const ConfirmDialog = dynamic(() => import('../components/ConfirmDialog'), { ssr: false });
 
-import type { SessionPayloadResponse } from './LoginView';
+import type { SavedAccountSummary, SessionPayloadResponse } from './LoginView';
 import { signOutFirebase } from '../lib/firebase-client';
 
 type StudySession = { id: string; content: string; subject?: string; minutes?: number; evidencePath?: string; source?: 'manual' | 'live'; shareToBoard?: boolean; createdAt?: string; updatedAt?: string };
@@ -262,6 +262,8 @@ function EvidencePreview({
 export default function Home() {
   const [sessionUser, setSessionUser] = useState<SessionPayloadResponse['user'] | null>(null);
   const [sessionGroup, setSessionGroup] = useState<SessionPayloadResponse['group'] | null>(null);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountSummary[]>([]);
+  const [switchingAccountId, setSwitchingAccountId] = useState<string | null>(null);
   const [sessionState, setSessionState] = useState<'loading' | 'unauthenticated' | 'authenticated'>('loading');
   const [groupModalOpen, setGroupModalOpen] = useState(false);
 
@@ -270,6 +272,9 @@ export default function Home() {
   const authChecked = sessionState !== 'loading';
 
   const applySessionPayload = useCallback((data: SessionPayloadResponse) => {
+    if (Array.isArray(data.accounts)) {
+      setSavedAccounts(data.accounts);
+    }
     if (data.authenticated && data.user) {
       setSessionUser(data.user);
       setSessionGroup(data.group || null);
@@ -1711,6 +1716,105 @@ export default function Home() {
     }
   }
 
+  const resetPerAccountState = useCallback(() => {
+    setBaseEntries({});
+    setPendingOps([]);
+    setLoadedMonths({});
+    setDrafts({});
+    setHasLoadedAll(false);
+    setHasUnreadChat(false);
+    setHasUnreadBoard(false);
+    setProfileModalMode(null);
+    setGroupModalOpen(false);
+    setAccountMenuOpen(false);
+    lastUnreadCheckAtRef.current = 0;
+    lastBoardCheckAtRef.current = 0;
+    setActiveTab('timeline');
+  }, []);
+
+  // アカウントワンタップ切り替え
+  const handleSwitchAccount = async (targetAccountId: string) => {
+    if (switchingAccountId || targetAccountId === token) return;
+    if (live.myTimer) {
+      toast.error('タイマー計測中はアカウントを切り替えられません。先に終了またはキャンセルしてください。');
+      return;
+    }
+    setSwitchingAccountId(targetAccountId);
+    try {
+      const res = await fetch('/api/auth/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'switch', accountId: targetAccountId }),
+      });
+      const data = (await res.json().catch(() => ({ authenticated: false }))) as SessionPayloadResponse & {
+        error?: string;
+      };
+      if (!res.ok || !data.authenticated || !data.user) {
+        toast.error(data.error || 'アカウントの切り替えに失敗しました');
+        if (Array.isArray(data.accounts)) setSavedAccounts(data.accounts);
+        void refreshSession();
+        return;
+      }
+      resetPerAccountState();
+      setStudents([]);
+      applySessionPayload(data);
+      playAppSound('clasp');
+      notify(`${data.user.displayName} に切り替えました`);
+    } catch {
+      toast.error('通信エラーが発生しました');
+    } finally {
+      setSwitchingAccountId(null);
+    }
+  };
+
+  // この端末からアカウントを削除
+  const handleRemoveSavedAccount = async (targetAccountId: string) => {
+    if (switchingAccountId) return;
+    try {
+      const res = await fetch('/api/auth/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'remove', accountId: targetAccountId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        accounts?: SavedAccountSummary[];
+      };
+      if (res.ok && Array.isArray(data.accounts)) {
+        setSavedAccounts(data.accounts);
+        notify('この端末からアカウントを削除しました');
+      }
+    } catch {
+      toast.error('削除に失敗しました');
+    }
+  };
+
+  // 全アカウントからログアウト
+  const handleLogoutAll = () => {
+    if (live.myTimer) {
+      toast.error('タイマー計測中はログアウトできません。先に終了またはキャンセルしてください。');
+      return;
+    }
+    setConfirmDialog({
+      title: 'すべてのアカウントからログアウトしますか？',
+      description: 'この端末に保存されているすべてのアカウントのログイン状態を解除します。',
+      confirmLabel: 'すべてログアウト',
+      cancelLabel: 'キャンセル',
+      tone: 'danger',
+      icon: 'logout',
+      onConfirm: async () => {
+        await fetch('/api/auth/session?all=1', { method: 'DELETE' }).catch(() => undefined);
+        await signOutFirebase();
+        setSessionUser(null);
+        setSessionGroup(null);
+        setSavedAccounts([]);
+        setSessionState('unauthenticated');
+        resetPerAccountState();
+        setStudents([]);
+        notify('すべてのアカウントからログアウトしました');
+      },
+    });
+  };
+
   // ログアウト処理
   const handleLogout = () => {
     if (live.myTimer) {
@@ -1725,23 +1829,17 @@ export default function Home() {
       tone: 'primary',
       icon: 'logout',
       onConfirm: async () => {
-        await fetch('/api/auth/session', { method: 'DELETE' }).catch(() => undefined);
+        const res = await fetch('/api/auth/session', { method: 'DELETE' }).catch(() => null);
+        const data = (await res?.json().catch(() => null)) as { accounts?: SavedAccountSummary[] } | null;
         await signOutFirebase();
         setSessionUser(null);
         setSessionGroup(null);
+        if (data && Array.isArray(data.accounts)) {
+          setSavedAccounts(data.accounts);
+        }
         setSessionState('unauthenticated');
-        // キャッシュとステートを完全にリセット
-        setBaseEntries({});
-        setPendingOps([]);
-        setLoadedMonths({});
-        setDrafts({});
-        setHasLoadedAll(false);
+        resetPerAccountState();
         setStudents([]);
-        setHasUnreadChat(false);
-        setHasUnreadBoard(false);
-        lastUnreadCheckAtRef.current = 0;
-        lastBoardCheckAtRef.current = 0;
-        setActiveTab('timeline');
         notify('ログアウトしました');
       },
     });
@@ -1782,6 +1880,7 @@ export default function Home() {
   }
 
   const isStudyRoomTab = role !== '先生' && currentTab === 'ranking';
+  const otherAccounts = savedAccounts.filter((acc) => acc.accountId !== token);
 
   return (
     <div
@@ -1838,13 +1937,90 @@ export default function Home() {
               <div
                 role="menu"
                 aria-label="アカウントメニュー"
-                className="absolute right-0 top-full z-40 mt-2 w-56 overflow-hidden rounded-2xl border border-line bg-card-elevated p-1.5 shadow-xl"
+                className="absolute right-0 top-full z-40 mt-2 w-64 overflow-hidden rounded-2xl bg-card-elevated p-1.5 shadow-[0_18px_48px_-16px_rgba(15,23,42,0.28)]"
               >
-                <div className="border-b border-line/70 px-3 py-2">
-                  <p className="m-0 truncate text-xs font-bold text-ink">{currentStudent.displayName}</p>
-                  <p className="m-0 truncate text-[11px] text-muted">
-                    {sessionUser?.loginId ? `@${sessionUser.loginId}` : sessionUser?.email || ''}
-                  </p>
+                <div className="flex items-center gap-2.5 px-3 py-2.5">
+                  <StudentAvatar
+                    avatarUrl={currentStudent.avatarUrl}
+                    icon={currentStudent.icon}
+                    color={currentStudent.color}
+                    name={currentStudent.displayName}
+                    size="sm"
+                    shape="circle"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="m-0 truncate text-xs font-bold text-ink">{currentStudent.displayName}</p>
+                    <p className="m-0 truncate text-[11px] text-muted">
+                      {sessionUser?.loginId ? `@${sessionUser.loginId}` : sessionUser?.email || ''}
+                    </p>
+                  </div>
+                </div>
+
+                {/* アカウント切り替え */}
+                <div className="my-1 rounded-xl bg-card-subtle/60 p-1 space-y-0.5">
+                  {otherAccounts.map((acc) => {
+                    const isSwitching = switchingAccountId === acc.accountId;
+                    return (
+                      <div key={acc.accountId} className="group flex items-center gap-0.5 rounded-lg hover:bg-card-subtle transition">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          disabled={Boolean(switchingAccountId)}
+                          onClick={() => void handleSwitchAccount(acc.accountId)}
+                          className="flex flex-1 min-w-0 items-center gap-2 rounded-lg px-2 py-1.5 text-left cursor-pointer disabled:opacity-60"
+                        >
+                          <StudentAvatar
+                            avatarUrl={acc.avatarUrl}
+                            icon={acc.icon}
+                            color={acc.color}
+                            name={acc.displayName}
+                            size="xs"
+                            shape="circle"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p className="m-0 truncate text-[11.5px] font-bold text-ink leading-tight">
+                              {acc.displayName}
+                            </p>
+                            <p className="m-0 truncate text-[10px] text-muted leading-tight">
+                              {acc.loginId ? `@${acc.loginId}` : acc.email || ''}
+                            </p>
+                          </div>
+                          {isSwitching && (
+                            <LoaderCircle size={13} className="shrink-0 animate-spin text-primary" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(switchingAccountId)}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleRemoveSavedAccount(acc.accountId);
+                          }}
+                          aria-label={`${acc.displayName}をこの端末から削除`}
+                          title="この端末から削除"
+                          className="grid size-6 shrink-0 place-items-center rounded-md text-muted opacity-60 hover:opacity-100 hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer transition"
+                        >
+                          <X size={12} />
+                        </button>
+                      </div>
+                    );
+                  })}
+                  <Link
+                    href="/login?mode=add"
+                    role="menuitem"
+                    onClick={(e) => {
+                      if (live.myTimer) {
+                        e.preventDefault();
+                        toast.error('タイマー計測中はアカウントを追加できません。先に終了またはキャンセルしてください。');
+                        return;
+                      }
+                      setAccountMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-[11.5px] font-semibold text-primary-ink transition hover:bg-card-subtle"
+                  >
+                    <UserPlus size={14} className="shrink-0 text-primary" />
+                    <span>別のアカウントを追加</span>
+                  </Link>
                 </div>
 
                 <div className="py-1">
@@ -1890,7 +2066,7 @@ export default function Home() {
                   </button>
                 </div>
 
-                <div className="border-t border-line/70 pt-1">
+                <div className="pt-1 space-y-0.5">
                   <button
                     type="button"
                     role="menuitem"
@@ -1903,8 +2079,22 @@ export default function Home() {
                     <LogOut size={15} />
                     <span>ログアウト</span>
                   </button>
+                  {savedAccounts.length > 1 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setAccountMenuOpen(false);
+                        handleLogoutAll();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-1.5 text-left text-[11px] font-medium text-muted transition hover:bg-rose-500/10 hover:text-rose-600 cursor-pointer"
+                    >
+                      <LogOut size={13} />
+                      <span>すべてのアカウントからログアウト</span>
+                    </button>
+                  )}
                 </div>
-                <div className="flex items-center justify-center gap-2.5 border-t border-line/60 px-3 py-1.5 text-center">
+                <div className="flex items-center justify-center gap-2.5 px-3 py-1.5 text-center">
                   <Link
                     href="/about"
                     onClick={() => setAccountMenuOpen(false)}
