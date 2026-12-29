@@ -44,9 +44,6 @@ type DrawerTab = 'customize' | 'chests' | 'catalog';
 type CatalogFilter = 'all' | 'owned' | 'locked';
 type CatalogTypeFilter = 'all' | 'desk' | 'wall';
 
-const WALL_MAP_ROW: readonly DeskSlotId[] = ['wallLeft', 'wallRight'];
-const DESK_MAP_BACK_ROW: readonly DeskSlotId[] = ['lamp', 'symbol', 'backRight'];
-const DESK_MAP_FRONT_ROW: readonly DeskSlotId[] = ['leftProp', 'mat', 'rightProp'];
 const AUTO_SELECT_SLOT_ORDER: readonly DeskSlotId[] = [
   'leftProp',
   'rightProp',
@@ -289,81 +286,6 @@ export default function DeskCustomizeDrawer({
   const mutedText = isDark ? 'text-slate-400' : 'text-slate-500';
   const thumbStageBg = isDark ? 'bg-white/[0.05]' : 'bg-slate-900/[0.035]';
 
-  const renderMapSpot = (slotId: DeskSlotId, compact = false) => {
-    const active = selectedSlot === slotId;
-    const equippedId = progress?.equipped?.[slotId] ?? null;
-    const equippedItem = equippedId ? getDeskItemById(equippedId) : undefined;
-    const eqThumb = equippedId ? thumbs[equippedId] : undefined;
-    const slotLabel = getSpotShortLabel(slotId);
-
-    return (
-      <button
-        key={slotId}
-        type="button"
-        onClick={() => handleSelectSlot(slotId)}
-        aria-pressed={active}
-        aria-label={`${slotLabel}（${getDeskSlotMeta(slotId).label}）${equippedItem ? `: ${equippedItem.name}` : ': 空き'}`}
-        className={`w-full rounded-xl cursor-pointer transition-all text-center flex ${
-          compact
-            ? 'items-center gap-2 px-2.5 py-2'
-            : 'flex-col items-center justify-center gap-1 px-1.5 py-2 min-h-[60px]'
-        } ${
-          active
-            ? 'bg-[#3E5870] text-white shadow-[0_4px_14px_rgba(62,88,112,0.28)]'
-            : equippedItem
-              ? isDark
-                ? 'bg-white/[0.10] text-slate-100 hover:bg-white/[0.14]'
-                : 'bg-white text-slate-800 hover:bg-white shadow-[0_1px_4px_rgba(15,23,42,0.06)]'
-              : isDark
-                ? 'bg-white/[0.03] text-slate-400 hover:bg-white/[0.07]'
-                : 'bg-slate-900/[0.025] text-slate-500 hover:bg-slate-900/[0.05]'
-        }`}
-      >
-        <div
-          className={`shrink-0 rounded-lg flex items-center justify-center overflow-hidden ${
-            compact ? 'size-7' : 'size-6'
-          } ${
-            active
-              ? 'bg-white/15'
-              : isDark
-                ? 'bg-white/[0.06]'
-                : 'bg-slate-900/[0.04]'
-          }`}
-        >
-          {eqThumb ? (
-            <img
-              src={eqThumb}
-              alt=""
-              aria-hidden="true"
-              className="size-full object-contain p-0.5"
-            />
-          ) : equippedItem ? (
-            <span
-              className="size-2.5 rounded-sm"
-              style={{ backgroundColor: equippedItem.color }}
-            />
-          ) : (
-            <span className="text-[10px] opacity-45">+</span>
-          )}
-        </div>
-        <div className={compact ? 'min-w-0 text-left flex-1' : 'w-full min-w-0'}>
-          <div
-            className={`text-[9.5px] font-bold leading-none truncate ${
-              active ? 'text-white/80' : mutedText
-            }`}
-          >
-            {slotLabel}
-          </div>
-          {compact && (
-            <div className="mt-0.5 text-[10px] font-semibold leading-tight truncate">
-              {equippedItem ? equippedItem.name : '空き'}
-            </div>
-          )}
-        </div>
-      </button>
-    );
-  };
-
   const renderItemCard = (item: DeskItemDef, unlocked: boolean) => {
     const equippedInSlot = findEquippedSlotForItem(progress?.equipped, item.id);
     const equippedHere = equippedInSlot === selectedSlot;
@@ -591,10 +513,10 @@ export default function DeskCustomizeDrawer({
             </div>
           ) : tab === 'customize' ? (
             <>
-              {/* 8スロット配置マップ（壁2 + 机6） */}
-              <div className={`rounded-2xl p-2.5 space-y-1.5 ${tileBg}`}>
-                <div className="flex items-center justify-between gap-2 px-1 pb-0.5">
-                  <span className={`text-[10px] font-semibold ${mutedText}`}>
+              {/* コンパクト配置先ピル（サムネイルパレット廃止） */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <span className={`text-[10.5px] font-semibold ${mutedText}`}>
                     配置先 ·{' '}
                     <span className={isDark ? 'text-slate-100' : 'text-slate-800'}>
                       {selectedSlotLabel}
@@ -605,24 +527,43 @@ export default function DeskCustomizeDrawer({
                       type="button"
                       disabled={busy}
                       onClick={() => handlePlaceItem(selectedSlot, null)}
-                      className={`text-[10px] font-semibold cursor-pointer transition-opacity hover:opacity-100 opacity-70 disabled:opacity-35 ${mutedText}`}
+                      className={`text-[10.5px] font-semibold cursor-pointer transition-opacity hover:opacity-100 opacity-75 disabled:opacity-35 ${mutedText}`}
                     >
                       外す
                     </button>
                   )}
                 </div>
 
-                {/* 壁 Row (2列) */}
-                <div className="grid grid-cols-2 gap-1.5">
-                  {WALL_MAP_ROW.map((slotId) => renderMapSpot(slotId, true))}
-                </div>
-                {/* 机 奥 Row (3列) */}
-                <div className="grid grid-cols-3 gap-1.5">
-                  {DESK_MAP_BACK_ROW.map((slotId) => renderMapSpot(slotId))}
-                </div>
-                {/* 机 手前 Row (3列) */}
-                <div className="grid grid-cols-3 gap-1.5">
-                  {DESK_MAP_FRONT_ROW.map((slotId) => renderMapSpot(slotId))}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  {AUTO_SELECT_SLOT_ORDER.map((slotId) => {
+                    const active = selectedSlot === slotId;
+                    const hasItem = Boolean(progress?.equipped?.[slotId]);
+                    const slotLabel = getSpotShortLabel(slotId);
+                    return (
+                      <button
+                        key={slotId}
+                        type="button"
+                        onClick={() => handleSelectSlot(slotId)}
+                        aria-pressed={active}
+                        aria-label={`${slotLabel}（${getDeskSlotMeta(slotId).label}）`}
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                          active
+                            ? 'bg-[#3E5870] text-white'
+                            : `${tileBg} ${mutedText} ${tileHoverBg}`
+                        }`}
+                      >
+                        {hasItem && (
+                          <span
+                            aria-hidden="true"
+                            className={`size-1.5 rounded-full shrink-0 ${
+                              active ? 'bg-emerald-300' : 'bg-emerald-500'
+                            }`}
+                          />
+                        )}
+                        <span>{slotLabel}</span>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
