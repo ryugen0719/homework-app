@@ -559,6 +559,37 @@ export default function Home() {
     };
   }, [token]);
 
+  const resetAccountData = useCallback(() => {
+    setBaseEntries({});
+    setPendingOps([]);
+    pendingOpsRef.current = [];
+    setLoadedMonths({});
+    setDrafts({});
+    setHasLoadedAll(false);
+    setStudents([]);
+    setHasUnreadChat(false);
+    setHasUnreadBoard(false);
+    lastUnreadCheckAtRef.current = 0;
+    lastBoardCheckAtRef.current = 0;
+  }, []);
+
+  const prevTokenRef = useRef<string>('');
+  useEffect(() => {
+    if (!token) {
+      prevTokenRef.current = '';
+      return;
+    }
+    if (prevTokenRef.current && prevTokenRef.current !== token) {
+      const id = window.setTimeout(() => {
+        resetAccountData();
+      }, 0);
+      prevTokenRef.current = token;
+      return () => window.clearTimeout(id);
+    }
+    prevTokenRef.current = token;
+    return undefined;
+  }, [token, resetAccountData]);
+
   // 選択中の生徒オブジェクト
   const currentStudent = useMemo(() => {
     return students.find((s) => s.id === selectedStudentId) || (students[0] as StudentInfo | undefined);
@@ -2261,6 +2292,7 @@ export default function Home() {
       {/* タイムラインタブ（旧掲示板＋旧タイムライン統合・SNS風ストリーム） */}
       {currentTab === 'timeline' && (
         <BoardView
+          key={`${token}:${sessionGroup?.id || ''}`}
           token={token}
           today={today}
           currentStudent={currentStudent}
@@ -2293,6 +2325,7 @@ export default function Home() {
       {isStudyRoomTab && (
         <div className="relative flex-1 min-h-0 w-full">
           <RankingView
+            key={`${token}:${sessionGroup?.id || ''}`}
             token={token}
             role={role}
             currentStudentId={selectedStudentId}
@@ -2325,6 +2358,7 @@ export default function Home() {
       {/* 4. 統計タブ（生徒・先生共通） */}
       {currentTab === 'stats' && (
         <StatsView
+          key={token}
           entries={entries}
           today={today}
           customSubjects={customSubjects}
@@ -2339,6 +2373,7 @@ export default function Home() {
       {/* 5. チャットタブ（クラスチャット ＋ タイムライン通知） */}
       {currentTab === 'chat' && (
         <ChatView
+          key={`${token}:${sessionGroup?.id || ''}`}
           token={token}
           role={role}
           selectedStudentId={selectedStudentId}
@@ -2439,13 +2474,16 @@ export default function Home() {
           groupMemberCount={sessionGroup?.memberCount}
           groupMaxMembers={sessionGroup?.maxMembers}
           onOpenGroupManage={() => setGroupModalOpen(true)}
-          onLegacyMigrated={async () => {
-            setBaseEntries({});
-            setLoadedMonths({});
-            setHasLoadedAll(false);
+          onLegacyMigrated={async (info) => {
+            resetAccountData();
             await refreshSession();
             setProfileRefreshKey((k) => k + 1);
             setBoardRefreshKey((k) => k + 1);
+            const daysText =
+              typeof info?.restoredDaysCount === 'number' && info.restoredDaysCount > 0
+                ? `（記録 ${info.restoredDaysCount}日分）`
+                : '';
+            notify(`「${info?.displayName || 'アカウント'}」${daysText}を完全に復元しました`);
           }}
           onToggleTheme={toggleTheme}
           onToggleSound={toggleSound}
@@ -2516,11 +2554,22 @@ export default function Home() {
           initialDisplayName={sessionUser.displayName}
           initialColor={sessionUser.color}
           initialSchoolLevel={sessionUser.schoolLevel as SchoolLevel}
-          onCompleted={async () => {
+          onCompleted={async (result) => {
+            if (result?.migrated) {
+              resetAccountData();
+            }
             await refreshSession();
             setProfileRefreshKey((k) => k + 1);
             setBoardRefreshKey((k) => k + 1);
-            notify('設定を保存しました');
+            if (result?.migrated) {
+              const daysText =
+                typeof result.restoredDaysCount === 'number' && result.restoredDaysCount > 0
+                  ? `（記録 ${result.restoredDaysCount}日分）`
+                  : '';
+              notify(`「${result.displayName || 'アカウント'}」${daysText}を完全に復元しました`);
+            } else {
+              notify('設定を保存しました');
+            }
           }}
         />
       )}

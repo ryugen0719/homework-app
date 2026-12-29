@@ -110,30 +110,21 @@ function renderSpotIcon(spot: StudySpot, size = 14) {
   }
 }
 
-function StudyRoomStageSkeleton() {
-  return (
-    <div
-      aria-label="自習室を読み込み中"
-      className="h-full w-full flex items-center justify-center bg-[#ECF2F8] dark:bg-[#1F2B3F]"
-    >
-      <div className="flex flex-col items-center gap-2.5 opacity-80 animate-pulse">
-        <div className="h-16 w-28 rounded-2xl bg-slate-300/60 dark:bg-slate-600/50" />
-        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-          自習室を準備中…
-        </span>
-      </div>
-    </div>
-  );
-}
+import StudyRoomLoader from './StudyRoomLoader';
 
 const StudyRoom3D = dynamic(() => import('./StudyRoom3D'), {
   ssr: false,
-  loading: () => <StudyRoomStageSkeleton />,
+  loading: () => (
+    <StudyRoomLoader
+      label="3D自習室を構築しています"
+      sublabel="ジオラマ・照明をセットアップ中"
+    />
+  ),
 });
 
 const StudyRoom2D = dynamic(() => import('./StudyRoom2D'), {
   ssr: false,
-  loading: () => <StudyRoomStageSkeleton />,
+  loading: () => <StudyRoomLoader label="自習室を読み込んでいます" />,
 });
 
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; shortLabel: string }> = [

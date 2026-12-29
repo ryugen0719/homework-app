@@ -73,7 +73,7 @@ interface ProfileModalProps {
   groupMemberCount?: number;
   groupMaxMembers?: number;
   onOpenGroupManage?: () => void;
-  onLegacyMigrated?: () => Promise<void> | void;
+  onLegacyMigrated?: (info?: { displayName?: string; restoredDaysCount?: number }) => Promise<void> | void;
   onToggleTheme: () => void;
   onToggleSound: () => void;
   onSwitchAccount: () => void;
@@ -472,14 +472,20 @@ export default function ProfileModal({
           legacyPassword: legacyPassword.trim(),
         }),
       });
-      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      const json = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        displayName?: string;
+        restoredDaysCount?: number;
+      };
       if (!res.ok) {
         setError(json.error || '引き継ぎに失敗しました');
         return;
       }
       playAppSound('heart');
-      await onLegacyMigrated?.();
-      onUpdated({}, '以前のアカウントを引き継ぎました');
+      await onLegacyMigrated?.({
+        displayName: json.displayName,
+        restoredDaysCount: json.restoredDaysCount,
+      });
       onClose();
     } catch {
       setError('通信エラーが発生しました');

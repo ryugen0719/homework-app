@@ -21,12 +21,18 @@ const THEME_COLORS = [
   '#DB2777',
 ];
 
+interface OnboardingResult {
+  migrated?: boolean;
+  displayName?: string;
+  restoredDaysCount?: number;
+}
+
 interface OnboardingModalProps {
   open: boolean;
   initialDisplayName: string;
   initialColor: string;
   initialSchoolLevel: SchoolLevel;
-  onCompleted: () => Promise<void> | void;
+  onCompleted: (result?: OnboardingResult) => Promise<void> | void;
 }
 
 export default function OnboardingModal({
@@ -97,12 +103,20 @@ export default function OnboardingModal({
           legacyPassword: legacyPassword.trim(),
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as { error?: string };
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        displayName?: string;
+        restoredDaysCount?: number;
+      };
       if (!res.ok) {
         setError(data.error || '旧アカウントを引き継げませんでした。');
         return;
       }
-      await onCompleted();
+      await onCompleted({
+        migrated: true,
+        displayName: data.displayName,
+        restoredDaysCount: data.restoredDaysCount,
+      });
     } catch {
       setError('通信エラーが発生しました。');
     } finally {

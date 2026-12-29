@@ -438,51 +438,75 @@ export async function resolveUserGroupId(
     }
   }
 
-  // 2. Legacy fallback via teacherId
-  if (typeof sData.teacherId === 'string' && sData.teacherId) {
+  // 2. Legacy fallback via teacherId — pick best matching group instead of blind limit(1)
+  const effectiveTeacherId =
+    (typeof sData.teacherId === 'string' && sData.teacherId) ||
+    (studentId === 'default-student' ? 'default-teacher' : '');
+  if (effectiveTeacherId) {
     const legacyGroups = await db
       .collection('groups')
-      .where('teacherId', '==', sData.teacherId)
-      .limit(1)
+      .where('teacherId', '==', effectiveTeacherId)
       .get();
     if (!legacyGroups.empty) {
-      const legacyGroupDoc = legacyGroups.docs[0];
-      const legacyGroupId = legacyGroupDoc.id;
-      const legacyGroupData = legacyGroupDoc.data() || {};
-      const membersSnap = await legacyGroupDoc.ref.collection('members').get();
-      const myMemberSnap = membersSnap.docs.find((d) => d.id === studentId);
-      const now = new Date().toISOString();
+      const candidates = await Promise.all(
+        legacyGroups.docs.map(async (gDoc) => {
+          const membersSnap = await gDoc.ref.collection('members').get();
+          const activeMembers = membersSnap.docs.filter((d) => d.data()?.status !== 'suspended');
+          const myMemberSnap = membersSnap.docs.find((d) => d.id === studentId);
+          return {
+            doc: gDoc,
+            data: gDoc.data() || {},
+            membersSnap,
+            activeCount: activeMembers.length,
+            hasMe: Boolean(myMemberSnap),
+          };
+        })
+      );
 
-      if (!myMemberSnap && membersSnap.size < MAX_MEMBERS_PER_GROUP) {
-        await legacyGroupDoc.ref.collection('members').doc(studentId).set({
-          studentId,
-          role: !legacyGroupData.ownerId ? 'owner' : 'member',
-          displayName,
-          color,
-          icon,
-          ...(avatarUrl ? { avatarUrl } : {}),
-          status: 'active',
-          joinedAt: now,
-        });
-      }
+      // Prefer groups where this student is already a member (largest active count first),
+      // otherwise pick the largest non-full group.
+      const existingMemberGroups = candidates
+        .filter((c) => c.hasMe)
+        .sort((a, b) => b.activeCount - a.activeCount);
+      const joinableGroups = candidates
+        .filter((c) => !c.hasMe && c.activeCount < MAX_MEMBERS_PER_GROUP)
+        .sort((a, b) => b.activeCount - a.activeCount);
+      const chosen = existingMemberGroups[0] || joinableGroups[0];
 
-      const groupPatch: Record<string, unknown> = {};
-      if (!legacyGroupData.ownerId) {
-        const earliest = [...membersSnap.docs].sort((a, b) =>
-          String(a.data()?.joinedAt || '').localeCompare(String(b.data()?.joinedAt || ''))
-        )[0];
-        groupPatch.ownerId = earliest ? earliest.id : studentId;
-      }
-      if (!legacyGroupData.inviteCode) {
-        groupPatch.inviteCode = await generateUniqueInviteCode(db);
-        groupPatch.inviteExpiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
-      }
-      if (Object.keys(groupPatch).length > 0) {
-        groupPatch.updatedAt = now;
-        await legacyGroupDoc.ref.set(groupPatch, { merge: true });
-      }
+      if (chosen) {
+        const legacyGroupId = chosen.doc.id;
+        const legacyGroupData = chosen.data;
+        const now = new Date().toISOString();
 
-      if (myMemberSnap || membersSnap.size < MAX_MEMBERS_PER_GROUP) {
+        if (!chosen.hasMe) {
+          await chosen.doc.ref.collection('members').doc(studentId).set({
+            studentId,
+            role: !legacyGroupData.ownerId ? 'owner' : 'member',
+            displayName,
+            color,
+            icon,
+            ...(avatarUrl ? { avatarUrl } : {}),
+            status: 'active',
+            joinedAt: now,
+          });
+        }
+
+        const groupPatch: Record<string, unknown> = {};
+        if (!legacyGroupData.ownerId) {
+          const earliest = [...chosen.membersSnap.docs].sort((a, b) =>
+            String(a.data()?.joinedAt || '').localeCompare(String(b.data()?.joinedAt || ''))
+          )[0];
+          groupPatch.ownerId = earliest ? earliest.id : studentId;
+        }
+        if (!legacyGroupData.inviteCode) {
+          groupPatch.inviteCode = await generateUniqueInviteCode(db);
+          groupPatch.inviteExpiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
+        }
+        if (Object.keys(groupPatch).length > 0) {
+          groupPatch.updatedAt = now;
+          await chosen.doc.ref.set(groupPatch, { merge: true });
+        }
+
         await studentRef.set({ groupId: legacyGroupId, updatedAt: now }, { merge: true });
         setCachedUserGroupId(studentId, legacyGroupId);
         return legacyGroupId;

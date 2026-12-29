@@ -25,15 +25,16 @@ import {
   signInWithGoogle,
   signUpWithEmail,
 } from '../lib/firebase-client';
+import StudyRoomLoader from '../components/study-room/StudyRoomLoader';
 import type { StudyRoomMember } from '../components/study-room/types';
 
 const StudyRoom3D = dynamic(() => import('../components/study-room/StudyRoom3D'), {
   ssr: false,
   loading: () => (
-    <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#EAF2F8] via-[#F2F6F4] to-[#E9EFEA] text-xs font-medium text-slate-500">
-      <LoaderCircle size={16} className="mr-2 animate-spin" />
-      3D自習室を読み込んでいます...
-    </div>
+    <StudyRoomLoader
+      variant="preview"
+      label="3D自習室を読み込んでいます"
+    />
   ),
 });
 

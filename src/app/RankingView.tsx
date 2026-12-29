@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import StudentAvatar from '../components/StudentAvatar';
+import StudyRoomLoader from '../components/study-room/StudyRoomLoader';
 import CountUp from '../components/CountUp/CountUp';
 import GlideSelect from '../components/GlideSelect/GlideSelect';
 import StudyRoomSection from '../components/study-room/StudyRoomSection';
@@ -1003,12 +1004,10 @@ function RankingView({
 
   if (isInitialLoading) {
     return (
-      <div className="h-full w-full flex items-center justify-center bg-[#F2F6FB] dark:bg-[#131A24]" role="status" aria-label="自習室を読み込み中">
-        <div className="flex flex-col items-center gap-3 animate-pulse">
-          <div className="h-20 w-36 rounded-2xl bg-card-subtle border border-line/60" />
-          <span className="text-xs font-semibold text-muted">自習室を準備しています…</span>
-        </div>
-      </div>
+      <StudyRoomLoader
+        label="自習室を準備しています"
+        sublabel="メンバーとデスク配置を読み込み中"
+      />
     );
   }
 

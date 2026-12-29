@@ -77,11 +77,13 @@ export async function GET(request: Request) {
         history[doc.id] = sessionsFromDay(doc.data() || {});
       });
 
-      // default-student かつ空の場合は旧コレクションも参照
-      if (targetStudentId === 'default-student' && Object.keys(history).length === 0) {
+      // default-student は旧ルート days/ に残る過去分も常にマージ
+      if (targetStudentId === 'default-student') {
         const oldSnapshots = await db.collection('days').get();
         oldSnapshots.docs.forEach((doc) => {
-          history[doc.id] = sessionsFromDay(doc.data() || {});
+          if (!history[doc.id]) {
+            history[doc.id] = sessionsFromDay(doc.data() || {});
+          }
         });
       }
 
@@ -91,26 +93,42 @@ export async function GET(request: Request) {
 
     // 全件取得
     if (all === 'true') {
-      let snapshots = await studentDaysRef.get();
-      if (snapshots.empty && targetStudentId === 'default-student') {
-        snapshots = await db.collection('days').get();
+      const snapshots = await studentDaysRef.get();
+      const docMap = new Map<string, FirebaseFirestore.DocumentData>();
+      for (const snapshot of snapshots.docs) {
+        if (!validDate(snapshot.id)) continue;
+        docMap.set(snapshot.id, snapshot.data() || {});
       }
 
-      const entries = Object.fromEntries(snapshots.docs.flatMap((snapshot) => {
-        if (!validDate(snapshot.id)) return [];
-        const data = snapshot.data() || {};
-        const sessions = sessionsFromDay(data);
-        const rawReview = data.review && typeof data.review === 'object' ? data.review as Payload : {};
-        const review = typeof rawReview.comment === 'string'
-          && typeof rawReview.reviewedAt === 'string'
-          ? { comment: rawReview.comment, reviewedAt: rawReview.reviewedAt }
-          : undefined;
-        return [[snapshot.id, {
-          date: snapshot.id,
-          sessions,
-          ...(sessions.length && review ? { review } : {}),
-        }]];
-      }));
+      // default-student は旧ルート days/ に残る過去分も常にマージ
+      if (targetStudentId === 'default-student') {
+        const oldSnapshots = await db.collection('days').get();
+        for (const snapshot of oldSnapshots.docs) {
+          if (!validDate(snapshot.id)) continue;
+          if (!docMap.has(snapshot.id)) {
+            docMap.set(snapshot.id, snapshot.data() || {});
+          }
+        }
+      }
+
+      const entries = Object.fromEntries(
+        Array.from(docMap.entries()).map(([dateKey, data]) => {
+          const sessions = sessionsFromDay(data);
+          const rawReview = data.review && typeof data.review === 'object' ? (data.review as Payload) : {};
+          const review =
+            typeof rawReview.comment === 'string' && typeof rawReview.reviewedAt === 'string'
+              ? { comment: rawReview.comment, reviewedAt: rawReview.reviewedAt }
+              : undefined;
+          return [
+            dateKey,
+            {
+              date: dateKey,
+              sessions,
+              ...(sessions.length && review ? { review } : {}),
+            },
+          ];
+        })
+      );
       return NextResponse.json({ entries }, { headers: { 'Cache-Control': 'no-store' } });
     }
 

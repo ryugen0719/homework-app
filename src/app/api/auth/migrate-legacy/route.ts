@@ -10,6 +10,8 @@ import {
   database,
   removeMemberFromGroup,
   resolveUserGroupId,
+  sessionsFromDay,
+  validDate,
   verifyPassword,
 } from '../../../../lib/homework-server';
 import {
@@ -103,19 +105,56 @@ export async function POST(request: Request) {
 
     const legacyGroupId = await resolveUserGroupId(db, legacyId);
 
-    // Clean up empty temporary account stub if it has no study records
+    // Merge any study records created on the temporary UID account into the legacy account
     if (oldTempStudentId !== legacyId && oldTempStudentId === auth.uid) {
-      const tempDays = await db
+      const tempDaysSnap = await db
         .collection('students')
         .doc(oldTempStudentId)
         .collection('days')
-        .limit(1)
         .get();
-      if (tempDays.empty) {
-        if (oldTempGroupId && oldTempGroupId !== legacyGroupId) {
-          await removeMemberFromGroup(db, oldTempGroupId, oldTempStudentId);
+
+      for (const tempDayDoc of tempDaysSnap.docs) {
+        if (!validDate(tempDayDoc.id)) continue;
+        const tempSessions = sessionsFromDay(tempDayDoc.data() || {});
+        if (tempSessions.length > 0) {
+          const targetDayRef = db
+            .collection('students')
+            .doc(legacyId)
+            .collection('days')
+            .doc(tempDayDoc.id);
+          await db.runTransaction(async (tx) => {
+            const targetSnap = await tx.get(targetDayRef);
+            const existingSessions = sessionsFromDay(targetSnap.exists ? targetSnap.data() || {} : {});
+            const existingIds = new Set(existingSessions.map((s) => s.id));
+            const merged = [
+              ...existingSessions,
+              ...tempSessions.filter((s) => !existingIds.has(s.id)),
+            ];
+            tx.set(
+              targetDayRef,
+              { date: tempDayDoc.id, sessions: merged, updatedAt: now },
+              { merge: true }
+            );
+          });
         }
-        await db.collection('students').doc(oldTempStudentId).delete().catch(() => undefined);
+        await tempDayDoc.ref.delete().catch(() => undefined);
+      }
+
+      if (oldTempGroupId && oldTempGroupId !== legacyGroupId) {
+        await removeMemberFromGroup(db, oldTempGroupId, oldTempStudentId);
+      }
+      await db.collection('students').doc(oldTempStudentId).delete().catch(() => undefined);
+    }
+
+    // Count total restored days (including root days/ for default-student)
+    const legacyDaysSnap = await db.collection('students').doc(legacyId).collection('days').get();
+    const restoredDayIds = new Set<string>(
+      legacyDaysSnap.docs.filter((d) => validDate(d.id)).map((d) => d.id)
+    );
+    if (legacyId === 'default-student') {
+      const rootDaysSnap = await db.collection('days').get();
+      for (const d of rootDaysSnap.docs) {
+        if (validDate(d.id)) restoredDayIds.add(d.id);
       }
     }
 
@@ -137,7 +176,13 @@ export async function POST(request: Request) {
     });
 
     return respond(
-      { ok: true, accountId: legacyId, groupId: legacyGroupId },
+      {
+        ok: true,
+        accountId: legacyId,
+        groupId: legacyGroupId,
+        displayName: (legacyData.displayName as string) || (legacyData.name as string) || 'ユーザー',
+        restoredDaysCount: restoredDayIds.size,
+      },
       200,
       [buildSessionCookie(refreshedToken)]
     );

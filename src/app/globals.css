@@ -981,3 +981,91 @@ html[data-theme="dark"] .bg-danger {
     scroll-behavior: auto !important;
   }
 }
+
+
+/* Architectural Study Room Isometric Diorama Loader */
+@keyframes sr-block-rise {
+  0%, 6% {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  22%, 78% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  94%, 100% {
+    opacity: 0.25;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes sr-lamp-bob {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes sr-shadow-breathe {
+  0%, 100% {
+    transform: scaleX(0.94);
+    opacity: 0.7;
+  }
+  50% {
+    transform: scaleX(1.03);
+    opacity: 1;
+  }
+}
+
+@keyframes sr-bar-indeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.sr-layer {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sr-block-rise 2.8s cubic-bezier(0.22, 1, 0.36, 1) infinite both;
+}
+.sr-layer-1 { animation-delay: 0s; }
+.sr-layer-2 { animation-delay: 0.14s; }
+.sr-layer-3 { animation-delay: 0.28s; }
+.sr-layer-4 { animation-delay: 0.42s; }
+.sr-layer-5 { animation-delay: 0.56s; }
+
+.sr-lamp-float {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sr-lamp-bob 2.2s ease-in-out infinite;
+}
+
+.sr-shadow-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sr-shadow-breathe 2.8s ease-in-out infinite;
+}
+
+.sr-progress-slide {
+  animation: sr-bar-indeterminate 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sr-layer,
+  .sr-lamp-float,
+  .sr-shadow-pulse,
+  .sr-progress-slide {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+  .sr-progress-slide {
+    width: 100%;
+    opacity: 0.65;
+  }
+}

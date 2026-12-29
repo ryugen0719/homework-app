@@ -279,7 +279,7 @@ export async function GET(request: NextRequest) {
             history[dayDoc.id] = sessionsFromDay(dayDoc.data() || {});
           }
 
-          if (member.studentId === 'default-student' && Object.keys(history).length === 0) {
+          if (member.studentId === 'default-student') {
             const oldDaysQuery =
               period === 'all'
                 ? db.collection('days')
@@ -289,7 +289,9 @@ export async function GET(request: NextRequest) {
                     .where(FieldPath.documentId(), '<=', historyEndDate);
             const oldDaysSnapshot = await oldDaysQuery.get();
             for (const dayDoc of oldDaysSnapshot.docs) {
-              history[dayDoc.id] = sessionsFromDay(dayDoc.data() || {});
+              if (!history[dayDoc.id]) {
+                history[dayDoc.id] = sessionsFromDay(dayDoc.data() || {});
+              }
             }
           }
 
