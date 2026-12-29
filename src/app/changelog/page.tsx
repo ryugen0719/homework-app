@@ -157,7 +157,13 @@ export default function ChangelogPage() {
           ))}
         </section>
 
-        <footer className="mt-12 text-center text-xs text-muted">
+        <footer className="mt-12 flex flex-wrap items-center justify-center gap-4 text-xs text-muted">
+          <Link href="/about" className="hover:text-ink hover:underline">
+            アプリ紹介
+          </Link>
+          <Link href="/demo" className="hover:text-ink hover:underline">
+            デモを体験
+          </Link>
           <Link href="/" className="font-semibold text-primary hover:underline">
             宿題ノートへ戻る
           </Link>

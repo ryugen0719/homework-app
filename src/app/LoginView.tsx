@@ -899,8 +899,16 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
         </div>
       </main>
 
-      {/* Calm footer with Version & Changelog link */}
-      <footer className="pb-6 pt-2 text-center text-[11px] text-muted">
+      {/* Calm footer with showcase, demo, and version links */}
+      <footer className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pb-6 pt-2 text-center text-[11px] text-muted">
+        <Link href="/about" className="hover:text-ink hover:underline">
+          アプリ紹介
+        </Link>
+        <span aria-hidden="true">·</span>
+        <Link href="/demo" className="hover:text-ink hover:underline">
+          デモを体験
+        </Link>
+        <span aria-hidden="true">·</span>
         <Link href="/changelog" className="hover:text-ink hover:underline">
           宿題ノート v{APP_VERSION} · 更新情報
         </Link>
