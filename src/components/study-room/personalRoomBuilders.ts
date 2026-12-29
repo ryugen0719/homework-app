@@ -490,7 +490,8 @@ export function buildPersonalRoomsAnnex(params: {
   annexGroup.add(doorFrameBack);
 
   const doorPivot = new THREE.Group();
-  doorPivot.position.set(doorWorldX - doorW / 2, 0.01, coreZEnd + 0.055);
+  // フレーム前面 (-0.400) より +2mm 手前から扉面を配置してめり込み・Z-fightingゼロ
+  doorPivot.position.set(doorWorldX - doorW / 2, 0.01, coreZEnd + 0.072);
   const doorLeaf = new THREE.Mesh(
     new THREE.BoxGeometry(doorW - 0.02, doorH - 0.02, 0.04),
     new THREE.MeshStandardMaterial({ color: '#586A7A', roughness: 0.64 })

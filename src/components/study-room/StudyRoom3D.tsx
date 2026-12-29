@@ -1023,18 +1023,19 @@ export default function StudyRoom3D({
     addLeftWallPanel(winW, winBottom, winCenterZ, winBottom / 2);
     addLeftWallPanel(winW, wallH - winTop, winCenterZ, (winTop + wallH) / 2);
 
-    // 縦マリオン2本（開口高さ -0.004m で上下枠と重複ゼロ）
+    // 縦マリオン2本（窓台天面 winBottom+0.052 〜 窓上枠の間に厳密配置し重複ゼロ）
+    const mullionH = winH - 0.058;
     for (const mzOff of [-winW / 6, winW / 6]) {
       const mullion = new THREE.Mesh(
-        new THREE.BoxGeometry(0.06, winH - 0.004, 0.055),
+        new THREE.BoxGeometry(0.06, mullionH, 0.055),
         leftTrimMat
       );
-      mullion.position.set(0.01, winY, winCenterZ + mzOff - mainCenterZ);
+      mullion.position.set(0.01, winBottom + 0.056 + mullionH / 2, winCenterZ + mzOff - mainCenterZ);
       mullion.castShadow = true;
       leftWallGroup.add(mullion);
     }
 
-    // 窓下の明るいバーチ材ウィンドウシル
+    // 窓下の明るいバーチ材ウィンドウシル（winBottom上端に接地し共面Z-fightingゼロ）
     const winSillMat = registerFadeMat(
       leftWallFadeMats,
       new THREE.MeshStandardMaterial({
@@ -1046,10 +1047,10 @@ export default function StudyRoom3D({
       })
     );
     const wfBot = new THREE.Mesh(
-      new THREE.BoxGeometry(wallThick + 0.14, 0.055, winW + 0.12),
+      new THREE.BoxGeometry(wallThick + 0.14, 0.052, winW + 0.02),
       winSillMat
     );
-    wfBot.position.set(0.06, winBottom - 0.028, winCenterZ - mainCenterZ);
+    wfBot.position.set(0.06, winBottom + 0.028, winCenterZ - mainCenterZ);
     wfBot.receiveShadow = true;
     leftWallGroup.add(wfBot);
 
@@ -2036,18 +2037,18 @@ export default function StudyRoom3D({
     loungeGroup.position.set(lounge.centerX, deckH, lounge.centerZ);
     roomGroup.add(loungeGroup);
 
-    // L字ソファ背面翼（z = -0.52, x ∈ [-0.55, +1.05]）
-    const backWingBase = new THREE.Mesh(createSoftBoxGeometry(1.60, 0.24, 0.56, 0.024), sofaMat);
-    backWingBase.position.set(0.25, 0.12, -0.52);
+    // L字ソファ背面翼（左翼 x=-0.60 へ隙間ゼロ・重複ゼロで接続：x ∈ [-0.60, +1.05], z ∈ [-0.80, -0.24]）
+    const backWingBase = new THREE.Mesh(createSoftBoxGeometry(1.65, 0.24, 0.56, 0.024), sofaMat);
+    backWingBase.position.set(0.225, 0.12, -0.52);
     backWingBase.castShadow = true;
     backWingBase.receiveShadow = true;
     loungeGroup.add(backWingBase);
-    const backWingRest = new THREE.Mesh(createSoftBoxGeometry(1.60, 0.44, 0.14, 0.024), sofaMat);
-    backWingRest.position.set(0.25, 0.36, -0.74);
+    const backWingRest = new THREE.Mesh(createSoftBoxGeometry(1.65, 0.44, 0.14, 0.024), sofaMat);
+    backWingRest.position.set(0.225, 0.36, -0.74);
     backWingRest.castShadow = true;
     loungeGroup.add(backWingRest);
-    const backWingCushion = new THREE.Mesh(createSoftBoxGeometry(1.52, 0.10, 0.42, 0.026), sofaCushionMat);
-    backWingCushion.position.set(0.25, 0.295, -0.46);
+    const backWingCushion = new THREE.Mesh(createSoftBoxGeometry(1.59, 0.10, 0.42, 0.026), sofaCushionMat);
+    backWingCushion.position.set(0.205, 0.295, -0.46);
     backWingCushion.castShadow = true;
     loungeGroup.add(backWingCushion);
 
