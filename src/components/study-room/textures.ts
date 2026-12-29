@@ -1491,3 +1491,135 @@ export function getDeskMatTexture(
   deskMatTexCache.set(key, tex);
   return tex;
 }
+
+/**
+ * PBR木目ラフネスマップ（ニス仕上げの北欧バーチ板面＝艶やか、板目・継ぎ目＝マット）
+ */
+export function createWoodRoughnessTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = 'rgb(118,118,118)';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const strips = 8;
+    const stripH = 256 / strips;
+    for (let i = 0; i < strips; i += 1) {
+      const y = i * stripH;
+      const baseV = 104 + ((i * 13) % 28);
+      ctx.fillStyle = `rgb(${baseV},${baseV},${baseV})`;
+      ctx.fillRect(0, y, 256, stripH);
+
+      for (let g = 0; g < 6; g += 1) {
+        const gy = y + ((g + 0.5) / 6) * stripH;
+        const val = 92 + ((i * 17 + g * 23) % 56);
+        ctx.strokeStyle = `rgb(${val},${val},${val})`;
+        ctx.lineWidth = g % 2 === 0 ? 1.5 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        for (let x = 24; x <= 256; x += 24) {
+          ctx.lineTo(x, gy + Math.sin(x * 0.03 + i * 1.7 + g * 0.9) * 1.4);
+        }
+        ctx.stroke();
+      }
+      ctx.fillStyle = 'rgb(212,212,212)';
+      ctx.fillRect(0, y + stripH - 2, 256, 2);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+/**
+ * PBRフローリング・ラフネスマップ（ワックス掛けアッシュ床＝穏やかな艶、目地＝マット）
+ */
+export function createFloorRoughnessTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = 'rgb(138,138,138)';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const plankH = 32;
+    for (let y = 0; y < 256; y += plankH) {
+      const idx = y / plankH;
+      const v = 114 + ((idx * 19) % 42);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(0, y, 256, plankH);
+
+      ctx.fillStyle = 'rgb(222,222,222)';
+      ctx.fillRect(0, y, 256, 1.5);
+
+      const joint = ((idx * 97) % 180) + 32;
+      ctx.fillRect(joint, y, 1.5, plankH);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 3);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+/**
+ * 建築模型台座フロントの真鍮製スケールプレート（SCALE 1:24 · STUDY ROOM）
+ */
+export function createDioramaPlaqueTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 512, 96);
+    grad.addColorStop(0, '#D8B76D');
+    grad.addColorStop(0.45, '#EED697');
+    grad.addColorStop(0.55, '#CFA654');
+    grad.addColorStop(1, '#E2C37B');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 512, 96);
+
+    ctx.fillStyle = 'rgba(255,255,255,0.12)';
+    for (let y = 0; y < 96; y += 3) {
+      if (y % 6 === 0) ctx.fillRect(0, y, 512, 1);
+    }
+
+    ctx.strokeStyle = 'rgba(66, 46, 18, 0.38)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(10, 10, 492, 76);
+
+    for (const [rx, ry] of [
+      [26, 26],
+      [486, 26],
+      [26, 70],
+      [486, 70],
+    ]) {
+      ctx.fillStyle = 'rgba(84, 58, 22, 0.65)';
+      ctx.beginPath();
+      ctx.arc(rx, ry, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 245, 200, 0.7)';
+      ctx.beginPath();
+      ctx.arc(rx - 1.5, ry - 1.5, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#332411';
+    ctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('SCALE 1:24  ·  STUDY ROOM', 256, 49);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}

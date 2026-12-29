@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { Coffee } from 'lucide-react';
 import StudentAvatar from '../StudentAvatar';
 import { formatTimerClock } from '../../hooks/useLiveTimer';
 import { serializeAvatarConfig } from '../../lib/avatar-config';
@@ -47,7 +48,9 @@ import {
   createBirchWoodTexture,
   createClockFaceTexture,
   createContactShadowTexture,
+  createDioramaPlaqueTexture,
   createFabricBumpTexture,
+  createFloorRoughnessTexture,
   createFloorTexture,
   createLibraryBulletinTexture,
   createNotebookPageTexture,
@@ -59,6 +62,7 @@ import {
   createSunbeamTexture,
   createWoodBumpTexture,
   createWoodDeckTexture,
+  createWoodRoughnessTexture,
   updateLibraryBulletinTexture,
   updateRaceBoardTexture,
   type LibraryBulletinData,
@@ -853,7 +857,7 @@ export default function StudyRoom3D({
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envRenderTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
     scene.environment = envRenderTarget.texture;
-    scene.environmentIntensity = initPreset.isDarkSurface ? 0.15 : 0.26;
+    scene.environmentIntensity = initPreset.isDarkSurface ? 0.30 : 0.54;
 
     const canvas = renderer.domElement;
     canvas.style.display = 'block';
@@ -867,11 +871,14 @@ export default function StudyRoom3D({
 
     // 動的テクスチャ群（アンマウント時に一括破棄）
     const floorTex = createFloorTexture();
+    const floorRoughnessTex = createFloorRoughnessTexture();
     const birchTex = createBirchWoodTexture();
+    const woodRoughnessTex = createWoodRoughnessTexture();
     const woodDeckTex = createWoodDeckTexture();
     const woodBumpTex = createWoodBumpTexture();
     const plasterBumpTex = createPlasterBumpTexture();
     const fabricBumpTex = createFabricBumpTexture();
+    const dioramaPlaqueTex = createDioramaPlaqueTexture();
     const rugTex = createRugTexture();
     const notebookTex = createNotebookPageTexture();
     const clockFaceTex = createClockFaceTexture();
@@ -921,11 +928,14 @@ export default function StudyRoom3D({
 
     const texturesToDispose = [
       floorTex,
+      floorRoughnessTex,
       birchTex,
+      woodRoughnessTex,
       woodDeckTex,
       woodBumpTex,
       plasterBumpTex,
       fabricBumpTex,
+      dioramaPlaqueTex,
       rugTex,
       notebookTex,
       clockFaceTex,
@@ -981,6 +991,14 @@ export default function StudyRoom3D({
     fillLight.position.set(-9, 6.5, -5);
     fillLight.castShadow = false;
     scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(
+      initPreset.isDarkSurface ? '#BBD2F2' : '#FFEAD4',
+      initPreset.isDarkSurface ? 0.28 : 0.44
+    );
+    rimLight.position.set(11, 9.5, -10);
+    rimLight.castShadow = false;
+    scene.add(rimLight);
 
     const roomGroup = new THREE.Group();
     scene.add(roomGroup);
@@ -1050,14 +1068,17 @@ export default function StudyRoom3D({
       return mat;
     };
 
-    // 共通PBRマテリアル（Wood / Concrete / Metal / Fabric）
-    const floorTopMat = new THREE.MeshStandardMaterial({
+    // 共通PBRマテリアル（Wood / Concrete / Metal / Fabric / Ceramic）
+    const floorTopMat = new THREE.MeshPhysicalMaterial({
       color: initPreset.floorTop,
       map: floorTex,
-      bumpMap: plasterBumpTex,
-      bumpScale: 0.009,
-      roughness: 0.86,
+      bumpMap: woodBumpTex,
+      bumpScale: 0.014,
+      roughnessMap: floorRoughnessTex,
+      roughness: 0.78,
       metalness: 0,
+      clearcoat: 0.20,
+      clearcoatRoughness: 0.40,
     });
     const floorEdgeMat = new THREE.MeshStandardMaterial({
       color: initPreset.floorEdge,
@@ -1083,24 +1104,28 @@ export default function StudyRoom3D({
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    // After School Library マット・ソフトローポリ統一マテリアル
-    const tableTopMat = new THREE.MeshStandardMaterial({
+    // After School Library PBR マテリアル統一
+    const tableTopMat = new THREE.MeshPhysicalMaterial({
       color: initPreset.tableTop,
       map: birchTex,
       bumpMap: woodBumpTex,
-      bumpScale: 0.014,
-      roughness: 0.76,
+      bumpScale: 0.020,
+      roughnessMap: woodRoughnessTex,
+      roughness: 0.68,
       metalness: 0.0,
+      clearcoat: 0.34,
+      clearcoatRoughness: 0.26,
     });
     const tableEdgeMat = new THREE.MeshStandardMaterial({
       color: initPreset.tableEdge,
-      roughness: 0.72,
-      metalness: 0.02,
+      roughness: 0.62,
+      metalness: 0.04,
     });
     const tableFrameMat = new THREE.MeshStandardMaterial({
       color: initPreset.tableFrame,
-      roughness: 0.44,
-      metalness: 0.30,
+      roughness: 0.34,
+      metalness: 0.52,
+      envMapIntensity: 1.2,
     });
     const dividerMat = new THREE.MeshStandardMaterial({
       color: initPreset.divider,
@@ -1108,13 +1133,15 @@ export default function StudyRoom3D({
     });
     const lampMetalMat = new THREE.MeshStandardMaterial({
       color: '#536C80',
-      roughness: 0.42,
-      metalness: 0.34,
+      roughness: 0.30,
+      metalness: 0.62,
+      envMapIntensity: 1.25,
     });
     const lampBrassMat = new THREE.MeshStandardMaterial({
       color: '#C9A86A',
-      roughness: 0.32,
-      metalness: 0.62,
+      roughness: 0.24,
+      metalness: 0.85,
+      envMapIntensity: 1.45,
     });
     const paperMat = new THREE.MeshStandardMaterial({
       color: '#FAF8F2',
@@ -1123,27 +1150,36 @@ export default function StudyRoom3D({
     });
     const skinCubeMat = new THREE.MeshStandardMaterial({
       color: '#FAF6F2',
-      roughness: 0.74,
+      roughness: 0.84,
     });
-    const sofaMat = new THREE.MeshStandardMaterial({
+    const sofaMat = new THREE.MeshPhysicalMaterial({
       color: initPreset.sofa,
       bumpMap: fabricBumpTex,
-      bumpScale: 0.018,
+      bumpScale: 0.024,
       roughness: 0.94,
+      sheen: 0.68,
+      sheenRoughness: 0.70,
+      sheenColor: new THREE.Color('#D8EAE0'),
     });
-    const sofaCushionMat = new THREE.MeshStandardMaterial({
+    const sofaCushionMat = new THREE.MeshPhysicalMaterial({
       color: initPreset.cushion,
       bumpMap: fabricBumpTex,
-      bumpScale: 0.018,
+      bumpScale: 0.024,
       roughness: 0.95,
+      sheen: 0.72,
+      sheenRoughness: 0.68,
+      sheenColor: new THREE.Color('#E2F0E8'),
     });
-    const coffeeTableMat = new THREE.MeshStandardMaterial({
+    const coffeeTableMat = new THREE.MeshPhysicalMaterial({
       color: initPreset.coffeeTable,
       map: birchTex,
       bumpMap: woodBumpTex,
-      bumpScale: 0.014,
-      roughness: 0.76,
+      bumpScale: 0.020,
+      roughnessMap: woodRoughnessTex,
+      roughness: 0.68,
       metalness: 0.0,
+      clearcoat: 0.34,
+      clearcoatRoughness: 0.26,
     });
     const plantLeafMatA = new THREE.MeshStandardMaterial({
       color: '#829E91',
@@ -1157,10 +1193,12 @@ export default function StudyRoom3D({
       color: '#8F755B',
       roughness: 0.92,
     });
-    const mugMat = new THREE.MeshStandardMaterial({
+    const mugMat = new THREE.MeshPhysicalMaterial({
       color: '#FAF8F2',
-      roughness: 0.46,
+      roughness: 0.28,
       metalness: 0.02,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.16,
     });
 
     // 1. Block A 1F本館ベース床スラブ（Block B North/East スラブと完全排他分割・重複ゼロ）
@@ -1185,12 +1223,13 @@ export default function StudyRoom3D({
       roughness: 0.88,
       metalness: 0.0,
     });
-    const plinthLowerMat = new THREE.MeshStandardMaterial({
-      color: initPreset.isDarkSurface ? '#35485A' : '#DBC4A0',
-      bumpMap: plasterBumpTex,
-      bumpScale: 0.014,
-      roughness: 0.90,
-      metalness: 0.0,
+    const plinthLowerMat = new THREE.MeshPhysicalMaterial({
+      color: initPreset.isDarkSurface ? '#263344' : '#4E3B2E',
+      bumpMap: woodBumpTex,
+      bumpScale: 0.018,
+      roughness: 0.64,
+      clearcoat: 0.28,
+      clearcoatRoughness: 0.34,
     });
     const rimMat = new THREE.MeshStandardMaterial({
       color: initPreset.isDarkSurface ? '#3E556B' : '#47627A',
@@ -3071,6 +3110,20 @@ export default function StudyRoom3D({
     addPlinthTier(0.36, -0.28, -0.39, plinthMat);
     addPlinthTier(0.26, -0.39, -0.52, plinthLowerMat);
 
+    // 真鍮製ミニチュア・スケールプレート（SCALE 1:24 · STUDY ROOM）
+    const plaqueBacking = new THREE.Mesh(
+      new THREE.BoxGeometry(0.98, 0.15, 0.02),
+      lampBrassMat
+    );
+    plaqueBacking.position.set(mainMaxX - 1.25, -0.455, mainMaxZ + 0.268);
+    roomGroup.add(plaqueBacking);
+    const plaqueFace = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.94, 0.135),
+      new THREE.MeshBasicMaterial({ map: dioramaPlaqueTex })
+    );
+    plaqueFace.position.set(mainMaxX - 1.25, -0.455, mainMaxZ + 0.280);
+    roomGroup.add(plaqueFace);
+
     // 7c. スレート青の外周エッジ縁取り（スラブ外側に非重複配置してZ-fightingゼロ）
     const curbT = 0.08;
     const curbTop = 0.05;
@@ -3326,8 +3379,10 @@ export default function StudyRoom3D({
         uNear: { value: camera.near },
         uFar: { value: camera.far },
         uFocus: { value: 14.0 },
-        uAperture: { value: 0.0009 },
-        uMaxBlur: { value: 0.0032 },
+        uAperture: { value: 0.0021 },
+        uMaxBlur: { value: 0.0066 },
+        uTiltStrength: { value: 0.0026 },
+        uVibrance: { value: 0.055 },
         uTapCount: { value: 24 },
       },
       vertexShader: /* glsl */ `
@@ -3346,6 +3401,8 @@ export default function StudyRoom3D({
         uniform float uFocus;
         uniform float uAperture;
         uniform float uMaxBlur;
+        uniform float uTiltStrength;
+        uniform float uVibrance;
         uniform int uTapCount;
         varying vec2 vUv;
 
@@ -3353,13 +3410,22 @@ export default function StudyRoom3D({
           return (uNear * uFar) / (uFar - d * (uFar - uNear));
         }
 
+        vec3 applyMiniatureGrade(vec3 col) {
+          float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          vec3 sat = mix(vec3(luma), col, 1.0 + uVibrance);
+          float vig = mix(1.0, 0.93, smoothstep(0.55, 1.05, length((vUv - 0.5) * 1.45)));
+          return sat * vig;
+        }
+
         void main() {
           float centerDepth = linearDepth(texture2D(tDepth, vUv).r);
-          float centerBlur = clamp(max(0.0, abs(centerDepth - uFocus) - 2.6) * uAperture, 0.0, uMaxBlur);
+          float depthBlur = max(0.0, abs(centerDepth - uFocus) - 1.9) * uAperture;
+          float tiltBlur = smoothstep(0.24, 0.52, abs(vUv.y - 0.50)) * uTiltStrength;
+          float centerBlur = clamp(max(depthBlur, tiltBlur), 0.0, uMaxBlur);
 
           vec4 centerCol = texture2D(tColor, vUv);
           if (centerBlur < 0.0004) {
-            gl_FragColor = centerCol;
+            gl_FragColor = vec4(applyMiniatureGrade(centerCol.rgb), centerCol.a);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>
             return;
@@ -3380,14 +3446,17 @@ export default function StudyRoom3D({
             vec2 offset = vec2(cos(theta), sin(theta)) * r * centerBlur * aspectFix;
             vec2 sUv = clamp(vUv + offset, 0.001, 0.999);
             float sDepth = linearDepth(texture2D(tDepth, sUv).r);
-            float sBlur = clamp(max(0.0, abs(sDepth - uFocus) - 1.35) * uAperture, 0.0, uMaxBlur);
+            float sDepthBlur = max(0.0, abs(sDepth - uFocus) - 1.35) * uAperture;
+            float sTiltBlur = smoothstep(0.24, 0.52, abs(sUv.y - 0.50)) * uTiltStrength;
+            float sBlur = clamp(max(sDepthBlur, sTiltBlur), 0.0, uMaxBlur);
             // 手前ピント面が背景ににじみすぎないよう重み補正
             float w = smoothstep(0.0, 1.0, (sBlur + 0.0012) / (centerBlur + 0.0012));
             acc += texture2D(tColor, sUv) * w;
             totalW += w;
           }
 
-          gl_FragColor = acc / totalW;
+          vec4 blurred = acc / totalW;
+          gl_FragColor = vec4(applyMiniatureGrade(blurred.rgb), blurred.a);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
         }
@@ -4792,7 +4861,10 @@ export default function StudyRoom3D({
       const targetExposure = preset.isDarkSurface ? 1.04 : 1.12;
       renderer.toneMappingExposure += (targetExposure - renderer.toneMappingExposure) * colorAlpha;
       scene.environmentIntensity +=
-        ((preset.isDarkSurface ? 0.15 : 0.26) - scene.environmentIntensity) * colorAlpha;
+        ((preset.isDarkSurface ? 0.30 : 0.54) - scene.environmentIntensity) * colorAlpha;
+      rimLight.color.lerp(tmpColor.set(preset.isDarkSurface ? '#BBD2F2' : '#FFEAD4'), colorAlpha);
+      rimLight.intensity +=
+        ((preset.isDarkSurface ? 0.28 : 0.44) - rimLight.intensity) * colorAlpha;
       if (bakedTintMats.size > 0) {
         tmpColor.set(getBakedTintHexForTimeMode(preset.mode));
         bakedTintMats.forEach((bm) => {
@@ -4802,7 +4874,7 @@ export default function StudyRoom3D({
       winSillMat.color.lerp(tmpColor.set(preset.tableTop), colorAlpha);
       shelfWoodMat.color.lerp(tmpColor.set(preset.tableTop), colorAlpha);
       plinthMat.color.lerp(tmpColor.set(preset.isDarkSurface ? '#445A6F' : '#F1DFC2'), colorAlpha);
-      plinthLowerMat.color.lerp(tmpColor.set(preset.isDarkSurface ? '#35485A' : '#DBC4A0'), colorAlpha);
+      plinthLowerMat.color.lerp(tmpColor.set(preset.isDarkSurface ? '#263344' : '#4E3B2E'), colorAlpha);
       surroundingGarden.updateColors(preset, colorAlpha);
       surroundingGarden.updateAmbient(tSec, preset, prefersReducedMotion);
       personalAnnex.animateCourtyard(tSec);
@@ -4817,7 +4889,7 @@ export default function StudyRoom3D({
         ring.fillMat.opacity = ring.borderMat.opacity * 0.14;
         ring.group.visible = ring.borderMat.opacity > 0.01;
       });
-      contactShadowMat.opacity += ((preset.isDarkSurface ? 0.62 : 0.42) - contactShadowMat.opacity) * colorAlpha;
+      contactShadowMat.opacity += ((preset.isDarkSurface ? 0.72 : 0.52) - contactShadowMat.opacity) * colorAlpha;
       studioFloorMat.uniforms.uCenterColor.value.lerp(
         tmpColor.set(preset.isDarkSurface ? '#425870' : '#E2E7EC'),
         colorAlpha
@@ -5678,13 +5750,17 @@ export default function StudyRoom3D({
         lastFpvAvatarRotY = null;
       }
 
-      if (enableDofRef.current && renderer.capabilities.isWebGL2) {
+      if (enableDofRef.current && !isFpvNow && renderer.capabilities.isWebGL2) {
         ensureDofTarget();
         if (dofTarget) {
+          const editSharp = customizingDeskRef.current ? 0.25 : 1.0;
           dofMat.uniforms.uNear.value = camera.near;
           dofMat.uniforms.uFar.value = camera.far;
           dofMat.uniforms.uFocus.value = camDist;
-          dofMat.uniforms.uAperture.value = clamp(0.0009 * Math.sqrt(currentZoom), 0.0007, 0.0016);
+          dofMat.uniforms.uAperture.value =
+            clamp(0.0021 * Math.sqrt(currentZoom), 0.0016, 0.0036) * editSharp;
+          dofMat.uniforms.uMaxBlur.value = 0.0066;
+          dofMat.uniforms.uTiltStrength.value = 0.0026 * editSharp;
           dofMat.uniforms.uTapCount.value = dofLiteRef.current ? 10 : 24;
           renderer.setRenderTarget(dofTarget);
           renderer.clear(true, true, true);
@@ -5758,8 +5834,8 @@ export default function StudyRoom3D({
           const a = projectedBadges[i];
           const b = projectedBadges[j];
           if (!a.visible || !b.visible) continue;
-          if (Math.abs(a.px - b.px) < 92 && Math.abs(a.py - b.py) < 30) {
-            const lift = 32 - Math.abs(a.py - b.py);
+          if (Math.abs(a.px - b.px) < 110 && Math.abs(a.py - b.py) < 44) {
+            const lift = 46 - Math.abs(a.py - b.py);
             if (a.py <= b.py) {
               a.py = Math.max(74, a.py - lift);
             } else {
@@ -5998,59 +6074,91 @@ export default function StudyRoom3D({
                 }}
                 className="absolute left-0 top-0 flex flex-col items-center gap-1"
               >
-                {!compact && isFocused && member.studyNote && (() => {
+                {!compact && !customizingDesk && !firstPersonMode && (Boolean(member.studyNote) || !isRunning) && (() => {
+                  const isResting = !isRunning;
                   const canEditMine = member.isMe && Boolean(onClickMyBubble);
                   const sticky = getStickyNotePalette(member.studentId);
-                  const bgHex = isDark ? sticky.bgDark : sticky.bg;
-                  const bubbleCls = `relative max-w-[172px] rounded-[6px] border px-2.5 py-1.5 text-[10.5px] font-bold leading-snug shadow-[0_5px_14px_rgba(15,23,42,0.18)] break-words text-center ${
-                    isDark ? 'text-slate-50' : 'text-slate-800'
-                  }`;
-                  const bubbleStyle = {
-                    backgroundColor: bgHex,
-                    borderColor: isDark ? 'rgba(255,255,255,0.18)' : sticky.border,
-                    transform: `rotate(${sticky.rotateDeg}deg)`,
-                  };
-                  const tapeEl = (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-1/2 -top-[5px] h-[7px] w-7 -translate-x-1/2 rounded-[1px] bg-white/55 shadow-[0_1px_2px_rgba(15,23,42,0.12)]"
-                    />
+                  const bubbleText = member.studyNote || 'ひと休み';
+                  const bgHex = isResting
+                    ? isDark
+                      ? '#3B3424'
+                      : '#FFF8E6'
+                    : isDark
+                      ? sticky.bgDark
+                      : sticky.bg;
+                  const floatDelay = `${(member.studentId.charCodeAt(0) % 5) * 0.45}s`;
+                  const bubbleCls = isResting
+                    ? `relative inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold leading-snug shadow-[0_6px_16px_rgba(15,23,42,0.14)] transition-all ${
+                        isFocused ? 'max-w-[196px]' : 'max-w-[144px]'
+                      } ${isDark ? 'text-amber-100' : 'text-amber-900'}`
+                    : `relative inline-flex items-center gap-1.5 rounded-2xl px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_6px_18px_rgba(15,23,42,0.14)] break-words text-center transition-all ${
+                        isFocused ? 'max-w-[196px]' : 'max-w-[144px]'
+                      } ${isDark ? 'text-slate-50' : 'text-slate-800'}`;
+                  const bubbleContent = (
+                    <>
+                      {isResting ? (
+                        <Coffee size={10} className="shrink-0 opacity-80" aria-hidden="true" />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="size-1.5 rounded-full shrink-0"
+                          style={{ backgroundColor: member.isMe ? '#2563EB' : '#10B981' }}
+                        />
+                      )}
+                      <span className={isFocused ? 'line-clamp-2' : 'truncate'}>{bubbleText}</span>
+                      {isResting ? (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -bottom-1.5 left-1/2 -translate-x-1/2 size-1.5 rounded-full"
+                            style={{ backgroundColor: bgHex }}
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute -bottom-2.5 left-1/2 translate-x-0.5 size-1 rounded-full opacity-90"
+                            style={{ backgroundColor: bgHex }}
+                          />
+                        </>
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 size-2 rotate-45 rounded-[1px]"
+                          style={{ backgroundColor: bgHex }}
+                        />
+                      )}
+                    </>
                   );
-                  const cornerFoldEl = (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute bottom-0 right-0 size-2.5"
-                      style={{
-                        background: isDark
-                          ? 'linear-gradient(135deg, rgba(255,255,255,0.18) 50%, rgba(15,23,42,0.45) 50%)'
-                          : 'linear-gradient(135deg, rgba(0,0,0,0.08) 50%, rgba(255,255,255,0.85) 50%)',
-                        borderBottomRightRadius: '6px',
-                      }}
-                    />
-                  );
-                  if (canEditMine) {
-                    return (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onClickMyBubble?.();
-                        }}
-                        title="付箋メモを編集"
-                        style={bubbleStyle}
-                        className={`pointer-events-auto cursor-pointer transition-transform hover:scale-105 active:scale-95 ${bubbleCls}`}
-                      >
-                        {tapeEl}
-                        <span className="line-clamp-2">{member.studyNote}</span>
-                        {cornerFoldEl}
-                      </button>
-                    );
-                  }
                   return (
-                    <div style={bubbleStyle} className={bubbleCls}>
-                      {tapeEl}
-                      <span className="line-clamp-2">{member.studyNote}</span>
-                      {cornerFoldEl}
+                    <div
+                      className="study-bubble-float mb-1"
+                      style={{ animationDelay: floatDelay }}
+                    >
+                      {canEditMine ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onClickMyBubble?.();
+                          }}
+                          title="ふきだしメモを編集"
+                          style={{ backgroundColor: bgHex }}
+                          className={`pointer-events-auto cursor-pointer hover:scale-105 active:scale-95 ${bubbleCls}`}
+                        >
+                          {bubbleContent}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onSelectStudent(isFocused ? null : member.studentId);
+                          }}
+                          style={{ backgroundColor: bgHex }}
+                          className={`pointer-events-auto cursor-pointer hover:scale-105 active:scale-95 ${bubbleCls}`}
+                        >
+                          {bubbleContent}
+                        </button>
+                      )}
                     </div>
                   );
                 })()}
@@ -6088,7 +6196,7 @@ export default function StudyRoom3D({
                   <span className="max-w-[56px] truncate text-[10px] font-bold leading-none">
                     {member.displayName}
                   </span>
-                  {!isFocused && member.studyNote && (
+                  {compact && member.studyNote && (
                     <span
                       aria-hidden="true"
                       className="inline-block size-[7px] shrink-0 rounded-[2px] shadow-[0_1px_1px_rgba(15,23,42,0.2)]"

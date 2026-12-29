@@ -144,7 +144,7 @@ const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; shortLabel: str
   { id: 'piloti', label: '中庭', shortLabel: '中庭' },
 ];
 
-const STORAGE_KEY_DOF = 'homework_study_room_dof';
+const STORAGE_KEY_DOF = 'homework_study_room_dof_v2';
 const STORAGE_KEY_PREFER_2D = 'homework_study_room_2d_v1';
 const WEATHER_REFRESH_COOLDOWN_MS = 5 * 60_000;
 
@@ -274,7 +274,12 @@ function StudyRoomSection({
   const [webglUnsupported, setWebglUnsupported] = useState(false);
   const [prefer2D, setPrefer2D] = useState<boolean>(() => readStoredBool(STORAGE_KEY_PREFER_2D, false));
   const [isPc, setIsPc] = useState(false);
-  const [dofEnabled, setDofEnabled] = useState<boolean>(() => readStoredBool(STORAGE_KEY_DOF, false));
+  const [dofEnabled, setDofEnabled] = useState<boolean>(() => {
+    const defaultDof =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(pointer: fine) and (min-width: 768px)').matches;
+    return readStoredBool(STORAGE_KEY_DOF, defaultDof);
+  });
   const lastWeatherFetchRef = useRef<number>(0);
 
   const toggle2DMode = () => {
@@ -426,13 +431,13 @@ function StudyRoomSection({
   const exitFirstPerson = () => {
     setFirstPersonMode(false);
   };
-  const bubblePresets: Array<{ text: string; bg: string; border: string; textColor: string; tilt: string }> = [
-    { text: '集中中', bg: '#FFF3B0', border: '#E8CC58', textColor: '#4A3908', tilt: '-1.2deg' },
-    { text: 'あと少し！', bg: '#FFDCD1', border: '#E9A38E', textColor: '#5B2518', tilt: '1.0deg' },
-    { text: '英単語', bg: '#D6ECFF', border: '#90C1EB', textColor: '#163D5E', tilt: '-0.8deg' },
-    { text: '数学', bg: '#D3F4DF', border: '#87CFA3', textColor: '#144228', tilt: '1.2deg' },
-    { text: 'テスト対策', bg: '#E7DDFC', border: '#B7A2EC', textColor: '#362364', tilt: '-1.0deg' },
-    { text: 'ひと休み', bg: '#FFE2EC', border: '#E8A4BE', textColor: '#5A1F38', tilt: '0.8deg' },
+  const bubblePresets: Array<{ text: string; bg: string; textColor: string }> = [
+    { text: '集中中', bg: '#FFF3B0', textColor: '#4A3908' },
+    { text: 'あと少し！', bg: '#FFDCD1', textColor: '#5B2518' },
+    { text: '英単語', bg: '#D6ECFF', textColor: '#163D5E' },
+    { text: '数学', bg: '#D3F4DF', textColor: '#144228' },
+    { text: 'テスト対策', bg: '#E7DDFC', textColor: '#362364' },
+    { text: '質問OK', bg: '#E0F7FA', textColor: '#114B57' },
   ];
 
   useEffect(() => {
@@ -1176,7 +1181,7 @@ function StudyRoomSection({
                 >
                   <span className="inline-flex items-center gap-2">
                     <Aperture size={13} />
-                    <span>被写界深度</span>
+                    <span>ミニチュアぼかし</span>
                   </span>
                   <span className={mutedTextClass}>{dofEnabled ? 'ON' : 'OFF'}</span>
                 </button>
@@ -1897,20 +1902,14 @@ function StudyRoomSection({
                           setNotePopoverOpen(false);
                         }
                       }}
-                      className={`relative px-2 py-1.5 rounded-[3px] border text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap text-center shadow-[0_2px_4px_rgba(15,23,42,0.10)] hover:-translate-y-0.5 active:scale-95 ${
-                        isActivePreset ? 'ring-2 ring-slate-800/45 dark:ring-white/60 -translate-y-0.5' : ''
+                      className={`px-2 py-1.5 rounded-full text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap text-center hover:-translate-y-0.5 active:scale-95 ${
+                        isActivePreset ? 'ring-2 ring-slate-800/35 dark:ring-white/55 -translate-y-0.5' : ''
                       }`}
                       style={{
                         backgroundColor: chip.bg,
-                        borderColor: chip.border,
                         color: chip.textColor,
-                        transform: `rotate(${chip.tilt})`,
                       }}
                     >
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 h-1.5 w-6 rounded-[1px] bg-white/55"
-                      />
                       {chip.text}
                     </button>
                   );

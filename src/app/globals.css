@@ -1108,3 +1108,22 @@ html[data-theme="dark"] .glass-bar {
     border-bottom-color: var(--line-strong);
   }
 }
+
+@keyframes study-bubble-float {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.study-bubble-float {
+  animation: study-bubble-float 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .study-bubble-float {
+    animation: none;
+  }
+}

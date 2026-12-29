@@ -816,24 +816,27 @@ export function buildPersonalRoomsAnnex(params: {
   const f2SoffitY = FLOOR_2_Y - fasciaH; // 2.51m clear ceiling height!
 
   // ── 共通PBRマテリアル（Wood / Concrete / Metal / Glass / Foliage） ──
-  const birchMat = new THREE.MeshStandardMaterial({
+  const birchMat = new THREE.MeshPhysicalMaterial({
     color: '#EACFA3',
     map: birchTex,
     bumpMap: woodBumpTex,
-    bumpScale: 0.014,
-    roughness: 0.76,
+    bumpScale: 0.018,
+    roughness: 0.68,
+    clearcoat: 0.30,
+    clearcoatRoughness: 0.28,
   });
   const woodDeckMat = new THREE.MeshStandardMaterial({
     color: '#EBD3AE',
     map: woodDeckTex,
     bumpMap: woodBumpTex,
-    bumpScale: 0.018,
-    roughness: 0.80,
+    bumpScale: 0.020,
+    roughness: 0.78,
   });
   const steelMat = new THREE.MeshStandardMaterial({
     color: '#47627A',
-    roughness: 0.38,
-    metalness: 0.38,
+    roughness: 0.30,
+    metalness: 0.62,
+    envMapIntensity: 1.25,
   });
   const dividerMat = new THREE.MeshStandardMaterial({
     color: '#DCE3DB',
@@ -866,13 +869,15 @@ export function buildPersonalRoomsAnnex(params: {
     roughness: 0.82,
   });
   const glassRailMat = new THREE.MeshPhysicalMaterial({
-    color: '#DCEAF8',
+    color: '#E6F2FA',
     transparent: true,
     opacity: 0.28,
-    roughness: 0.12,
+    roughness: 0.08,
     metalness: 0.05,
-    clearcoat: 0.85,
-    clearcoatRoughness: 0.10,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.06,
+    reflectivity: 0.92,
+    envMapIntensity: 1.45,
     depthWrite: false,
   });
   const contactAoMat = new THREE.MeshBasicMaterial({
