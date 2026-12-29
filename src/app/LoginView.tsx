@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   ArrowLeft,
+  ArrowRightLeft,
   BookOpen,
   CheckCircle2,
   Eye,
@@ -705,6 +706,20 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                   {authTab === 'login' ? 'ログイン' : '確認メールを送って登録'}
                 </button>
               </form>
+
+              <div className="rounded-2xl border border-primary/25 bg-primary-soft/60 px-4 py-3">
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-primary-fill/15 text-primary">
+                    <ArrowRightLeft size={13} />
+                  </span>
+                  <div className="min-w-0 text-xs leading-relaxed">
+                    <p className="font-bold text-ink">以前のアカウントをお使いの方へ</p>
+                    <p className="mt-0.5 text-muted">
+                      まず上の Google またはメールでログインし、次の画面で「以前のアカウントを引き継ぐ」から旧名前・パスワードを入力すると、これまでの記録と部屋がそのまま引き継がれます。
+                    </p>
+                  </div>
+                </div>
+              </div>
             </div>
           )}
         </section>

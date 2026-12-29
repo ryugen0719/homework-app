@@ -135,6 +135,37 @@ export default function OnboardingModal({
             </div>
           </div>
 
+          <div className="mb-4 grid grid-cols-2 rounded-xl bg-canvas p-1 border border-line/70">
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setMode('profile');
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition ${
+                mode === 'profile'
+                  ? 'bg-card-elevated text-ink shadow-xs'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              はじめての方
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setError('');
+                setMode('migrate');
+              }}
+              className={`rounded-lg py-2 text-xs font-semibold transition ${
+                mode === 'migrate'
+                  ? 'bg-card-elevated text-ink shadow-xs'
+                  : 'text-muted hover:text-ink'
+              }`}
+            >
+              以前のアカウント
+            </button>
+          </div>
+
           {error && (
             <div className="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
               {error}
@@ -216,17 +247,6 @@ export default function OnboardingModal({
                 {submitting && <LoaderCircle size={16} className="animate-spin" />}
                 <span>自習室をはじめる</span>
               </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setMode('migrate');
-                }}
-                className="w-full pt-1 text-center text-xs text-muted underline-offset-4 transition hover:text-ink hover:underline"
-              >
-                以前のアカウントからデータを引き継ぐ
-              </button>
             </form>
           ) : (
             <form onSubmit={handleMigrateLegacy} className="space-y-4">
@@ -265,17 +285,6 @@ export default function OnboardingModal({
               >
                 {submitting && <LoaderCircle size={16} className="animate-spin" />}
                 <span>引き継いで続ける</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setMode('profile');
-                }}
-                className="w-full pt-1 text-center text-xs text-muted underline-offset-4 transition hover:text-ink hover:underline"
-              >
-                新規プロフィール設定に戻る
               </button>
             </form>
           )}
