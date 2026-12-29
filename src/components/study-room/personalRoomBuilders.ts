@@ -3,8 +3,11 @@ import {
   getDeskItemById,
   getRoomStatusPreset,
   serializeDeskPublicConfig,
+  type DeskChestCategory,
+  type DeskItemRarity,
   type DeskLevel,
   type DeskRoomStatus,
+  type DeskSlotId,
 } from '../../lib/study-desk';
 import {
   buildDeskUpgradeStructure,
@@ -43,6 +46,25 @@ export interface PersonalStairWaypoint {
   onStairs?: boolean;
 }
 
+export interface PersonalRoomItemHitboxData {
+  deskItemId: string;
+  deskItemName: string;
+  deskItemSlot: DeskSlotId;
+  deskItemCategory: DeskChestCategory;
+  deskItemRarity: DeskItemRarity;
+  deskOwnerStudentId: string;
+  deskOwnerName: string;
+  isMyDeskItem: boolean;
+}
+
+export interface PersonalRoomSlotMarker {
+  slot: DeskSlotId;
+  group: THREE.Group;
+  ringMat: THREE.MeshBasicMaterial;
+  padMat: THREE.MeshBasicMaterial;
+  hitbox: THREE.Mesh;
+}
+
 export interface PersonalRoomRuntime {
   studentId: string;
   isMe: boolean;
@@ -50,6 +72,7 @@ export interface PersonalRoomRuntime {
   floorY: number;
   isAlcove: boolean;
   worldCenter: THREE.Vector3;
+  deskCenterWorld: THREE.Vector3;
   seatWorldPos: THREE.Vector3;
   standWorldPos: THREE.Vector3;
   doorwayWorldPos: THREE.Vector3;
@@ -60,6 +83,7 @@ export interface PersonalRoomRuntime {
   deskCustomGroup: THREE.Group;
   deskLevelGroup: THREE.Group;
   lampContainer: THREE.Group;
+  matHitboxGroup: THREE.Group;
   lampBulbMat: THREE.MeshStandardMaterial;
   deskMatMeshMat: THREE.MeshStandardMaterial;
   roomNumber: number;
@@ -71,6 +95,9 @@ export interface PersonalRoomRuntime {
   stickyNoteTex: THREE.CanvasTexture;
   stickyNoteGroup: THREE.Group;
   animatedDecorNodes: DeskAnimatedNode[];
+  itemHitboxes: THREE.Mesh[];
+  slotMarkers: PersonalRoomSlotMarker[];
+  currentSymbolOffsetY: number;
   lastSig: string;
   tabletopSurfaceY: number;
 }
@@ -1661,6 +1688,132 @@ export function buildPersonalRoomsAnnex(params: {
     lampContainer.rotation.y = -0.18;
     deskAnchor.add(lampContainer);
 
+    const matHitboxGroup = new THREE.Group();
+    roomGroup.add(matHitboxGroup);
+
+    const slotMarkers: PersonalRoomSlotMarker[] = [];
+    if (member.isMe) {
+      const createCircularSlotMarker = (
+        slot: DeskSlotId,
+        radius: number,
+        pos: [number, number, number]
+      ): PersonalRoomSlotMarker => {
+        const group = new THREE.Group();
+        group.position.set(pos[0], pos[1], pos[2]);
+        group.visible = false;
+
+        const padMat = new THREE.MeshBasicMaterial({
+          color: '#3B82F6',
+          transparent: true,
+          opacity: 0.16,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        const pad = new THREE.Mesh(new THREE.CircleGeometry(radius - 0.02, 24), padMat);
+        pad.rotation.x = -Math.PI / 2;
+        group.add(pad);
+
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: '#3B82F6',
+          transparent: true,
+          opacity: 0.65,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -3,
+          polygonOffsetUnits: -3,
+        });
+        const ring = new THREE.Mesh(new THREE.RingGeometry(radius - 0.02, radius, 28), ringMat);
+        ring.rotation.x = -Math.PI / 2;
+        group.add(ring);
+
+        const hitbox = new THREE.Mesh(
+          new THREE.BoxGeometry(radius * 2.2, 0.24, radius * 2.2),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        hitbox.position.y = 0.12;
+        hitbox.userData = { editSlotId: slot, isMyEditSlot: true };
+        group.add(hitbox);
+
+        deskAnchor.add(group);
+        return { slot, group, ringMat, padMat, hitbox };
+      };
+
+      const createMatSlotMarker = (): PersonalRoomSlotMarker => {
+        const group = new THREE.Group();
+        group.position.set(0, tabletopSurfaceY + 0.016, deskZ + 0.05);
+        group.visible = false;
+
+        const w = 0.94;
+        const d = 0.54;
+        const border = 0.022;
+
+        const padMat = new THREE.MeshBasicMaterial({
+          color: '#3B82F6',
+          transparent: true,
+          opacity: 0.14,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        const pad = new THREE.Mesh(new THREE.PlaneGeometry(w, d), padMat);
+        pad.rotation.x = -Math.PI / 2;
+        group.add(pad);
+
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: '#3B82F6',
+          transparent: true,
+          opacity: 0.65,
+          depthWrite: false,
+          side: THREE.DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -3,
+          polygonOffsetUnits: -3,
+        });
+        const topEdge = new THREE.Mesh(new THREE.PlaneGeometry(w, border), ringMat);
+        topEdge.rotation.x = -Math.PI / 2;
+        topEdge.position.set(0, 0.001, -(d - border) / 2);
+        group.add(topEdge);
+        const botEdge = new THREE.Mesh(new THREE.PlaneGeometry(w, border), ringMat);
+        botEdge.rotation.x = -Math.PI / 2;
+        botEdge.position.set(0, 0.001, (d - border) / 2);
+        group.add(botEdge);
+        const leftEdge = new THREE.Mesh(new THREE.PlaneGeometry(border, d - border * 2), ringMat);
+        leftEdge.rotation.x = -Math.PI / 2;
+        leftEdge.position.set(-(w - border) / 2, 0.001, 0);
+        group.add(leftEdge);
+        const rightEdge = new THREE.Mesh(new THREE.PlaneGeometry(border, d - border * 2), ringMat);
+        rightEdge.rotation.x = -Math.PI / 2;
+        rightEdge.position.set((w - border) / 2, 0.001, 0);
+        group.add(rightEdge);
+
+        const hitbox = new THREE.Mesh(
+          new THREE.BoxGeometry(w + 0.02, 0.12, d + 0.02),
+          new THREE.MeshBasicMaterial({ visible: false })
+        );
+        hitbox.position.y = 0.05;
+        hitbox.userData = { editSlotId: 'mat' as DeskSlotId, isMyEditSlot: true };
+        group.add(hitbox);
+
+        roomGroup.add(group);
+        return { slot: 'mat', group, ringMat, padMat, hitbox };
+      };
+
+      slotMarkers.push(
+        createMatSlotMarker(),
+        createCircularSlotMarker('lamp', 0.16, [-0.62, tabletopSurfaceY + 0.012, -1.16]),
+        createCircularSlotMarker('leftProp', 0.15, [-0.50, tabletopSurfaceY + 0.012, -0.78]),
+        createCircularSlotMarker('rightProp', 0.15, [0.34, tabletopSurfaceY + 0.012, -0.74]),
+        createCircularSlotMarker('symbol', 0.17, [-0.26, tabletopSurfaceY + 0.012, -1.22]),
+        createCircularSlotMarker('backRight', 0.15, [0.36, tabletopSurfaceY + 0.012, -1.16])
+      );
+    }
+
     // クリック移動／訪問用ヒットボックス（自分の部屋は moveSpot='personal' も付与）
     const hit = new THREE.Mesh(
       new THREE.BoxGeometry(isAlcove ? 2.15 : CUBICLE_W - 0.14, dividerH, CUBICLE_D - 0.18),
@@ -1681,6 +1834,7 @@ export function buildPersonalRoomsAnnex(params: {
       floorY: FLOOR_2_Y,
       isAlcove,
       worldCenter: new THREE.Vector3(roomCenterX, FLOOR_2_Y + 0.95, roomCenterZ - 0.10),
+      deskCenterWorld: new THREE.Vector3(roomCenterX, FLOOR_2_Y + 0.90, roomCenterZ - 0.82),
       seatWorldPos,
       standWorldPos,
       doorwayWorldPos,
@@ -1691,6 +1845,7 @@ export function buildPersonalRoomsAnnex(params: {
       deskCustomGroup,
       deskLevelGroup,
       lampContainer,
+      matHitboxGroup,
       lampBulbMat,
       deskMatMeshMat,
       roomNumber,
@@ -1702,6 +1857,9 @@ export function buildPersonalRoomsAnnex(params: {
       stickyNoteTex,
       stickyNoteGroup,
       animatedDecorNodes: [],
+      itemHitboxes: [],
+      slotMarkers,
+      currentSymbolOffsetY: 0,
       lastSig: '',
       tabletopSurfaceY,
     };
@@ -1761,8 +1919,100 @@ export function buildPersonalRoomsAnnex(params: {
   };
 }
 
+function createItemHitbox(
+  targetGroup: THREE.Object3D,
+  itemId: string,
+  slot: DeskSlotId,
+  room: PersonalRoomRuntime,
+  member: StudyRoomMember | undefined,
+  minSize: { x: number; y: number; z: number } = { x: 0.24, y: 0.24, z: 0.24 }
+): THREE.Mesh | null {
+  const def = getDeskItemById(itemId);
+  if (!def) return null;
+  targetGroup.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(targetGroup);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  if (box.isEmpty()) {
+    size.set(minSize.x, minSize.y, minSize.z);
+    center.set(0, minSize.y / 2, 0);
+  } else {
+    box.getSize(size);
+    box.getCenter(center);
+    size.x = Math.max(size.x + 0.04, minSize.x);
+    size.y = Math.max(size.y + 0.04, minSize.y);
+    size.z = Math.max(size.z + 0.04, minSize.z);
+  }
+  const mesh = new THREE.Mesh(
+    new THREE.BoxGeometry(size.x, size.y, size.z),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  mesh.position.copy(center);
+  const data: PersonalRoomItemHitboxData = {
+    deskItemId: def.id,
+    deskItemName: def.name,
+    deskItemSlot: slot,
+    deskItemCategory: def.category,
+    deskItemRarity: def.rarity,
+    deskOwnerStudentId: member?.studentId || room.studentId,
+    deskOwnerName: member?.displayName || room.displayName,
+    isMyDeskItem: room.isMe,
+  };
+  mesh.userData = data;
+  targetGroup.add(mesh);
+  return mesh;
+}
+
 /**
- * 個人ルーム内の装備5スロット＋デスク成長Lv.1〜4＋3Dステータス掛札を即時差し替える
+ * 模様替えモード中の配置スロットマーカーを表示・アニメーション更新する
+ */
+export function updatePersonalRoomEditMarkers(
+  room: PersonalRoomRuntime,
+  active: boolean,
+  selectedSlot: DeskSlotId | null,
+  hoveredSlot: DeskSlotId | null,
+  tSec: number
+): void {
+  const pulse = 0.5 + 0.5 * Math.sin(tSec * 4.2);
+  for (const marker of room.slotMarkers) {
+    marker.group.visible = active;
+    if (!active) continue;
+
+    if (marker.slot === 'symbol') {
+      marker.group.position.set(
+        -0.26,
+        room.tabletopSurfaceY + room.currentSymbolOffsetY + 0.012,
+        room.currentSymbolOffsetY > 0 ? -1.26 : -1.22
+      );
+    }
+
+    const isSelected = selectedSlot === marker.slot;
+    const isHovered = hoveredSlot === marker.slot;
+    if (isSelected) {
+      marker.ringMat.color.set('#F59E0B');
+      marker.padMat.color.set('#F59E0B');
+      marker.ringMat.opacity = 0.85 + 0.15 * pulse;
+      marker.padMat.opacity = 0.24 + 0.12 * pulse;
+      const s = 1.04 + 0.05 * pulse;
+      marker.group.scale.set(s, 1, s);
+    } else if (isHovered) {
+      marker.ringMat.color.set('#2563EB');
+      marker.padMat.color.set('#60A5FA');
+      marker.ringMat.opacity = 0.90;
+      marker.padMat.opacity = 0.26;
+      marker.group.scale.set(1.03, 1, 1.03);
+    } else {
+      marker.ringMat.color.set('#3B82F6');
+      marker.padMat.color.set('#3B82F6');
+      marker.ringMat.opacity = 0.48 + 0.22 * pulse;
+      marker.padMat.opacity = 0.10 + 0.06 * pulse;
+      marker.group.scale.set(1, 1, 1);
+    }
+  }
+}
+
+/**
+ * 個人ルーム内の装備6スロット＋デスク成長Lv.1〜4＋3Dステータス掛札を即時差し替える
  */
 export function rebuildPersonalRoomCustomization(
   room: PersonalRoomRuntime,
@@ -1796,7 +2046,13 @@ export function rebuildPersonalRoomCustomization(
     disposeNonSharedObjectTree(ch);
     room.lampContainer.remove(ch);
   }
+  while (room.matHitboxGroup.children.length > 0) {
+    const ch = room.matHitboxGroup.children[0];
+    disposeNonSharedObjectTree(ch);
+    room.matHitboxGroup.remove(ch);
+  }
   room.animatedDecorNodes = [];
+  room.itemHitboxes = [];
 
   // ネームプレート更新
   drawRoomNameplate(
@@ -1831,6 +2087,25 @@ export function rebuildPersonalRoomCustomization(
     );
     room.deskMatMeshMat.color.set('#FFFFFF');
     room.deskMatMeshMat.needsUpdate = true;
+
+    const matHitbox = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 0.04, 0.52),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    matHitbox.position.set(0, room.tabletopSurfaceY + 0.016, -0.82 + 0.05);
+    const matHitData: PersonalRoomItemHitboxData = {
+      deskItemId: matItem.id,
+      deskItemName: matItem.name,
+      deskItemSlot: 'mat',
+      deskItemCategory: matItem.category,
+      deskItemRarity: matItem.rarity,
+      deskOwnerStudentId: member?.studentId || room.studentId,
+      deskOwnerName: member?.displayName || room.displayName,
+      isMyDeskItem: room.isMe,
+    };
+    matHitbox.userData = matHitData;
+    room.matHitboxGroup.add(matHitbox);
+    room.itemHitboxes.push(matHitbox);
   } else {
     room.deskMatMeshMat.map = null;
     room.deskMatMeshMat.color.set(room.isMe ? '#DCE8EF' : '#D4E0DA');
@@ -1846,6 +2121,10 @@ export function rebuildPersonalRoomCustomization(
     room.lampBulbMat,
     onAssetLoaded
   );
+  if (eq.lamp) {
+    const lampHb = createItemHitbox(lampBuilt.group, eq.lamp, 'lamp', room, member);
+    if (lampHb) room.itemHitboxes.push(lampHb);
+  }
   room.lampContainer.add(lampBuilt.group);
   room.lampBulbMat.emissive.set(lampBuilt.lightColor);
   const isStudyingHere = member?.status === 'running' && member.studySpot === 'personal';
@@ -1863,27 +2142,34 @@ export function rebuildPersonalRoomCustomization(
     room.tabletopSurfaceY,
     isDark
   );
+  room.currentSymbolOffsetY = upgrade.symbolOffsetY;
   room.deskLevelGroup.add(upgrade.group);
 
-  // 4. 左の小物
+  // 4. 机の左手前
   if (eq.leftProp) {
     const leftBuilt = buildVoxelDeskItem(eq.leftProp, unitBoxGeo, onAssetLoaded);
-    leftBuilt.group.position.set(-0.48, room.tabletopSurfaceY, -0.78);
+    const leftHb = createItemHitbox(leftBuilt.group, eq.leftProp, 'leftProp', room, member);
+    if (leftHb) room.itemHitboxes.push(leftHb);
+    leftBuilt.group.position.set(-0.50, room.tabletopSurfaceY, -0.78);
     room.deskCustomGroup.add(leftBuilt.group);
     room.animatedDecorNodes.push(...leftBuilt.animatedNodes);
   }
 
-  // 5. 右の小物
+  // 5. 机の右手前
   if (eq.rightProp) {
     const rightBuilt = buildVoxelDeskItem(eq.rightProp, unitBoxGeo, onAssetLoaded);
-    rightBuilt.group.position.set(0.32, room.tabletopSurfaceY, -0.74);
+    const rightHb = createItemHitbox(rightBuilt.group, eq.rightProp, 'rightProp', room, member);
+    if (rightHb) room.itemHitboxes.push(rightHb);
+    rightBuilt.group.position.set(0.34, room.tabletopSurfaceY, -0.74);
     room.deskCustomGroup.add(rightBuilt.group);
     room.animatedDecorNodes.push(...rightBuilt.animatedNodes);
   }
 
-  // 6. シンボル飾り（Lv.3以上は棚上）
+  // 6. 奥中央・棚の上（Lv.3以上は棚上）
   if (eq.symbol) {
     const symBuilt = buildVoxelDeskItem(eq.symbol, unitBoxGeo, onAssetLoaded);
+    const symHb = createItemHitbox(symBuilt.group, eq.symbol, 'symbol', room, member);
+    if (symHb) room.itemHitboxes.push(symHb);
     symBuilt.group.position.set(
       -0.26,
       room.tabletopSurfaceY + upgrade.symbolOffsetY,
@@ -1891,5 +2177,15 @@ export function rebuildPersonalRoomCustomization(
     );
     room.deskCustomGroup.add(symBuilt.group);
     room.animatedDecorNodes.push(...symBuilt.animatedNodes);
+  }
+
+  // 7. 机の右奥
+  if (eq.backRight) {
+    const backRightBuilt = buildVoxelDeskItem(eq.backRight, unitBoxGeo, onAssetLoaded);
+    const backRightHb = createItemHitbox(backRightBuilt.group, eq.backRight, 'backRight', room, member);
+    if (backRightHb) room.itemHitboxes.push(backRightHb);
+    backRightBuilt.group.position.set(0.36, room.tabletopSurfaceY, -1.16);
+    room.deskCustomGroup.add(backRightBuilt.group);
+    room.animatedDecorNodes.push(...backRightBuilt.animatedNodes);
   }
 }

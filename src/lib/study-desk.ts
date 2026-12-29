@@ -1,6 +1,8 @@
 import { SUBJECT_CATEGORIES, type SubjectCategoryId } from './subject-classifier';
 
-export type DeskSlotId = 'mat' | 'lamp' | 'leftProp' | 'rightProp' | 'symbol';
+export type DeskItemSlotType = 'mat' | 'lamp' | 'leftProp' | 'rightProp' | 'symbol';
+
+export type DeskSlotId = DeskItemSlotType | 'backRight';
 
 export type DeskLevel = 1 | 2 | 3 | 4;
 
@@ -27,10 +29,18 @@ export interface DeskSlotMeta {
 
 export const DESK_SLOTS: readonly DeskSlotMeta[] = [
   { id: 'mat', label: 'デスクマット', shortLabel: 'マット' },
-  { id: 'lamp', label: 'デスクライト', shortLabel: 'ライト' },
-  { id: 'leftProp', label: '左の小物', shortLabel: '左' },
-  { id: 'rightProp', label: '右の小物', shortLabel: '右' },
-  { id: 'symbol', label: 'シンボル飾り', shortLabel: '飾り' },
+  { id: 'lamp', label: 'デスクライト（左奥）', shortLabel: 'ライト' },
+  { id: 'leftProp', label: '机の左手前', shortLabel: '左手前' },
+  { id: 'rightProp', label: '机の右手前', shortLabel: '右手前' },
+  { id: 'symbol', label: '奥中央・棚の上', shortLabel: '奥中央' },
+  { id: 'backRight', label: '机の右奥', shortLabel: '右奥' },
+] as const;
+
+export const PROP_PLACEMENT_SLOTS: readonly DeskSlotId[] = [
+  'leftProp',
+  'rightProp',
+  'symbol',
+  'backRight',
 ] as const;
 
 export const DESK_LEVEL_THRESHOLDS = [0, 60, 300, 600] as const;
@@ -78,7 +88,7 @@ export interface ExternalModelSpec {
 export interface DeskItemDef {
   id: string;
   name: string;
-  slot: DeskSlotId;
+  slot: DeskItemSlotType;
   category: DeskChestCategory;
   rarity: DeskItemRarity;
   unlockMinutes?: number; // milestone 時のみ（任意の分数で追加拡張可能）
@@ -98,6 +108,7 @@ export interface DeskEquipped {
   leftProp?: string | null;
   rightProp?: string | null;
   symbol?: string | null;
+  backRight?: string | null;
 }
 
 export type StudySpot = 'communal' | 'personal' | 'lounge' | 'courtyard';
@@ -927,13 +938,45 @@ export function getNextDeskLevelInfo(
   };
 }
 
+export function isPropPlacementSlot(slot: DeskSlotId): boolean {
+  return PROP_PLACEMENT_SLOTS.includes(slot);
+}
+
+export function canPlaceItemInSlot(item: DeskItemDef, slot: DeskSlotId): boolean {
+  if (slot === 'mat') return item.slot === 'mat';
+  if (slot === 'lamp') return item.slot === 'lamp';
+  return item.slot === 'leftProp' || item.slot === 'rightProp' || item.slot === 'symbol';
+}
+
+export function getCompatibleSlotsForItem(item: DeskItemDef): readonly DeskSlotId[] {
+  if (item.slot === 'mat') return ['mat'];
+  if (item.slot === 'lamp') return ['lamp'];
+  return PROP_PLACEMENT_SLOTS;
+}
+
+export function getDeskSlotMeta(slot: DeskSlotId): DeskSlotMeta {
+  return DESK_SLOTS.find((s) => s.id === slot) ?? DESK_SLOTS[0];
+}
+
+export function findEquippedSlotForItem(
+  equipped: DeskEquipped | undefined | null,
+  itemId: string
+): DeskSlotId | null {
+  if (!equipped || !itemId) return null;
+  for (const slot of DESK_SLOTS) {
+    if (equipped[slot.id] === itemId) return slot.id;
+  }
+  return null;
+}
+
 export function isValidDeskSlotId(value: unknown): value is DeskSlotId {
   return (
     value === 'mat' ||
     value === 'lamp' ||
     value === 'leftProp' ||
     value === 'rightProp' ||
-    value === 'symbol'
+    value === 'symbol' ||
+    value === 'backRight'
   );
 }
 
@@ -948,12 +991,14 @@ export function sanitizeDeskEquipped(raw: unknown): DeskEquipped {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
   const obj = raw as Record<string, unknown>;
   const result: DeskEquipped = {};
+  const usedIds = new Set<string>();
   for (const slot of DESK_SLOTS) {
     const val = obj[slot.id];
     if (typeof val === 'string' && val.trim()) {
       const def = getDeskItemById(val.trim());
-      if (def && def.slot === slot.id) {
+      if (def && canPlaceItemInSlot(def, slot.id) && !usedIds.has(def.id)) {
         result[slot.id] = def.id;
+        usedIds.add(def.id);
       }
     }
   }
@@ -987,7 +1032,7 @@ export function serializeDeskPublicConfig(config: DeskPublicConfig | undefined):
   if (!config) return 'lv1';
   const e = config.equipped || {};
   const st = config.roomStatus ? `${config.roomStatus.preset || ''}:${config.roomStatus.text}` : '';
-  return `lv${config.level}:${e.mat || ''}|${e.lamp || ''}|${e.leftProp || ''}|${e.rightProp || ''}|${e.symbol || ''}|${st}`;
+  return `lv${config.level}:${e.mat || ''}|${e.lamp || ''}|${e.leftProp || ''}|${e.rightProp || ''}|${e.symbol || ''}|${e.backRight || ''}|${st}`;
 }
 
 export function createEmptySubjectMinutes(): Record<SubjectCategoryId, number> {

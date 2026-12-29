@@ -2,10 +2,12 @@ import crypto from 'node:crypto';
 import {
   ALL_CHEST_CATEGORIES,
   ALL_SUBJECT_CATEGORY_IDS,
+  canPlaceItemInSlot,
   CHEST_INTERVAL_MINUTES,
   computeDeskLevel,
   createEmptyChestMap,
   createEmptySubjectMinutes,
+  DESK_SLOTS,
   getChestItemsForCategory,
   getDeskItemById,
   getMilestoneItemsForCategory,
@@ -521,11 +523,16 @@ export async function equipDeskItem(
       delete doc.equipped[slot];
     } else {
       const def = getDeskItemById(itemId);
-      if (!def || def.slot !== slot) {
+      if (!def || !canPlaceItemInSlot(def, slot)) {
         throw new Error('INVALID_ITEM');
       }
       if (!doc.unlockedItems.includes(def.id)) {
         throw new Error('ITEM_LOCKED');
+      }
+      for (const s of DESK_SLOTS) {
+        if (s.id !== slot && doc.equipped[s.id] === def.id) {
+          delete doc.equipped[s.id];
+        }
       }
       doc.equipped[slot] = def.id;
     }
