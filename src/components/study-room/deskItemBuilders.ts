@@ -12,6 +12,7 @@ import {
   registerVoxelItemBuilders,
   type DeskAnimatedNode,
 } from './deskItemRegistry';
+import './deskItemPack2';
 
 export type { DeskAnimatedNode };
 

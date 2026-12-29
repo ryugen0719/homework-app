@@ -39,11 +39,14 @@ function renderItemThumb(
     pivot.remove(ch);
   }
 
+  const isWall = (item.slot as string) === 'wall';
+
   const inner = new THREE.Group();
   const pedGeo = new THREE.CylinderGeometry(0.145, 0.155, 0.014, 20);
   const pedMat = new THREE.MeshStandardMaterial({ color: '#EAE2D2', roughness: 0.9 });
   const ped = new THREE.Mesh(pedGeo, pedMat);
   ped.position.y = -0.007;
+  ped.visible = !isWall;
   inner.add(ped);
 
   if (item.slot === 'mat' && item.matPattern) {
@@ -72,7 +75,7 @@ function renderItemThumb(
   }
 
   pivot.add(inner);
-  pivot.rotation.set(0, item.slot === 'mat' ? 0.28 : 0.55, 0);
+  pivot.rotation.set(0, isWall ? 0.16 : item.slot === 'mat' ? 0.28 : 0.55, 0);
 
   const box = new THREE.Box3().setFromObject(inner);
   const center = new THREE.Vector3();
@@ -81,8 +84,12 @@ function renderItemThumb(
   box.getSize(dims);
   const maxDim = Math.max(dims.x, dims.y, dims.z, 0.14);
   const dist = maxDim * 2.45;
-  const elevFactor = item.slot === 'mat' ? 1.55 : 0.78;
-  camera.position.set(dist * 0.52, center.y + maxDim * elevFactor, dist * 0.96);
+  const elevFactor = isWall ? 0.22 : item.slot === 'mat' ? 1.55 : 0.78;
+  camera.position.set(
+    dist * (isWall ? 0.18 : 0.52),
+    center.y + maxDim * elevFactor,
+    dist * 0.96
+  );
   camera.lookAt(0, center.y, 0);
 
   renderer.render(scene, camera);

@@ -71,7 +71,9 @@ export default function VoxelItemPreview({
     rim.position.set(-1.8, 1.4, -1.6);
     scene.add(rim);
 
-    // 控えめな円形ターンテーブル台座
+    const isWall = (itemDef.slot as string) === 'wall';
+
+    // 控えめな円形ターンテーブル台座（壁掛けアイテムは台座なし）
     const pedestalGeo = new THREE.CylinderGeometry(0.16, 0.175, 0.018, 24);
     const pedestalMat = new THREE.MeshStandardMaterial({
       color: '#EAE2D2',
@@ -79,6 +81,7 @@ export default function VoxelItemPreview({
     });
     const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
     pedestal.position.y = -0.009;
+    pedestal.visible = !isWall;
     scene.add(pedestal);
 
     const unitBoxGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -96,7 +99,12 @@ export default function VoxelItemPreview({
       box.getSize(dims);
       const maxDim = Math.max(dims.x, dims.y, dims.z, 0.12);
       const dist = maxDim * 2.55;
-      camera.position.set(dist * 0.65, center.y + maxDim * 0.92, dist * 0.95);
+      const elevFactor = isWall ? 0.22 : 0.92;
+      camera.position.set(
+        dist * (isWall ? 0.18 : 0.65),
+        center.y + maxDim * elevFactor,
+        dist * 0.95
+      );
       camera.lookAt(0, center.y, 0);
     };
 
@@ -156,12 +164,14 @@ export default function VoxelItemPreview({
     const renderFrame = (nowMs: number) => {
       const tSec = (nowMs - startMs) * 0.001;
       if (!reduceMotion) {
-        pivot.rotation.y = tSec * 0.55;
+        pivot.rotation.y = isWall
+          ? 0.16 + Math.sin(tSec * 0.65) * 0.18
+          : tSec * 0.55;
         if (animatedNodes.length > 0) {
           updateDeskAnimatedNodes(animatedNodes, tSec);
         }
       } else {
-        pivot.rotation.y = 0.45;
+        pivot.rotation.y = isWall ? 0.16 : 0.45;
       }
       renderer.render(scene, camera);
       if (!reduceMotion) {
