@@ -20,7 +20,7 @@ export const ui = {
   weekGoalStep: 'h-2 rounded-full bg-line transition-colors duration-200',
   weekGoalStepComplete: 'h-2 rounded-full bg-reward transition-colors duration-200',
   weekGoalMessage: 'mt-2 text-xs sm:text-sm leading-relaxed text-ink',
-  panel: 'mb-0 rounded-2xl bg-card p-5 sm:p-6 shadow-card',
+  panel: 'mb-0 rounded-2xl border border-line/70 bg-card p-5 sm:p-6 shadow-card',
   panelHeading: 'mb-4 flex items-start justify-between gap-4 [&>div]:min-w-0 [&_h2]:m-0 [&_h2]:text-lg sm:[&_h2]:text-xl [&_h2]:font-bold [&_h2]:tracking-tight [&_p]:m-0 [&_p]:text-sm [&_p]:text-muted',
   count: 'shrink-0 pt-0.5 text-xs sm:text-sm tabular-nums text-muted font-medium',
   dayGrid: 'grid grid-cols-7 w-full',

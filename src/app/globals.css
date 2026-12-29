@@ -1069,3 +1069,42 @@ html[data-theme="dark"] .bg-danger {
     opacity: 0.65;
   }
 }
+
+
+/* Apple HIG Liquid Glass Functional Layer (sticky headers / floating toolbars only) */
+.glass-bar {
+  background-color: rgba(246, 248, 250, 0.78);
+  -webkit-backdrop-filter: blur(24px) saturate(1.45);
+  backdrop-filter: blur(24px) saturate(1.45);
+  border-bottom: 1px solid rgba(11, 18, 32, 0.08);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.65) inset;
+}
+
+html[data-theme="dark"] .glass-bar {
+  background-color: rgba(14, 17, 23, 0.76);
+  border-bottom: 1px solid rgba(240, 246, 252, 0.10);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .glass-bar {
+    background-color: rgba(14, 17, 23, 0.76);
+    border-bottom: 1px solid rgba(240, 246, 252, 0.10);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass-bar {
+    background-color: var(--bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .glass-bar {
+    background-color: var(--bg);
+    border-bottom-color: var(--line-strong);
+  }
+}

@@ -1766,12 +1766,12 @@ export default function Home() {
           : `${ui.shell} ${role === '生徒' && live.myTimer ? 'pb-24' : ''}`
       }
     >
-      {/* 上部固定: ヘッダー ＋ タブ切り替えバー（モバイルは高不透明でスクロール負荷軽減） */}
+      {/* 上部固定: Apple HIG Liquid Glass ヘッダー ＋ タブ切り替えバー */}
       <div
         className={
           isStudyRoomTab
-            ? 'shrink-0 z-30 w-full bg-canvas/98 sm:bg-canvas/95 sm:backdrop-blur-xl border-b border-line/60'
-            : 'sticky top-0 z-30 -mx-[max(0.875rem,env(safe-area-inset-left))] sm:-mx-6 px-[max(0.875rem,env(safe-area-inset-left))] sm:px-6 pt-3 sm:pt-4 pb-3 mb-4 bg-canvas/96 sm:bg-canvas/85 sm:backdrop-blur-xl space-y-2.5'
+            ? 'glass-bar shrink-0 z-30 w-full'
+            : 'glass-bar sticky top-0 z-30 -mx-[max(0.875rem,env(safe-area-inset-left))] sm:-mx-6 px-[max(0.875rem,env(safe-area-inset-left))] sm:px-6 pt-3 sm:pt-4 pb-3 mb-4 space-y-2.5'
         }
       >
         <div
@@ -2469,6 +2469,8 @@ export default function Home() {
           isLiveActive={Boolean(live.myTimer)}
           email={sessionUser?.email}
           provider={sessionUser?.provider}
+          loginId={sessionUser?.loginId}
+          hasLoginPassword={sessionUser?.hasLoginPassword}
           linkedLegacy={sessionUser?.linkedLegacy}
           groupName={sessionGroup?.name}
           groupMemberCount={sessionGroup?.memberCount}

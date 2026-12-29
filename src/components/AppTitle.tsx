@@ -36,7 +36,7 @@ export default function AppTitle({
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-          className="mb-3 grid size-14 place-items-center rounded-2xl bg-card border border-line shadow-subtle"
+          className="mb-3 grid size-14 place-items-center rounded-[16px] bg-white border border-black/[0.06] dark:border-white/15 shadow-[0_2px_8px_rgba(15,23,42,0.08)]"
         >
           <BrandMark size={38} />
         </m.div>
@@ -76,9 +76,9 @@ export default function AppTitle({
   return (
     <div className="group flex items-center gap-2 min-w-0 select-none">
       <m.span
-        whileHover={{ rotate: -4 }}
+        whileHover={{ rotate: -4, scale: 1.03 }}
         transition={{ type: 'spring', stiffness: 420, damping: 24 }}
-        className="grid size-8 sm:size-9 shrink-0 place-items-center rounded-xl bg-card shadow-subtle"
+        className="grid size-8 sm:size-9 shrink-0 place-items-center rounded-[10px] bg-white border border-black/[0.06] dark:border-white/15 shadow-[0_1px_4px_rgba(15,23,42,0.08)]"
       >
         <BrandMark size={24} />
       </m.span>

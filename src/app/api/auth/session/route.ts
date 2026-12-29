@@ -67,6 +67,8 @@ async function buildSessionResponsePayload(
       accountId,
       email: (authUser.email as string) || email || '',
       provider: (authUser.provider as string) || provider || 'unknown',
+      loginId: typeof student.loginId === 'string' && student.loginId ? student.loginId : null,
+      hasLoginPassword: Boolean(student.loginPasswordHash && student.loginPasswordSalt),
       displayName: (student.displayName as string) || (student.name as string) || 'ユーザー',
       color: (student.color as string) || DEFAULT_STUDENT_COLORS[0],
       icon: (student.icon as string) || DEFAULT_STUDENT_ICONS[0],

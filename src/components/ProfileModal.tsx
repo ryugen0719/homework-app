@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowLeftRight,
+  AtSign,
   BadgeCheck,
   BookOpen,
   Camera,
@@ -17,6 +18,7 @@ import {
   Moon,
   PencilLine,
   Shirt,
+  Smartphone,
   Sun,
   Trash2,
   Trophy,
@@ -68,6 +70,8 @@ interface ProfileModalProps {
   isLiveActive?: boolean;
   email?: string;
   provider?: string;
+  loginId?: string | null;
+  hasLoginPassword?: boolean;
   linkedLegacy?: boolean;
   groupName?: string;
   groupMemberCount?: number;
@@ -102,6 +106,8 @@ export default function ProfileModal({
   isLiveActive = false,
   email,
   provider,
+  loginId: initialLoginId,
+  hasLoginPassword: initialHasLoginPassword = false,
   linkedLegacy = false,
   groupName,
   groupMemberCount,
@@ -114,7 +120,14 @@ export default function ProfileModal({
   onClose,
   onUpdated,
 }: ProfileModalProps) {
-  const [mode, setMode] = useState<'view' | 'edit' | 'migrate' | 'avatar'>('view');
+  const [mode, setMode] = useState<'view' | 'edit' | 'migrate' | 'avatar' | 'credentials' | 'device-approve'>('view');
+  const [credLoginId, setCredLoginId] = useState(initialLoginId || '');
+  const [credPassword, setCredPassword] = useState('');
+  const [credCurrentId, setCredCurrentId] = useState(initialLoginId || '');
+  const [credHasPassword, setCredHasPassword] = useState(initialHasLoginPassword);
+  const [approveCode, setApproveCode] = useState('');
+  const [approvePreview, setApprovePreview] = useState<{ valid: boolean; deviceLabel?: string; expired?: boolean } | null>(null);
+  const [approveDoneDevice, setApproveDoneDevice] = useState('');
   const [avatarDraft, setAvatarDraft] = useState<VoxelAvatarConfig>(() =>
     resolveAvatarConfig(student.avatarConfig, true, 0)
   );
@@ -508,6 +521,115 @@ export default function ProfileModal({
     }
   };
 
+  const handleSaveCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError('');
+    try {
+      const res = await fetch('/api/auth/credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set',
+          loginId: credLoginId.trim(),
+          password: credPassword,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        loginId?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(data.error || 'ID・パスワード設定を保存できませんでした');
+        return;
+      }
+      setCredCurrentId(data.loginId || credLoginId.trim().toLowerCase());
+      setCredHasPassword(true);
+      setCredPassword('');
+      playAppSound('heart');
+      onUpdated({}, 'ID・パスワードログインを設定しました');
+      setMode('view');
+    } catch {
+      setError('通信エラーが発生しました');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDisableCredentials = async () => {
+    setSaving(true);
+    setError('');
+    try {
+      const res = await fetch('/api/auth/credentials', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'disable' }),
+      });
+      if (!res.ok) {
+        setError('解除に失敗しました');
+        return;
+      }
+      setCredCurrentId('');
+      setCredLoginId('');
+      setCredPassword('');
+      setCredHasPassword(false);
+      onUpdated({}, 'ID・パスワードログインを解除しました');
+      setMode('view');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleCheckApproveCode = async (nextCode: string) => {
+    setApproveCode(nextCode);
+    setApproveDoneDevice('');
+    setError('');
+    if (nextCode.length < 6) {
+      setApprovePreview(null);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/auth/device-login?code=${encodeURIComponent(nextCode)}`, { cache: 'no-store' });
+      const data = (await res.json().catch(() => ({ valid: false }))) as {
+        valid: boolean;
+        deviceLabel?: string;
+        expired?: boolean;
+      };
+      setApprovePreview(data);
+    } catch {
+      setApprovePreview({ valid: false });
+    }
+  };
+
+  const handleApproveDevice = async () => {
+    if (approveCode.length !== 6) return;
+    setSaving(true);
+    setError('');
+    try {
+      const res = await fetch('/api/auth/device-login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'approve', code: approveCode }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        deviceLabel?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(data.error || '承認できませんでした');
+        return;
+      }
+      playAppSound('heart');
+      setApproveDoneDevice(data.deviceLabel || '別の端末');
+      setApproveCode('');
+      setApprovePreview(null);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const subViewTitle =
     mode === 'edit'
       ? 'プロフィールを編集'
@@ -515,7 +637,11 @@ export default function ProfileModal({
         ? '自習室キャラクター'
         : mode === 'migrate'
           ? '以前のアカウントを引き継ぐ'
-          : '';
+          : mode === 'credentials'
+            ? 'ID・パスワードログイン'
+            : mode === 'device-approve'
+              ? '別端末のログインを承認'
+              : '';
 
   return (
     <div
@@ -1089,6 +1215,59 @@ export default function ProfileModal({
                   </button>
                 )}
 
+                {/* ID・パスワードログイン設定 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setCredLoginId(credCurrentId);
+                    setCredPassword('');
+                    setMode('credentials');
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
+                      <AtSign size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-bold text-ink">ID・パスワードログイン</p>
+                      <p className="m-0 text-[11px] text-muted truncate">
+                        {credCurrentId && credHasPassword
+                          ? `設定済み（@${credCurrentId}）`
+                          : 'Google未ログインの端末用に設定'}
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight size={15} className="text-muted shrink-0" />
+                </button>
+
+                {/* 別端末のログイン承認 */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setApproveCode('');
+                    setApprovePreview(null);
+                    setApproveDoneDevice('');
+                    setMode('device-approve');
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
+                      <Smartphone size={15} />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-xs font-bold text-ink">別端末のログインを承認</p>
+                      <p className="m-0 text-[11px] text-muted truncate">
+                        6桁のワンタイムコードを入力して許可
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight size={15} className="text-muted shrink-0" />
+                </button>
+
                 {/* ログインアカウント情報 */}
                 {email && (
                   <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
@@ -1370,6 +1549,169 @@ export default function ProfileModal({
                 </button>
               </div>
             </div>
+          </div>
+        ) : mode === 'credentials' ? (
+          /* ID・パスワードログイン設定モード */
+          <form onSubmit={handleSaveCredentials} className="px-4 sm:px-5 pt-3.5 pb-5 space-y-3.5">
+            <p className="m-0 text-center text-[11px] leading-relaxed text-muted">
+              設定すると Google 未ログインの iPad や PC からでも ID＋パスワードで安全にログインできます（5回連続失敗で15分ロック）。
+            </p>
+
+            <div>
+              <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="cred-login-id">
+                ユーザーID（半角英数字・_ / 3〜20文字）
+              </label>
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted">
+                  @
+                </span>
+                <input
+                  id="cred-login-id"
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  maxLength={20}
+                  value={credLoginId}
+                  onChange={(e) => setCredLoginId(e.target.value.replace(/^@+/, '').toLowerCase())}
+                  placeholder="例: ryusei_01"
+                  className="w-full pl-8 pr-3.5 py-2.5 text-sm font-mono rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
+                  required
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="cred-password">
+                パスワード{credHasPassword ? '（変更する場合のみ入力）' : '（必須）'}
+              </label>
+              <input
+                id="cred-password"
+                type="password"
+                autoComplete="new-password"
+                maxLength={64}
+                value={credPassword}
+                onChange={(e) => setCredPassword(e.target.value)}
+                placeholder="8文字以上・英字と数字を含む"
+                className="w-full px-3.5 py-2.5 text-sm font-mono rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
+                required={!credHasPassword}
+              />
+              <div className="mt-2 flex flex-wrap gap-3 text-[11px]">
+                <span className={credPassword.length >= 8 || (!credPassword && credHasPassword) ? 'text-reward-ink font-semibold' : 'text-muted'}>
+                  8文字以上
+                </span>
+                <span className={(/[a-zA-Z]/.test(credPassword) && /[0-9]/.test(credPassword)) || (!credPassword && credHasPassword) ? 'text-reward-ink font-semibold' : 'text-muted'}>
+                  英字＋数字
+                </span>
+              </div>
+            </div>
+
+            {error && (
+              <p className="text-xs font-semibold text-danger bg-danger/10 border border-danger/20 rounded-xl px-3 py-2">
+                {error}
+              </p>
+            )}
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-line/60">
+              {credHasPassword ? (
+                <button
+                  type="button"
+                  onClick={() => void handleDisableCredentials()}
+                  disabled={saving}
+                  className="text-xs font-semibold text-rose-600 hover:underline cursor-pointer"
+                >
+                  IDログインを解除
+                </button>
+              ) : (
+                <span />
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={resetEditDraft}
+                  disabled={saving}
+                  className="px-4 py-2 text-xs font-bold rounded-full border border-line text-muted hover:text-ink cursor-pointer"
+                >
+                  戻る
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving || credLoginId.trim().length < 3 || (!credHasPassword && credPassword.length < 8)}
+                  className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-full bg-primary-fill text-white hover:bg-primary-hover active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                >
+                  {saving ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}
+                  <span>保存する</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        ) : mode === 'device-approve' ? (
+          /* 別端末ログイン承認モード */
+          <div className="px-4 sm:px-5 pt-3.5 pb-5 space-y-3.5">
+            {approveDoneDevice ? (
+              <div className="space-y-3 text-center py-4">
+                <div className="mx-auto grid size-12 place-items-center rounded-2xl bg-reward-soft text-reward-ink">
+                  <Check size={24} />
+                </div>
+                <p className="m-0 text-sm font-bold text-ink">{approveDoneDevice} を承認しました</p>
+                <p className="m-0 text-xs text-muted">数秒以内に別端末が自動ログインされます。</p>
+                <button
+                  type="button"
+                  onClick={resetEditDraft}
+                  className="px-5 py-2 text-xs font-bold rounded-full border border-line text-ink hover:bg-card-subtle cursor-pointer"
+                >
+                  戻る
+                </button>
+              </div>
+            ) : (
+              <>
+                <p className="m-0 text-center text-[11px] leading-relaxed text-muted">
+                  別端末のログイン画面（別端末タブ）に表示されている6桁の数字を入力してください。
+                </p>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={approveCode}
+                  onChange={(e) => void handleCheckApproveCode(e.target.value.replace(/\D+/g, '').slice(0, 6))}
+                  placeholder="123456"
+                  className="w-full px-4 py-3 text-center text-2xl font-mono font-bold tracking-[0.26em] rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
+                />
+                {approvePreview?.valid && (
+                  <div className="rounded-xl border border-primary/25 bg-primary-soft/60 px-3.5 py-2.5 text-center text-xs text-ink">
+                    リクエスト元: <span className="font-bold">{approvePreview.deviceLabel}</span>
+                  </div>
+                )}
+                {approvePreview && !approvePreview.valid && (
+                  <p className="m-0 text-center text-xs text-danger">
+                    {approvePreview.expired ? 'コードの有効期限が切れています。' : '有効なコードが見つかりません。'}
+                  </p>
+                )}
+                {error && (
+                  <p className="text-xs font-semibold text-danger bg-danger/10 border border-danger/20 rounded-xl px-3 py-2">
+                    {error}
+                  </p>
+                )}
+                <div className="flex items-center justify-end gap-2 pt-2 border-t border-line/60">
+                  <button
+                    type="button"
+                    onClick={resetEditDraft}
+                    disabled={saving}
+                    className="px-4 py-2 text-xs font-bold rounded-full border border-line text-muted hover:text-ink cursor-pointer"
+                  >
+                    キャンセル
+                  </button>
+                  <button
+                    type="button"
+                    disabled={saving || !approvePreview?.valid}
+                    onClick={() => void handleApproveDevice()}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-full bg-primary-fill text-white hover:bg-primary-hover active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {saving ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}
+                    <span>ログインを承認</span>
+                  </button>
+                </div>
+              </>
+            )}
           </div>
         ) : mode === 'migrate' ? (
           /* 旧アカウント引き継ぎモード */
