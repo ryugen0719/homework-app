@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { database, isStudentDate, sessionsFromDay, validDate } from '../../../../lib/homework-server';
+import { database, isStudentDate, resolveUserGroupId, sessionsFromDay, validDate } from '../../../../lib/homework-server';
 import { syncBoardPostUpsert } from '../../../../lib/board-server';
 import { applyDeskSessionChange } from '../../../../lib/desk-server';
 
@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     if (students.empty || students.docs[0].get('status') === 'suspended') return respond('連携キーを確認してください', 401);
     const studentDoc = students.docs[0];
     const studentId = studentDoc.id;
-    const teacherId = (studentDoc.get('teacherId') as string) || 'default-teacher';
+    const groupId = await resolveUserGroupId(db, studentId);
     const body = await request.json() as Record<string, unknown>;
     const date = body.date;
     const content = typeof body.content === 'string' ? body.content.trim() : '';
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
       tx.set(ref, { date, sessions, updatedAt: now }, { merge: true });
     });
     try {
-      await syncBoardPostUpsert(db, teacherId, studentId, {
+      await syncBoardPostUpsert(db, groupId, studentId, {
         id,
         date,
         content,

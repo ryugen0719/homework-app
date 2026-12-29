@@ -7,21 +7,21 @@ type CacheEntry<T> = {
 
 interface HomeworkServerCacheStore {
   authCache: Map<string, CacheEntry<AuthIdentity>>;
-  teacherGroupCache: Map<string, CacheEntry<string>>;
+  userGroupCache: Map<string, CacheEntry<string>>;
   rankingSnapshotCache: Map<string, CacheEntry<unknown>>;
   chatRoomsCache: Map<string, CacheEntry<unknown>>;
   boardCache: Map<string, CacheEntry<unknown>>;
 }
 
 const AUTH_CACHE_TTL_MS = 60_000;
-const AUTH_CACHE_MAX_SIZE = 200;
-const TEACHER_GROUP_CACHE_TTL_MS = 300_000;
+const AUTH_CACHE_MAX_SIZE = 500;
+const USER_GROUP_CACHE_TTL_MS = 300_000;
 const RANKING_CACHE_TTL_MS = 30_000;
-const RANKING_CACHE_MAX_SIZE = 50;
+const RANKING_CACHE_MAX_SIZE = 100;
 const CHAT_ROOMS_CACHE_TTL_MS = 15_000;
 const CHAT_ROOMS_CACHE_MAX_SIZE = 100;
 const BOARD_CACHE_TTL_MS = 15_000;
-const BOARD_CACHE_MAX_SIZE = 50;
+const BOARD_CACHE_MAX_SIZE = 100;
 
 const globalStore = globalThis as typeof globalThis & {
   __homeworkServerCache?: HomeworkServerCacheStore;
@@ -31,12 +31,15 @@ function getStore(): HomeworkServerCacheStore {
   if (!globalStore.__homeworkServerCache) {
     globalStore.__homeworkServerCache = {
       authCache: new Map(),
-      teacherGroupCache: new Map(),
+      userGroupCache: new Map(),
       rankingSnapshotCache: new Map(),
       chatRoomsCache: new Map(),
       boardCache: new Map(),
     };
   } else {
+    if (!globalStore.__homeworkServerCache.userGroupCache) {
+      globalStore.__homeworkServerCache.userGroupCache = new Map();
+    }
     if (!globalStore.__homeworkServerCache.chatRoomsCache) {
       globalStore.__homeworkServerCache.chatRoomsCache = new Map();
     }
@@ -73,42 +76,46 @@ function setBounded<T>(
   map.set(key, { value, expiresAt: Date.now() + ttlMs });
 }
 
-export function getCachedAuth(token: string): AuthIdentity | null {
-  return getFresh(getStore().authCache, token);
+export function getCachedAuth(key: string): AuthIdentity | null {
+  return getFresh(getStore().authCache, key);
 }
 
-export function setCachedAuth(token: string, identity: AuthIdentity): void {
-  setBounded(getStore().authCache, token, identity, AUTH_CACHE_TTL_MS, AUTH_CACHE_MAX_SIZE);
+export function setCachedAuth(key: string, identity: AuthIdentity): void {
+  setBounded(getStore().authCache, key, identity, AUTH_CACHE_TTL_MS, AUTH_CACHE_MAX_SIZE);
 }
 
-export function invalidateAuthCache(studentId?: string): void {
+export function invalidateAuthCache(accountIdOrUid?: string): void {
   const { authCache } = getStore();
-  if (!studentId) {
+  if (!accountIdOrUid) {
     authCache.clear();
     return;
   }
-  for (const [token, entry] of authCache.entries()) {
-    if (entry.value.role === 'student' && entry.value.studentId === studentId) {
-      authCache.delete(token);
+  for (const [key, entry] of authCache.entries()) {
+    if (
+      key === accountIdOrUid ||
+      entry.value.studentId === accountIdOrUid ||
+      entry.value.uid === accountIdOrUid
+    ) {
+      authCache.delete(key);
     }
   }
 }
 
-export function getCachedTeacherGroupId(teacherId: string): string | null {
-  return getFresh(getStore().teacherGroupCache, teacherId);
+export function getCachedUserGroupId(studentId: string): string | null {
+  return getFresh(getStore().userGroupCache, studentId);
 }
 
-export function setCachedTeacherGroupId(teacherId: string, groupId: string): void {
-  setBounded(getStore().teacherGroupCache, teacherId, groupId, TEACHER_GROUP_CACHE_TTL_MS, 100);
+export function setCachedUserGroupId(studentId: string, groupId: string): void {
+  setBounded(getStore().userGroupCache, studentId, groupId, USER_GROUP_CACHE_TTL_MS, 500);
 }
 
-export function invalidateTeacherGroupCache(teacherId?: string): void {
-  const { teacherGroupCache } = getStore();
-  if (!teacherId) {
-    teacherGroupCache.clear();
+export function invalidateUserGroupCache(studentId?: string): void {
+  const { userGroupCache } = getStore();
+  if (!studentId) {
+    userGroupCache.clear();
     return;
   }
-  teacherGroupCache.delete(teacherId);
+  userGroupCache.delete(studentId);
 }
 
 export function getCachedRankingSnapshot<T>(key: string): T | null {

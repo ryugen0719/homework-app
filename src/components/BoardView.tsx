@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 /* eslint-disable @next/next/no-img-element */
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -212,9 +212,7 @@ function BoardInlinePhoto({
     if (!inView || evidenceBlobUrlCache.has(pathname)) return;
 
     let active = true;
-    fetch(`/api/evidence?pathname=${encodeURIComponent(pathname)}`, {
-      headers: { 'x-app-token': token },
-    })
+    fetch(`/api/evidence?pathname=${encodeURIComponent(pathname)}`)
       .then((res) => {
         if (!res.ok) throw new Error();
         return res.blob();
@@ -413,7 +411,7 @@ function BoardView({
     try {
       await fetch('/api/board', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'seen' }),
       });
       onUnreadChange?.(false);
@@ -438,7 +436,6 @@ function BoardView({
 
       try {
         const res = await fetch('/api/board?bucket=latest', {
-          headers: { 'x-app-token': token },
           cache: 'no-store',
         });
         const data = (await res.json().catch(() => null)) as {
@@ -735,7 +732,6 @@ function BoardView({
       if (prevBucketId) {
         const targetBucket = prevBucketId;
         const res = await fetch(`/api/board?bucket=${encodeURIComponent(targetBucket)}`, {
-          headers: { 'x-app-token': token },
           cache: 'no-store',
         });
         const data = (await res.json().catch(() => null)) as {
@@ -783,7 +779,6 @@ function BoardView({
       });
 
       const res = await fetch(`/api/board?${query.toString()}`, {
-        headers: { 'x-app-token': token },
         cache: 'no-store',
       });
       const data = (await res.json().catch(() => null)) as {
@@ -853,7 +848,7 @@ function BoardView({
     try {
       const res = await fetch('/api/board', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'post-note', text }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -896,7 +891,7 @@ function BoardView({
     try {
       const res = await fetch('/api/board', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'delete-note', postId: post.id, bucketId }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -958,7 +953,7 @@ function BoardView({
     try {
       const res = await fetch('/api/board', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'react', postId: post.id, bucketId, emoji }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -996,7 +991,7 @@ function BoardView({
     try {
       const res = await fetch('/api/board', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'comment', postId: post.id, bucketId, text }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -1035,7 +1030,7 @@ function BoardView({
     try {
       const res = await fetch('/api/board', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'delete-comment',
           postId: post.id,

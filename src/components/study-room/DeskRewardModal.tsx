@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useState } from 'react';
 import dynamic from 'next/dynamic';
@@ -55,7 +55,7 @@ export default function DeskRewardModal({
     try {
       const res = await fetch('/api/desk', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'equip', slot, itemId }),
       });
       if (res.ok) {
@@ -73,7 +73,7 @@ export default function DeskRewardModal({
     try {
       const res = await fetch('/api/desk', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'open-chest', category }),
       });
       const json = (await res.json().catch(() => null)) as { ok?: boolean; itemId?: string } | null;

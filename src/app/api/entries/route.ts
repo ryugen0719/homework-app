@@ -54,17 +54,11 @@ export async function GET(request: Request) {
     const reqStudentId = url.searchParams.get('studentId');
     const previewMinutes = url.searchParams.get('previewMinutes');
 
-    // 対象生徒IDの特定と認可検証
-    let targetStudentId = '';
-    if (auth.role === 'student') {
-      if (reqStudentId && reqStudentId !== auth.studentId) {
-        return respond('他の生徒の記録にはアクセスできません', 403);
-      }
-      targetStudentId = auth.studentId;
-    } else {
-      // 先生の場合
-      targetStudentId = reqStudentId || 'default-student';
+    // 認可: 本人の記録のみアクセス可
+    if (reqStudentId && reqStudentId !== auth.studentId) {
+      return respond('他のユーザーの記録にはアクセスできません', 403);
     }
+    const targetStudentId = auth.studentId;
 
     const studentDaysRef = db.collection('students').doc(targetStudentId).collection('days');
 
@@ -120,26 +114,9 @@ export async function GET(request: Request) {
       return NextResponse.json({ entries }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
-    // 未確認の最古の日
+    // 未確認の最古の日（廃止済み）
     if (oldestUnreviewed !== null) {
-      if (auth.role !== 'teacher') return respond('この操作はできません', 403);
-      if (oldestUnreviewed !== 'true') return respond('検索内容を確認してください', 400);
-
-      let snapshots = await studentDaysRef.select('sessions', 'review').get();
-      if (snapshots.empty && targetStudentId === 'default-student') {
-        snapshots = await db.collection('days').select('sessions', 'review').get();
-      }
-
-      const earliest = snapshots.docs
-        .filter((snapshot) => validDate(snapshot.id) && snapshot.id <= todayJst())
-        .sort((left, right) => left.id < right.id ? -1 : left.id > right.id ? 1 : 0)
-        .find((snapshot) => {
-          const data = snapshot.data();
-          const rawReview = data.review && typeof data.review === 'object' ? data.review as Payload : {};
-          const reviewed = typeof rawReview.comment === 'string' && typeof rawReview.reviewedAt === 'string';
-          return sessionsFromDay(data).length > 0 && !reviewed;
-        });
-      return NextResponse.json({ date: earliest?.id ?? null }, { headers: { 'Cache-Control': 'no-store' } });
+      return respond('この機能は利用できません', 404);
     }
 
     // 日付範囲の作成
@@ -224,16 +201,11 @@ export async function PUT(request: Request) {
     const { action, ...value } = await request.json() as Payload;
     const db = database();
 
-    // 生徒特定
-    let targetStudentId = '';
-    if (auth.role === 'student') {
-      if (value.studentId && value.studentId !== auth.studentId) {
-        return respond('他の生徒の記録は変更できません', 403);
-      }
-      targetStudentId = auth.studentId;
-    } else {
-      targetStudentId = typeof value.studentId === 'string' ? value.studentId : 'default-student';
+    // 認可: 本人の記録のみ変更可
+    if (value.studentId && value.studentId !== auth.studentId) {
+      return respond('他のユーザーの記録は変更できません', 403);
     }
+    const targetStudentId = auth.studentId;
 
     const studentRef = db.collection('students').doc(targetStudentId);
     const dayRef = studentRef.collection('days').doc(String(value.date || ''));
@@ -254,6 +226,7 @@ export async function PUT(request: Request) {
       const startedAt = typeof value.startedAt === 'string' ? value.startedAt : undefined;
       const endedAt = typeof value.endedAt === 'string' ? value.endedAt : undefined;
       const clearLiveTimer = Boolean(value.clearLiveTimer);
+      const hasShareToBoardField = typeof value.shareToBoard === 'boolean';
       const now = new Date().toISOString();
 
       const savedMeta = await db.runTransaction(async (transaction) => {
@@ -269,6 +242,9 @@ export async function PUT(request: Request) {
         const subjectField = hasSubjectField
           ? (normalizedSubject ? { subject: normalizedSubject } : {})
           : (old?.subject ? { subject: old.subject } : {});
+        const shareToBoard = hasShareToBoardField
+          ? (value.shareToBoard as boolean)
+          : (old?.shareToBoard !== false);
         const next = {
           id,
           content,
@@ -280,6 +256,7 @@ export async function PUT(request: Request) {
           ...(endedAt ? { endedAt } : old?.endedAt ? { endedAt: old.endedAt } : {}),
           ...(old?.syncOrigin ? { syncOrigin: old.syncOrigin } : {}),
           ...(old?.externalRecordId ? { externalRecordId: old.externalRecordId } : {}),
+          shareToBoard,
           createdAt: old?.createdAt || now,
           updatedAt: now,
         };
@@ -291,22 +268,26 @@ export async function PUT(request: Request) {
         return { next, isExisting: Boolean(old), oldCreatedAt: old?.createdAt };
       });
       if (clearLiveTimer) {
-        await removeGroupLiveEntry(db, auth.teacherId || 'default-teacher', targetStudentId, {
+        await removeGroupLiveEntry(db, auth.groupId, targetStudentId, {
           recordLeaveEvent: true,
         });
       }
       try {
-        await syncBoardPostUpsert(db, auth.teacherId || 'default-teacher', targetStudentId, {
-          id: savedMeta.next.id,
-          date,
-          content: savedMeta.next.content,
-          subject: 'subject' in savedMeta.next && typeof savedMeta.next.subject === 'string' ? savedMeta.next.subject : undefined,
-          minutes: savedMeta.next.minutes,
-          evidencePath: savedMeta.next.evidencePath,
-          source: savedMeta.next.source === 'live' || savedMeta.next.source === 'manual' ? savedMeta.next.source : undefined,
-          createdAt: savedMeta.next.createdAt,
-          updatedAt: savedMeta.next.updatedAt,
-        });
+        if (savedMeta.next.shareToBoard === false) {
+          await syncBoardPostDelete(db, auth.groupId, targetStudentId, savedMeta.next.id);
+        } else {
+          await syncBoardPostUpsert(db, auth.groupId, targetStudentId, {
+            id: savedMeta.next.id,
+            date,
+            content: savedMeta.next.content,
+            subject: 'subject' in savedMeta.next && typeof savedMeta.next.subject === 'string' ? savedMeta.next.subject : undefined,
+            minutes: savedMeta.next.minutes,
+            evidencePath: savedMeta.next.evidencePath,
+            source: savedMeta.next.source === 'live' || savedMeta.next.source === 'manual' ? savedMeta.next.source : undefined,
+            createdAt: savedMeta.next.createdAt,
+            updatedAt: savedMeta.next.updatedAt,
+          });
+        }
       } catch {
         // 掲示板同期エラーは元の記録保存を失敗させない
       }
@@ -373,7 +354,7 @@ export async function PUT(request: Request) {
         }
       }
       try {
-        await syncBoardPostDelete(db, auth.teacherId || 'default-teacher', targetStudentId, value.sessionId);
+        await syncBoardPostDelete(db, auth.groupId, targetStudentId, value.sessionId);
       } catch {
         // ignore board sync failure
       }
@@ -390,7 +371,7 @@ export async function PUT(request: Request) {
       if (!['image/jpeg', 'image/png', 'image/webp'].includes(blob.contentType) || blob.size > 5 * 1024 * 1024) return respond('画像は5MB以下のJPEG、PNG、WebPにしてください', 400);
 
       const date = value.date as string;
-      const previousPath = await db.runTransaction(async (transaction) => {
+      const photoMeta = await db.runTransaction(async (transaction) => {
         const snapshot = await transaction.get(dayRef);
         let previous = snapshot.data() || {};
         if (!snapshot.exists && targetStudentId === 'default-student') {
@@ -406,41 +387,24 @@ export async function PUT(request: Request) {
           sessions: sessions.map((session) => session.id === value.sessionId ? { ...session, evidencePath: value.evidencePath as string, updatedAt: new Date().toISOString() } : session),
           updatedAt: new Date().toISOString(),
         }, { merge: true });
-        return old.evidencePath || '';
+        return { previousPath: old.evidencePath || '', shareToBoard: old.shareToBoard !== false };
       });
 
-      if (previousPath === null) return respond('記録が見つかりません', 404);
-      if (previousPath) await del(previousPath).catch(() => undefined);
-      try {
-        await syncBoardPostPhoto(db, auth.teacherId || 'default-teacher', targetStudentId, value.sessionId, value.evidencePath);
-      } catch {
-        // ignore board sync failure
+      if (!photoMeta) return respond('記録が見つかりません', 404);
+      if (photoMeta.previousPath) await del(photoMeta.previousPath).catch(() => undefined);
+      if (photoMeta.shareToBoard) {
+        try {
+          await syncBoardPostPhoto(db, auth.groupId, targetStudentId, value.sessionId, value.evidencePath);
+        } catch {
+          // ignore board sync failure
+        }
       }
       invalidateRankingCache();
       return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     if (action === 'review' || action === 'review-save') {
-      if (auth.role !== 'teacher' || !validDate(value.date) || value.date > todayJst()) return respond('この操作はできません', 403);
-      if (typeof value.comment !== 'string' || value.comment.length > 1000) return respond('返信コメントを確認してください', 400);
-      const comment = value.comment.trim();
-      const date = value.date as string;
-
-      const found = await db.runTransaction(async (transaction) => {
-        const snapshot = await transaction.get(dayRef);
-        let previous = snapshot.data() || {};
-        if (!snapshot.exists && targetStudentId === 'default-student') {
-          const oldSnap = await transaction.get(db.collection('days').doc(date));
-          if (oldSnap.exists) previous = oldSnap.data() || {};
-        }
-
-        if (!sessionsFromDay(previous).length) return false;
-        transaction.set(dayRef, { date, review: { comment, reviewedAt: new Date().toISOString() } }, { merge: true });
-        return true;
-      });
-
-      if (!found) return respond('学習記録がありません', 404);
-      return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
+      return respond('この操作は利用できません', 404);
     }
 
     return respond('更新内容を確認してください', 400);

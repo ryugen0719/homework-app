@@ -10,7 +10,9 @@ import {
   Check,
   Clock,
   Flame,
+  Globe,
   LoaderCircle,
+  Lock,
   Plus,
   Sparkles,
   Timer,
@@ -47,6 +49,7 @@ export interface StudyComposerDraft {
   content: string;
   minutes: string;
   subject: string;
+  shareToBoard?: boolean;
 }
 
 export type StudyPointPreview = SavePointsPreview;
@@ -604,6 +607,46 @@ export default function StudyComposerModal({
             ) : null}
           </div>
         )}
+
+        {/* タイムライン公開設定 */}
+        <button
+          type="button"
+          onClick={() => onChangeDraft({ shareToBoard: draft.shareToBoard === false })}
+          className={`flex w-full items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-left transition cursor-pointer ${
+            draft.shareToBoard === false
+              ? 'border-line bg-card-subtle/50 text-muted'
+              : 'border-primary/25 bg-primary/5 text-ink'
+          }`}
+        >
+          <div className="flex min-w-0 items-center gap-2.5">
+            {draft.shareToBoard === false ? (
+              <Lock size={15} className="shrink-0 text-muted" />
+            ) : (
+              <Globe size={15} className="shrink-0 text-primary" />
+            )}
+            <div className="min-w-0">
+              <p className="m-0 text-xs font-semibold text-ink">
+                {draft.shareToBoard === false ? '自分だけ（非公開）' : 'タイムラインに共有'}
+              </p>
+              <p className="m-0 text-[11px] text-muted">
+                {draft.shareToBoard === false
+                  ? 'この記録と写真は他のメンバーには表示されません'
+                  : '同じ自習室の友達に記録と写真を公開します'}
+              </p>
+            </div>
+          </div>
+          <span
+            className={`relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors ${
+              draft.shareToBoard === false ? 'bg-line-strong' : 'bg-primary'
+            }`}
+          >
+            <span
+              className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                draft.shareToBoard === false ? 'left-0.5' : 'left-[18px]'
+              }`}
+            />
+          </span>
+        </button>
 
         {/* エラー表示 */}
         {error && (

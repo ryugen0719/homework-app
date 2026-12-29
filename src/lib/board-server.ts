@@ -3,7 +3,6 @@ import {
   DEFAULT_STUDENT_COLORS,
   DEFAULT_STUDENT_ICONS,
   offsetDateJst,
-  resolveTeacherGroupId,
   sessionsFromDay,
 } from './homework-server';
 import {
@@ -23,70 +22,75 @@ import { isValidSchoolLevel, type SchoolLevel } from './subject-classifier';
 const todayJst = () =>
   new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
 
-export async function resolveBoardId(
-  db: FirebaseFirestore.Firestore,
-  teacherId = 'default-teacher'
-): Promise<string> {
-  const safeTeacherId = teacherId || 'default-teacher';
-  const groupId = await resolveTeacherGroupId(db, safeTeacherId);
-  return groupId ? `group_${groupId}` : `group_default_${safeTeacherId}`;
+export async function resolveBoardId(groupId: string): Promise<string> {
+  return `group_${groupId}`;
 }
 
 export async function getBoardMembers(
   db: FirebaseFirestore.Firestore,
-  teacherId = 'default-teacher'
+  groupId: string
 ): Promise<BoardMember[]> {
-  const safeTeacherId = teacherId || 'default-teacher';
-  const snapshot = await db
-    .collection('students')
-    .where('teacherId', '==', safeTeacherId)
+  if (!groupId) return [];
+  const membersSnap = await db
+    .collection('groups')
+    .doc(groupId)
+    .collection('members')
     .get();
 
-  const members: BoardMember[] = [];
-  for (const doc of snapshot.docs) {
-    const d = doc.data() || {};
-    if (d.status === 'suspended') continue;
-    members.push({
-      id: doc.id,
-      displayName: (d.displayName as string) || (d.name as string) || '生徒',
-      color: (d.color as string) || DEFAULT_STUDENT_COLORS[0],
-      icon: (d.icon as string) || DEFAULT_STUDENT_ICONS[0],
-      ...(typeof d.avatarUrl === 'string' && d.avatarUrl ? { avatarUrl: d.avatarUrl } : {}),
-    });
-  }
-  return members;
+  const activeDocs = membersSnap.docs.filter((doc) => doc.data()?.status !== 'suspended');
+  const members = await Promise.all(
+    activeDocs.map(async (mDoc) => {
+      const m = mDoc.data() || {};
+      const sid = (m.studentId as string) || mDoc.id;
+      const sSnap = await db.collection('students').doc(sid).get();
+      const d = sSnap.exists ? sSnap.data() || {} : {};
+      if (d.status === 'suspended') return null;
+      return {
+        id: sid,
+        displayName: (d.displayName as string) || (d.name as string) || (m.displayName as string) || 'ユーザー',
+        color: (d.color as string) || (m.color as string) || DEFAULT_STUDENT_COLORS[0],
+        icon: (d.icon as string) || (m.icon as string) || DEFAULT_STUDENT_ICONS[0],
+        ...(typeof d.avatarUrl === 'string' && d.avatarUrl ? { avatarUrl: d.avatarUrl } : {}),
+      } satisfies BoardMember;
+    })
+  );
+  return members.filter((m): m is BoardMember => m !== null);
 }
 
 /**
  * 掲示板がまだ空（buckets/latest が存在しない）場合、
- * 直近30日分の全アクティブ生徒の勉強記録（最大30件）を初回バックフィルする。
+ * 直近30日分のグループメンバーの公開勉強記録（最大30件）を初回バックフィルする。
  */
 export async function ensureBoardSeeded(
   db: FirebaseFirestore.Firestore,
   boardId: string,
-  teacherId = 'default-teacher'
+  groupId: string
 ): Promise<void> {
   const boardRef = db.collection('studyBoards').doc(boardId);
   const latestRef = boardRef.collection('buckets').doc('latest');
   const latestSnap = await latestRef.get();
   if (latestSnap.exists) return;
 
-  const safeTeacherId = teacherId || 'default-teacher';
-  const studentsSnap = await db
-    .collection('students')
-    .where('teacherId', '==', safeTeacherId)
-    .get();
+  const membersSnap = groupId
+    ? await db.collection('groups').doc(groupId).collection('members').get()
+    : null;
+  const studentIds = membersSnap
+    ? membersSnap.docs
+        .filter((d) => d.data()?.status !== 'suspended')
+        .map((d) => String(d.data()?.studentId || d.id))
+    : [];
 
   const endDate = todayJst();
   const startDate = offsetDateJst(endDate, -29);
   const seededPosts: BoardPost[] = [];
 
-  for (const sDoc of studentsSnap.docs) {
+  for (const studentId of studentIds) {
+    const sDoc = await db.collection('students').doc(studentId).get();
+    if (!sDoc.exists) continue;
     const sData = sDoc.data() || {};
     if (sData.status === 'suspended') continue;
 
-    const studentId = sDoc.id;
-    const authorName = (sData.displayName as string) || (sData.name as string) || '生徒';
+    const authorName = (sData.displayName as string) || (sData.name as string) || 'ユーザー';
     const authorColor = (sData.color as string) || DEFAULT_STUDENT_COLORS[0];
     const authorIcon = (sData.icon as string) || DEFAULT_STUDENT_ICONS[0];
     const authorAvatarUrl = typeof sData.avatarUrl === 'string' && sData.avatarUrl ? sData.avatarUrl : undefined;
@@ -123,6 +127,7 @@ export async function ensureBoardSeeded(
     for (const [date, data] of dayDocs.entries()) {
       const sessions = sessionsFromDay(data);
       for (const session of sessions) {
+        if (session.shareToBoard === false) continue;
         const createdAt = session.createdAt || `${date}T12:00:00+09:00`;
         seededPosts.push({
           id: session.id,
@@ -187,7 +192,7 @@ export async function ensureBoardSeeded(
 
 export async function syncBoardPostUpsert(
   db: FirebaseFirestore.Firestore,
-  teacherId: string | undefined,
+  groupId: string,
   studentId: string,
   session: {
     id: string;
@@ -201,13 +206,12 @@ export async function syncBoardPostUpsert(
     updatedAt: string;
   }
 ): Promise<void> {
+  if (!groupId) return;
   const sDoc = await db.collection('students').doc(studentId).get();
   const sData = sDoc.exists ? sDoc.data() || {} : {};
-  const effectiveTeacherId =
-    (typeof sData.teacherId === 'string' && sData.teacherId) || teacherId || 'default-teacher';
-  const boardId = await resolveBoardId(db, effectiveTeacherId);
+  const boardId = await resolveBoardId(groupId);
 
-  const authorName = (sData.displayName as string) || (sData.name as string) || '生徒';
+  const authorName = (sData.displayName as string) || (sData.name as string) || 'ユーザー';
   const authorColor = (sData.color as string) || DEFAULT_STUDENT_COLORS[0];
   const authorIcon = (sData.icon as string) || DEFAULT_STUDENT_ICONS[0];
   const authorAvatarUrl =
@@ -299,12 +303,13 @@ export async function syncBoardPostUpsert(
 
 export async function syncBoardPostPhoto(
   db: FirebaseFirestore.Firestore,
-  teacherId: string | undefined,
+  groupId: string,
   studentId: string,
   sessionId: string,
   evidencePath: string
 ): Promise<void> {
-  const boardId = await resolveBoardId(db, teacherId || 'default-teacher');
+  if (!groupId) return;
+  const boardId = await resolveBoardId(groupId);
   const latestRef = db.collection('studyBoards').doc(boardId).collection('buckets').doc('latest');
   const nowIso = new Date().toISOString();
 
@@ -326,11 +331,12 @@ export async function syncBoardPostPhoto(
 
 export async function syncBoardPostDelete(
   db: FirebaseFirestore.Firestore,
-  teacherId: string | undefined,
+  groupId: string,
   studentId: string,
   sessionId: string
 ): Promise<void> {
-  const boardId = await resolveBoardId(db, teacherId || 'default-teacher');
+  if (!groupId) return;
+  const boardId = await resolveBoardId(groupId);
   const latestRef = db.collection('studyBoards').doc(boardId).collection('buckets').doc('latest');
   const nowIso = new Date().toISOString();
 
@@ -349,7 +355,7 @@ export async function syncBoardPostDelete(
 
 export async function syncBoardStudentMeta(
   db: FirebaseFirestore.Firestore,
-  teacherId: string | undefined,
+  groupId: string,
   studentId: string,
   patch: Partial<{
     displayName: string;
@@ -359,7 +365,8 @@ export async function syncBoardStudentMeta(
     schoolLevel: SchoolLevel;
   }>
 ): Promise<void> {
-  const boardId = await resolveBoardId(db, teacherId || 'default-teacher');
+  if (!groupId) return;
+  const boardId = await resolveBoardId(groupId);
   const latestRef = db.collection('studyBoards').doc(boardId).collection('buckets').doc('latest');
   const nowIso = new Date().toISOString();
 
@@ -418,7 +425,7 @@ export async function syncBoardStudentMeta(
  */
 export async function loadHistoricalBoardPosts(
   db: FirebaseFirestore.Firestore,
-  teacherId: string | undefined,
+  groupId: string,
   options: {
     beforeDate?: string | null;
     beforeCreatedAt?: string | null;
@@ -430,7 +437,6 @@ export async function loadHistoricalBoardPosts(
   nextBeforeDate: string | null;
   nextBeforeCreatedAt: string | null;
 }> {
-  const safeTeacherId = teacherId || 'default-teacher';
   const limit = Math.min(Math.max(Math.floor(options.limit || 30), 1), 60);
   const beforeDate =
     options.beforeDate && /^\d{4}-\d{2}-\d{2}$/.test(options.beforeDate)
@@ -438,19 +444,24 @@ export async function loadHistoricalBoardPosts(
       : todayJst();
   const beforeCreatedMs = options.beforeCreatedAt ? Date.parse(options.beforeCreatedAt) : Number.NaN;
 
-  const studentsSnap = await db
-    .collection('students')
-    .where('teacherId', '==', safeTeacherId)
-    .get();
+  const membersSnap = groupId
+    ? await db.collection('groups').doc(groupId).collection('members').get()
+    : null;
+  const studentIds = membersSnap
+    ? membersSnap.docs
+        .filter((d) => d.data()?.status !== 'suspended')
+        .map((d) => String(d.data()?.studentId || d.id))
+    : [];
 
   const collected: BoardPost[] = [];
 
-  for (const sDoc of studentsSnap.docs) {
+  for (const studentId of studentIds) {
+    const sDoc = await db.collection('students').doc(studentId).get();
+    if (!sDoc.exists) continue;
     const sData = sDoc.data() || {};
     if (sData.status === 'suspended') continue;
 
-    const studentId = sDoc.id;
-    const authorName = (sData.displayName as string) || (sData.name as string) || '生徒';
+    const authorName = (sData.displayName as string) || (sData.name as string) || 'ユーザー';
     const authorColor = (sData.color as string) || DEFAULT_STUDENT_COLORS[0];
     const authorIcon = (sData.icon as string) || DEFAULT_STUDENT_ICONS[0];
     const authorAvatarUrl =
@@ -546,14 +557,14 @@ export async function loadHistoricalBoardPosts(
 export async function pushTimelineCommentNotifications(
   db: FirebaseFirestore.Firestore,
   boardId: string,
-  teacherId: string | undefined,
+  groupId: string,
   params: {
     post: BoardPost;
     comment: BoardComment;
   }
 ): Promise<void> {
   const { post, comment } = params;
-  const members = await getBoardMembers(db, teacherId || 'default-teacher');
+  const members = await getBoardMembers(db, groupId);
   const recipients = new Map<string, 'comment' | 'mention'>();
 
   // 1. 投稿主（自分自身のコメントは除く）
@@ -629,13 +640,13 @@ export async function pushTimelineCommentNotifications(
 export async function removeTimelineCommentNotification(
   db: FirebaseFirestore.Firestore,
   boardId: string,
-  teacherId: string | undefined,
+  groupId: string,
   commentId: string,
   postAuthorId?: string
 ): Promise<void> {
   const targetIds = new Set<string>();
   if (postAuthorId) targetIds.add(postAuthorId);
-  const members = await getBoardMembers(db, teacherId || 'default-teacher');
+  const members = await getBoardMembers(db, groupId);
   for (const m of members) targetIds.add(m.id);
 
   const notifCol = db.collection('studyBoards').doc(boardId).collection('notifications');

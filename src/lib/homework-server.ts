@@ -1,4 +1,4 @@
-import { cert, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import crypto from 'node:crypto';
 import {
@@ -20,10 +20,11 @@ import {
 } from './firestore-quota';
 import {
   getCachedAuth,
-  getCachedTeacherGroupId,
+  getCachedUserGroupId,
   setCachedAuth,
-  setCachedTeacherGroupId,
+  setCachedUserGroupId,
 } from './server-cache';
+import { readSessionFromRequest } from './auth-session';
 import { sanitizeAvatarConfig, type VoxelAvatarConfig } from './avatar-config';
 import { sanitizeStudySpot, type StudySpot } from './study-desk';
 
@@ -41,6 +42,7 @@ export type StudySession = {
   endedAt?: string;
   syncOrigin?: 'homework' | 'studyquest';
   externalRecordId?: string;
+  shareToBoard?: boolean;
 };
 
 export type SyncTombstoneDoc = {
@@ -253,13 +255,17 @@ export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
 
 export type Student = {
   id: string;
-  teacherId: string;
+  teacherId?: string;
+  authUid?: string;
+  email?: string;
+  groupId?: string;
+  onboardingCompleted?: boolean;
   name: string;
   displayName: string;
   color: string;
   icon: string;
   avatarUrl?: string;
-  token: string;
+  token?: string;
   status: 'active' | 'suspended';
   rankingOptOut?: boolean;
   schoolLevel?: SchoolLevel;
@@ -273,14 +279,20 @@ export type Student = {
   updatedAt: string;
 };
 
-export type AuthIdentity =
-  | { role: 'teacher'; teacherId: string }
-  | { role: 'student'; studentId: string; teacherId?: string };
+export type AuthIdentity = {
+  role: 'student';
+  studentId: string;
+  uid: string;
+  email: string;
+  groupId: string;
+  teacherId?: string;
+};
 
 export type RankingGroup = {
   id: string;
   name: string;
-  teacherId: string;
+  ownerId?: string;
+  teacherId?: string;
   inviteCode?: string;
   inviteExpiresAt?: string;
   createdAt: string;
@@ -289,7 +301,8 @@ export type RankingGroup = {
 
 export type GroupMember = {
   studentId: string;
-  teacherId: string;
+  role?: 'owner' | 'member';
+  teacherId?: string;
   displayName: string;
   color: string;
   icon: string;
@@ -298,8 +311,10 @@ export type GroupMember = {
   joinedAt: string;
 };
 
-export const MAX_STUDENTS_PER_TEACHER = 5;
-export const MAX_MEMBERS_PER_GROUP = 5;
+export const MAX_STUDENTS_PER_TEACHER = 4;
+export const MAX_MEMBERS_PER_GROUP = 4;
+export const INVITE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export const DEFAULT_STUDENT_COLORS = [
   '#0F6F65', // Teal (Primary)
@@ -325,61 +340,252 @@ export const DEFAULT_STUDENT_ICONS = [
   'zap',
 ];
 
-export function database() {
+export function getAdminApp(): App {
   const projectId = process.env.FIREBASE_PROJECT_ID;
   const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
   const privateKey = process.env.FIREBASE_PRIVATE_KEY?.replace(/\\n/g, '\n');
   if (!projectId || !clientEmail || !privateKey) throw new Error('Firebase is not configured');
-  const app = getApps()[0] || initializeApp({ credential: cert({ projectId, clientEmail, privateKey }), projectId });
-  return getFirestore(app);
+  return getApps()[0] || initializeApp({ credential: cert({ projectId, clientEmail, privateKey }), projectId });
 }
 
-export function authorize(request: Request): AppRole | null {
-  const token = request.headers.get('x-app-token');
-  if (!token || token.length < 32) return null;
-  if (token === process.env.TEACHER_TOKEN) return 'teacher';
-  if (token === process.env.STUDENT_TOKEN) return 'student';
-  return null;
+export function database() {
+  return getFirestore(getAdminApp());
+}
+
+export async function generateUniqueInviteCode(db: FirebaseFirestore.Firestore): Promise<string> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const bytes = crypto.randomBytes(6);
+    let code = '';
+    for (let i = 0; i < 6; i++) {
+      code += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+    }
+    const existing = await db.collection('groups').where('inviteCode', '==', code).limit(1).get();
+    if (existing.empty) return code;
+  }
+  return crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 8);
+}
+
+export async function createPersonalGroup(
+  db: FirebaseFirestore.Firestore,
+  member: {
+    studentId: string;
+    displayName: string;
+    color?: string;
+    icon?: string;
+    avatarUrl?: string;
+  }
+): Promise<string> {
+  const now = new Date().toISOString();
+  const groupId = `group-${crypto.randomBytes(6).toString('hex')}`;
+  const inviteCode = await generateUniqueInviteCode(db);
+  const inviteExpiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
+  const safeName = (member.displayName || 'マイ').trim().slice(0, 18);
+
+  await db.collection('groups').doc(groupId).set({
+    name: `${safeName}の自習室`,
+    ownerId: member.studentId,
+    inviteCode,
+    inviteExpiresAt,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.collection('groups').doc(groupId).collection('members').doc(member.studentId).set({
+    studentId: member.studentId,
+    role: 'owner',
+    displayName: member.displayName || 'ユーザー',
+    color: member.color || DEFAULT_STUDENT_COLORS[0],
+    icon: member.icon || DEFAULT_STUDENT_ICONS[0],
+    ...(member.avatarUrl ? { avatarUrl: member.avatarUrl } : {}),
+    status: 'active',
+    joinedAt: now,
+  });
+
+  await db.collection('students').doc(member.studentId).set(
+    { groupId, updatedAt: now },
+    { merge: true }
+  );
+
+  setCachedUserGroupId(member.studentId, groupId);
+  return groupId;
+}
+
+export async function resolveUserGroupId(
+  db: FirebaseFirestore.Firestore,
+  studentId: string
+): Promise<string> {
+  const cached = getCachedUserGroupId(studentId);
+  if (cached) return cached;
+
+  const studentRef = db.collection('students').doc(studentId);
+  const sDoc = await studentRef.get();
+  const sData = sDoc.exists ? sDoc.data() || {} : {};
+  const displayName = (sData.displayName as string) || (sData.name as string) || 'ユーザー';
+  const color = (sData.color as string) || DEFAULT_STUDENT_COLORS[0];
+  const icon = (sData.icon as string) || DEFAULT_STUDENT_ICONS[0];
+  const avatarUrl = (sData.avatarUrl as string) || '';
+
+  // 1. Existing groupId on student doc
+  if (typeof sData.groupId === 'string' && sData.groupId) {
+    const groupRef = db.collection('groups').doc(sData.groupId);
+    const [groupSnap, memberSnap] = await Promise.all([
+      groupRef.get(),
+      groupRef.collection('members').doc(studentId).get(),
+    ]);
+    if (groupSnap.exists && memberSnap.exists && memberSnap.data()?.status !== 'suspended') {
+      setCachedUserGroupId(studentId, sData.groupId);
+      return sData.groupId;
+    }
+  }
+
+  // 2. Legacy fallback via teacherId
+  if (typeof sData.teacherId === 'string' && sData.teacherId) {
+    const legacyGroups = await db
+      .collection('groups')
+      .where('teacherId', '==', sData.teacherId)
+      .limit(1)
+      .get();
+    if (!legacyGroups.empty) {
+      const legacyGroupDoc = legacyGroups.docs[0];
+      const legacyGroupId = legacyGroupDoc.id;
+      const legacyGroupData = legacyGroupDoc.data() || {};
+      const membersSnap = await legacyGroupDoc.ref.collection('members').get();
+      const myMemberSnap = membersSnap.docs.find((d) => d.id === studentId);
+      const now = new Date().toISOString();
+
+      if (!myMemberSnap && membersSnap.size < MAX_MEMBERS_PER_GROUP) {
+        await legacyGroupDoc.ref.collection('members').doc(studentId).set({
+          studentId,
+          role: !legacyGroupData.ownerId ? 'owner' : 'member',
+          displayName,
+          color,
+          icon,
+          ...(avatarUrl ? { avatarUrl } : {}),
+          status: 'active',
+          joinedAt: now,
+        });
+      }
+
+      const groupPatch: Record<string, unknown> = {};
+      if (!legacyGroupData.ownerId) {
+        const earliest = [...membersSnap.docs].sort((a, b) =>
+          String(a.data()?.joinedAt || '').localeCompare(String(b.data()?.joinedAt || ''))
+        )[0];
+        groupPatch.ownerId = earliest ? earliest.id : studentId;
+      }
+      if (!legacyGroupData.inviteCode) {
+        groupPatch.inviteCode = await generateUniqueInviteCode(db);
+        groupPatch.inviteExpiresAt = new Date(Date.now() + INVITE_TTL_MS).toISOString();
+      }
+      if (Object.keys(groupPatch).length > 0) {
+        groupPatch.updatedAt = now;
+        await legacyGroupDoc.ref.set(groupPatch, { merge: true });
+      }
+
+      if (myMemberSnap || membersSnap.size < MAX_MEMBERS_PER_GROUP) {
+        await studentRef.set({ groupId: legacyGroupId, updatedAt: now }, { merge: true });
+        setCachedUserGroupId(studentId, legacyGroupId);
+        return legacyGroupId;
+      }
+    }
+  }
+
+  // 3. Create personal 1-person study room
+  return createPersonalGroup(db, { studentId, displayName, color, icon, avatarUrl });
+}
+
+export async function getGroupMemberIds(
+  db: FirebaseFirestore.Firestore,
+  groupId: string
+): Promise<string[]> {
+  if (!groupId) return [];
+  const snap = await db.collection('groups').doc(groupId).collection('members').get();
+  return snap.docs
+    .filter((doc) => doc.data()?.status !== 'suspended')
+    .map((doc) => String(doc.data()?.studentId || doc.id));
+}
+
+export async function removeMemberFromGroup(
+  db: FirebaseFirestore.Firestore,
+  groupId: string,
+  studentId: string
+): Promise<void> {
+  if (!groupId || !studentId) return;
+  const groupRef = db.collection('groups').doc(groupId);
+  const memberRef = groupRef.collection('members').doc(studentId);
+  const liveRef = groupRef.collection('state').doc('live');
+  const now = new Date().toISOString();
+
+  await memberRef.delete().catch(() => undefined);
+  await liveRef
+    .update({
+      [`entries.${studentId}`]: FieldValue.delete(),
+      updatedAt: now,
+    })
+    .catch(() => undefined);
+
+  const [groupSnap, remainingSnap] = await Promise.all([
+    groupRef.get(),
+    groupRef.collection('members').get(),
+  ]);
+  if (!groupSnap.exists) return;
+
+  if (remainingSnap.empty) {
+    await liveRef.delete().catch(() => undefined);
+    await groupRef.delete().catch(() => undefined);
+    return;
+  }
+
+  const groupData = groupSnap.data() || {};
+  if (groupData.ownerId === studentId) {
+    const nextOwnerDoc = [...remainingSnap.docs].sort((a, b) =>
+      String(a.data()?.joinedAt || '').localeCompare(String(b.data()?.joinedAt || ''))
+    )[0];
+    if (nextOwnerDoc) {
+      await groupRef.update({ ownerId: nextOwnerDoc.id, updatedAt: now }).catch(() => undefined);
+      await nextOwnerDoc.ref.set({ role: 'owner' }, { merge: true }).catch(() => undefined);
+    }
+  }
 }
 
 export async function authenticate(request: Request): Promise<AuthIdentity | null> {
-  const token = request.headers.get('x-app-token');
-  if (!token || token.length < 32) return null;
+  const session = readSessionFromRequest(request);
+  if (!session) return null;
 
-  if (token === process.env.TEACHER_TOKEN) {
-    return { role: 'teacher', teacherId: 'default-teacher' };
-  }
-  if (token === process.env.STUDENT_TOKEN) {
-    return { role: 'student', studentId: 'default-student', teacherId: 'default-teacher' };
-  }
-
-  const cached = getCachedAuth(token);
+  const cacheKey = session.uid;
+  const cached = getCachedAuth(cacheKey);
   if (cached) return cached;
 
-  // 生徒トークンによる個別認証
   try {
     const db = database();
-    const snapshot = await db.collection('students').where('token', '==', token).limit(1).get();
-    if (!snapshot.empty) {
-      const doc = snapshot.docs[0];
-      const data = doc.data();
-      if (data.status === 'suspended') return null;
-      const identity: AuthIdentity = {
-        role: 'student',
-        studentId: doc.id,
-        teacherId: data.teacherId,
-      };
-      setCachedAuth(token, identity);
-      return identity;
-    }
+    const authUserDoc = await db.collection('authUsers').doc(session.uid).get();
+    const accountId =
+      authUserDoc.exists && typeof authUserDoc.data()?.accountId === 'string' && authUserDoc.data()?.accountId
+        ? (authUserDoc.data()?.accountId as string)
+        : session.accountId;
+
+    const studentDoc = await db.collection('students').doc(accountId).get();
+    if (!studentDoc.exists) return null;
+    const data = studentDoc.data() || {};
+    if (data.status === 'suspended') return null;
+
+    const groupId = await resolveUserGroupId(db, accountId);
+    const identity: AuthIdentity = {
+      role: 'student',
+      studentId: accountId,
+      uid: session.uid,
+      email: (authUserDoc.data()?.email as string) || session.email,
+      groupId,
+      ...(typeof data.teacherId === 'string' && data.teacherId ? { teacherId: data.teacherId } : {}),
+    };
+    setCachedAuth(cacheKey, identity);
+    return identity;
   } catch (error) {
     if (isFirestoreQuotaError(error)) {
       throw new FirestoreQuotaExceededError();
     }
-    // ignore non-quota errors
+    return null;
   }
-
-  return null;
 }
 
 export async function authenticateOrQuota(request: Request) {
@@ -440,28 +646,9 @@ export function sanitizeStudyRoomEvents(raw: unknown): StudyRoomEvent[] {
   return out;
 }
 
-export async function resolveTeacherGroupId(
-  db: FirebaseFirestore.Firestore,
-  teacherId = 'default-teacher'
-): Promise<string | null> {
-  const cached = getCachedTeacherGroupId(teacherId);
-  if (cached) return cached;
-
-  const groupsSnapshot = await db
-    .collection('groups')
-    .where('teacherId', '==', teacherId)
-    .limit(1)
-    .get();
-  if (groupsSnapshot.empty) return null;
-
-  const groupId = groupsSnapshot.docs[0].id;
-  setCachedTeacherGroupId(teacherId, groupId);
-  return groupId;
-}
-
 export async function upsertGroupLiveEntry(
   db: FirebaseFirestore.Firestore,
-  teacherId: string,
+  groupId: string,
   studentId: string,
   timer: LiveTimerDoc,
   profileOverride?: {
@@ -474,7 +661,6 @@ export async function upsertGroupLiveEntry(
   },
   eventType?: 'enter' | 'pause' | 'resume'
 ): Promise<void> {
-  const groupId = await resolveTeacherGroupId(db, teacherId || 'default-teacher');
   if (!groupId) return;
 
   let displayName = profileOverride?.displayName;
@@ -494,7 +680,7 @@ export async function upsertGroupLiveEntry(
   ) {
     const sDoc = await db.collection('students').doc(studentId).get();
     const sData = sDoc.exists ? sDoc.data() || {} : {};
-    displayName = displayName ?? ((sData.displayName as string) || (sData.name as string) || '生徒');
+    displayName = displayName ?? ((sData.displayName as string) || (sData.name as string) || 'ユーザー');
     color = color ?? ((sData.color as string) || DEFAULT_STUDENT_COLORS[0]);
     icon = icon ?? ((sData.icon as string) || DEFAULT_STUDENT_ICONS[0]);
     avatarUrl = avatarUrl ?? ((sData.avatarUrl as string) || '');
@@ -505,7 +691,7 @@ export async function upsertGroupLiveEntry(
   const nowIso = new Date().toISOString();
   const entry: GroupLiveEntry = {
     studentId,
-    displayName: displayName || '生徒',
+    displayName: displayName || 'ユーザー',
     color: color || DEFAULT_STUDENT_COLORS[0],
     icon: icon || DEFAULT_STUDENT_ICONS[0],
     avatarUrl: avatarUrl || '',
@@ -559,11 +745,10 @@ export async function upsertGroupLiveEntry(
 
 export async function removeGroupLiveEntry(
   db: FirebaseFirestore.Firestore,
-  teacherId: string,
+  groupId: string,
   studentId: string,
   options?: { recordLeaveEvent?: boolean }
 ): Promise<void> {
-  const groupId = await resolveTeacherGroupId(db, teacherId || 'default-teacher');
   if (!groupId) return;
 
   const stateRef = db.collection('groups').doc(groupId).collection('state').doc('live');
@@ -585,7 +770,7 @@ export async function removeGroupLiveEntry(
           const leaveEvent: StudyRoomEvent = {
             id: crypto.randomUUID(),
             studentId,
-            displayName: existingEntry.displayName || '生徒',
+            displayName: existingEntry.displayName || 'ユーザー',
             type: 'leave',
             at: nowIso,
           };
@@ -607,7 +792,7 @@ export async function removeGroupLiveEntry(
 
 export async function syncGroupLiveStudentMeta(
   db: FirebaseFirestore.Firestore,
-  teacherId: string,
+  groupId: string,
   studentId: string,
   patch: Partial<{
     displayName: string;
@@ -618,7 +803,6 @@ export async function syncGroupLiveStudentMeta(
     suspended: boolean;
   }>
 ): Promise<void> {
-  const groupId = await resolveTeacherGroupId(db, teacherId || 'default-teacher');
   if (!groupId) return;
 
   const stateRef = db.collection('groups').doc(groupId).collection('state').doc('live');
@@ -735,6 +919,7 @@ export function sessionsFromDay(day: Record<string, unknown>): StudySession[] {
       ...(typeof session.endedAt === 'string' ? { endedAt: session.endedAt } : {}),
       ...(syncOrigin ? { syncOrigin } : {}),
       ...(externalRecordId ? { externalRecordId } : {}),
+      ...(typeof session.shareToBoard === 'boolean' ? { shareToBoard: session.shareToBoard } : {}),
     }];
   });
 }

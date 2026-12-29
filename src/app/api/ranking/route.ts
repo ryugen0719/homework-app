@@ -7,13 +7,11 @@ import {
   calculateWeeklyPoints,
   computeLiveTimerState,
   database,
-  ensureDefaultStudent,
   GroupLiveStateDoc,
   LIVE_STALE_HIDE_AFTER_SEC,
   LiveTimerDoc,
   MAX_MEMBERS_PER_GROUP,
   offsetDateJst,
-  resolveTeacherGroupId,
   sanitizeStudyRoomEvents,
   sessionsFromDay,
   StudyRoomEvent,
@@ -128,72 +126,20 @@ export async function GET(request: NextRequest) {
   const isCurrentWeek = isWeeklyMode && targetWeekStart === currentWeekStart;
 
   try {
-    // 先生の場合は自身のID、生徒の場合は担当先生または所属グループを探す
-    let teacherId = auth.role === 'teacher' ? auth.teacherId : auth.teacherId || 'default-teacher';
-    const currentStudentId = auth.role === 'student' ? auth.studentId : '';
+    const currentStudentId = auth.studentId;
+    const groupId = auth.groupId;
 
-    // 生徒本人または先生の個人設定を取得
-    let studentOptOut = false;
-    let userGoalMinutesRaw: unknown = undefined;
-    let userGoalPointsRaw: unknown = undefined;
-    if (auth.role === 'student') {
-      const studentDoc = await db.collection('students').doc(auth.studentId).get();
-      if (studentDoc.exists) {
-        const sData = studentDoc.data() || {};
-        studentOptOut = Boolean(sData.rankingOptOut);
-        if (sData.teacherId) teacherId = sData.teacherId;
-        userGoalMinutesRaw = sData.weeklyGoalMinutes;
-        userGoalPointsRaw = sData.weeklyGoalPoints;
-      }
-    } else {
-      const teacherDoc = await db.collection('settings').doc('teacher').get();
-      if (teacherDoc.exists) {
-        const tData = teacherDoc.data() || {};
-        userGoalMinutesRaw = tData.weeklyGoalMinutes;
-        userGoalPointsRaw = tData.weeklyGoalPoints;
-      }
-    }
-
-    // デフォルトグループの確認/取得 (先生IDに紐づくグループ)
-    let groupId = (await resolveTeacherGroupId(db, teacherId)) || '';
-    let groupData: FirebaseFirestore.DocumentData = {};
-
-    if (groupId) {
-      const groupDoc = await db.collection('groups').doc(groupId).get();
-      if (groupDoc.exists) {
-        groupData = groupDoc.data() || {};
-      } else {
-        groupId = '';
-      }
-    }
-
-    if (!groupId) {
-      // グループがまだ無ければ自動で「クラスレース」グループを1つ作成
-      const newGroupId = `group-${crypto.randomBytes(6).toString('hex')}`;
-      const inviteCode = crypto.randomBytes(4).toString('hex').toUpperCase();
-      const newGroupData = {
-        name: 'クラスレース',
-        teacherId,
-        inviteCode,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-      await db.collection('groups').doc(newGroupId).set(newGroupData);
-      groupId = newGroupId;
-      groupData = newGroupData;
-
-      // 初期メンバーとして先生の生徒たちを登録
-      const defaultStudent = await ensureDefaultStudent(teacherId);
-      await db.collection('groups').doc(newGroupId).collection('members').doc(defaultStudent.id).set({
-        studentId: defaultStudent.id,
-        teacherId,
-        displayName: defaultStudent.displayName,
-        color: defaultStudent.color,
-        icon: defaultStudent.icon,
-        status: 'active',
-        joinedAt: new Date().toISOString(),
-      });
-    }
+    // 個人の設定とグループ情報を取得
+    const [studentDoc, groupDoc] = await Promise.all([
+      db.collection('students').doc(currentStudentId).get(),
+      db.collection('groups').doc(groupId).get(),
+    ]);
+    const sData = studentDoc.exists ? studentDoc.data() || {} : {};
+    const studentOptOut = Boolean(sData.rankingOptOut);
+    const userGoalMinutesRaw = sData.weeklyGoalMinutes;
+    const userGoalPointsRaw = sData.weeklyGoalPoints;
+    const groupData: FirebaseFirestore.DocumentData = groupDoc.exists ? groupDoc.data() || {} : {};
+    const ownerId = (groupData.ownerId as string) || currentStudentId;
 
     const nowMs = Date.now();
     const serverNow = new Date(nowMs).toISOString();
@@ -276,8 +222,8 @@ export async function GET(request: NextRequest) {
           const sData = sDoc.data() || {};
           const newMember = {
             studentId: auth.studentId,
-            teacherId,
-            displayName: sData.displayName || sData.name || '生徒',
+            teacherId: '',
+            displayName: sData.displayName || sData.name || 'ユーザー',
             color: sData.color || '#0F6F65',
             icon: sData.icon || 'book',
             status: 'active',
@@ -576,7 +522,11 @@ export async function GET(request: NextRequest) {
       group: {
         id: groupId,
         name: snapshot.groupName,
-        inviteCode: auth.role === 'teacher' ? snapshot.inviteCode : undefined,
+        ownerId,
+        isOwner: ownerId === currentStudentId,
+        inviteCode: snapshot.inviteCode,
+        inviteExpiresAt: (groupData.inviteExpiresAt as string) || null,
+        maxMembers: MAX_MEMBERS_PER_GROUP,
         weeklyGoalMinutes,
         weeklyGoalPoints,
       },
@@ -635,7 +585,7 @@ export async function POST(request: NextRequest) {
         rankingOptOut: optOut,
         updatedAt: new Date().toISOString(),
       });
-      await syncGroupLiveStudentMeta(db, auth.teacherId || 'default-teacher', auth.studentId, {
+      await syncGroupLiveStudentMeta(db, auth.groupId, auth.studentId, {
         rankingOptOut: optOut,
       });
       invalidateRankingCache();
@@ -680,24 +630,9 @@ export async function POST(request: NextRequest) {
       return json({ success: true, groupId });
     }
 
-    // 3. 新規グループ作成（先生のみ）
+    // 3. 新規グループ作成（廃止済み: /api/groups を使用）
     if (action === 'create-group') {
-      if (auth.role !== 'teacher') return respondError('先生のみグループを作成できます', 403);
-      const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : '新しいレースグループ';
-      const newGroupId = `group-${crypto.randomBytes(6).toString('hex')}`;
-      const inviteCode = crypto.randomBytes(4).toString('hex').toUpperCase();
-
-      const newGroupData = {
-        name,
-        teacherId: auth.teacherId,
-        inviteCode,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-
-      await db.collection('groups').doc(newGroupId).set(newGroupData);
-      invalidateRankingCache();
-      return json({ success: true, group: { id: newGroupId, ...newGroupData } });
+      return respondError('この操作は利用できません', 404);
     }
 
     // 4. 個人の週間目標（時間・ポイント）を更新
@@ -726,10 +661,7 @@ export async function POST(request: NextRequest) {
         return respondError('変更する目標値を指定してください', 400);
       }
 
-      const targetRef =
-        auth.role === 'student'
-          ? db.collection('students').doc(auth.studentId)
-          : db.collection('settings').doc('teacher');
+      const targetRef = db.collection('students').doc(auth.studentId);
       await targetRef.set(updates, { merge: true });
 
       invalidateRankingCache();

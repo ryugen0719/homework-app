@@ -5,6 +5,7 @@ import {
   offsetDateJst,
   recordSyncTombstone,
   removeGroupLiveEntry,
+  resolveUserGroupId,
   sanitizeExternalRecordId,
   sanitizeIsoTimestamp,
   sessionsFromDay,
@@ -537,7 +538,8 @@ export async function POST(request: Request) {
     });
 
     if (clearLiveTimer) {
-      await removeGroupLiveEntry(db, teacherId || 'default-teacher', studentId, {
+      const groupId = await resolveUserGroupId(db, studentId);
+      await removeGroupLiveEntry(db, groupId, studentId, {
         recordLeaveEvent: true,
       });
       invalidateRankingCache();
@@ -545,7 +547,8 @@ export async function POST(request: Request) {
 
     if (!result.alreadySynced && result.id) {
       try {
-        await syncBoardPostUpsert(db, teacherId || 'default-teacher', studentId, {
+        const groupId = await resolveUserGroupId(db, studentId);
+        await syncBoardPostUpsert(db, groupId, studentId, {
           id: result.id,
           date: result.date,
           content,
@@ -796,7 +799,8 @@ export async function PATCH(request: Request) {
     }
 
     try {
-      await syncBoardPostUpsert(db, teacherId || 'default-teacher', studentId, {
+      const groupId = await resolveUserGroupId(db, studentId);
+      await syncBoardPostUpsert(db, groupId, studentId, {
         id: updatedSession.id,
         date: newDate,
         content: updatedSession.content,
@@ -954,7 +958,8 @@ export async function DELETE(request: Request) {
       );
 
       try {
-        await syncBoardPostDelete(db, teacherId || 'default-teacher', studentId, targetSessionId);
+        const groupId = await resolveUserGroupId(db, studentId);
+        await syncBoardPostDelete(db, groupId, studentId, targetSessionId);
       } catch {
         // ignore board sync failure
       }

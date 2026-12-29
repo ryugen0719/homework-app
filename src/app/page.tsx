@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 /* eslint-disable @next/next/no-img-element */
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -16,6 +16,7 @@ import {
   ImagePlus,
   LampDesk,
   LoaderCircle,
+  Lock,
   MessageCircle,
   Moon,
   PencilLine,
@@ -24,6 +25,7 @@ import {
   RotateCcw,
   Sun,
   Trash2,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { ui } from './ui';
@@ -86,18 +88,21 @@ const StatsView = dynamic(() => import('./StatsView'), { ssr: false, loading: Ta
 const RankingView = dynamic(() => import('./RankingView'), { ssr: false, loading: TabLoadingFallback });
 const ChatView = dynamic(() => import('../components/ChatView'), { ssr: false, loading: TabLoadingFallback });
 const LoginView = dynamic(() => import('./LoginView'), { ssr: false, loading: TabLoadingFallback });
-const GoogleGateView = dynamic(() => import('../components/GoogleGateView'), { ssr: false, loading: TabLoadingFallback });
-const StudyRoomDemo = dynamic(() => import('../components/study-room/StudyRoomDemo'), { ssr: false, loading: TabLoadingFallback });
 const DeskRewardModal = dynamic(() => import('../components/study-room/DeskRewardModal'), { ssr: false });
 const ProfileModal = dynamic(() => import('../components/ProfileModal'), { ssr: false });
+const OnboardingModal = dynamic(() => import('../components/OnboardingModal'), { ssr: false });
+const GroupManageModal = dynamic(() => import('../components/GroupManageModal'), { ssr: false });
 const ImageCropModal = dynamic(() => import('../components/ImageCropModal'), { ssr: false });
 const StudyComposerModal = dynamic(() => import('../components/StudyComposerModal'), { ssr: false });
 const ConfirmDialog = dynamic(() => import('../components/ConfirmDialog'), { ssr: false });
 
-type StudySession = { id: string; content: string; subject?: string; minutes?: number; evidencePath?: string; source?: 'manual' | 'live'; createdAt?: string; updatedAt?: string };
+import type { SessionPayloadResponse } from './LoginView';
+import { signOutFirebase } from '../lib/firebase-client';
+
+type StudySession = { id: string; content: string; subject?: string; minutes?: number; evidencePath?: string; source?: 'manual' | 'live'; shareToBoard?: boolean; createdAt?: string; updatedAt?: string };
 type Review = { comment?: string; reviewedAt?: string };
 type DayEntry = { date: string; sessions: StudySession[]; review?: Review };
-type Draft = { id: string; content: string; minutes: string; subject: string };
+type Draft = { id: string; content: string; minutes: string; subject: string; shareToBoard?: boolean };
 
 type StudentInfo = {
   id: string;
@@ -150,14 +155,6 @@ const subscribeTheme = (callback: () => void) => {
     window.removeEventListener('storage', callback);
     mq?.removeEventListener('change', handleMediaChange);
   };
-};
-const getAuthSnapshot = () => {
-  if (typeof window === 'undefined') return '';
-  return localStorage.getItem('homework_auth') || '';
-};
-const subscribeAuth = (callback: () => void) => {
-  window.addEventListener('storage', callback);
-  return () => window.removeEventListener('storage', callback);
 };
 const subscribeDesktop = (callback: () => void) => {
   if (typeof window === 'undefined') return () => { };
@@ -236,7 +233,7 @@ function EvidencePreview({
   useEffect(() => {
     let objectUrl = '';
     let active = true;
-    fetch(`/api/evidence?pathname=${encodeURIComponent(pathname)}`, { headers: { 'x-app-token': token } })
+    fetch(`/api/evidence?pathname=${encodeURIComponent(pathname)}`)
       .then((response) => { if (!response.ok) throw new Error(); return response.blob(); })
       .then((blob) => { objectUrl = URL.createObjectURL(blob); if (active) setSrc(objectUrl); })
       .catch(() => { if (active) setFailed(true); });
@@ -258,75 +255,82 @@ function EvidencePreview({
 }
 
 export default function Home() {
-  const storedAuth = useSyncExternalStore(subscribeAuth, getAuthSnapshot, () => '');
-  const [authOverride, setAuthOverride] = useState<{ token: string; role: '生徒' | '先生' } | null>(null);
+  const [sessionUser, setSessionUser] = useState<SessionPayloadResponse['user'] | null>(null);
+  const [sessionGroup, setSessionGroup] = useState<SessionPayloadResponse['group'] | null>(null);
+  const [sessionState, setSessionState] = useState<'loading' | 'unauthenticated' | 'authenticated'>('loading');
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
 
-  const { token, role } = useMemo(() => {
-    if (authOverride) return authOverride;
-    if (storedAuth) {
-      try {
-        const parsed = JSON.parse(storedAuth);
-        if (parsed.token && parsed.role !== '先生') {
-          return {
-            token: parsed.token as string,
-            role: '生徒' as const,
-          };
-        }
-      } catch { }
+  const token = sessionUser?.accountId || '';
+  const role = '生徒' as '生徒' | '先生';
+  const authChecked = sessionState !== 'loading';
+
+  const applySessionPayload = useCallback((data: SessionPayloadResponse) => {
+    if (data.authenticated && data.user) {
+      setSessionUser(data.user);
+      setSessionGroup(data.group || null);
+      setSessionState('authenticated');
+      setSelectedStudentId(data.user.accountId);
+      setStudents((prev) =>
+        prev.length > 0 && prev[0].id === data.user?.accountId
+          ? prev
+          : [
+              {
+                id: data.user!.accountId,
+                teacherId: '',
+                name: data.user!.displayName,
+                displayName: data.user!.displayName,
+                color: data.user!.color,
+                icon: data.user!.icon,
+                avatarUrl: data.user!.avatarUrl || '',
+                token: data.user!.accountId,
+                status: 'active',
+                rankingOptOut: data.user!.rankingOptOut,
+                schoolLevel: data.user!.schoolLevel as SchoolLevel,
+              },
+            ]
+      );
+    } else {
+      setSessionUser(null);
+      setSessionGroup(null);
+      setSessionState('unauthenticated');
     }
-    return { token: '', role: '生徒' as const };
-  }, [authOverride, storedAuth]);
+  }, []);
 
-  // 旧先生セッションが localStorage に残っている場合は自動クリア
-  useEffect(() => {
-    if (typeof window === 'undefined' || !storedAuth) return;
+  const refreshSession = useCallback(async () => {
     try {
-      const parsed = JSON.parse(storedAuth) as { role?: string };
-      if (parsed.role === '先生') {
-        localStorage.removeItem('homework_auth');
-      }
+      const res = await fetch('/api/auth/session', { cache: 'no-store' });
+      const data = (await res.json().catch(() => ({ authenticated: false }))) as SessionPayloadResponse;
+      applySessionPayload(data);
+    } catch {
+      setSessionUser(null);
+      setSessionGroup(null);
+      setSessionState('unauthenticated');
+    }
+  }, [applySessionPayload]);
+
+  useEffect(() => {
+    let active = true;
+    try {
+      localStorage.removeItem('homework_auth');
     } catch {
       // ignore
     }
-  }, [storedAuth]);
-
-  // クライアントマウント判定
-  const authChecked = useSyncExternalStore(emptySubscribe, () => true, () => false);
-
-  // Google認証ゲート状態（未ログイン時のみ確認）
-  const [gateState, setGateState] = useState<'checking' | 'locked' | 'open'>('checking');
-  const [gateEmail, setGateEmail] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!authChecked || token) return;
-    let active = true;
-    fetch('/api/auth/gate', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : { enabled: false, authenticated: true }))
-      .then((data: { enabled?: boolean; authenticated?: boolean; email?: string | null }) => {
-        if (!active) return;
-        if (data.enabled && !data.authenticated) {
-          setGateState('locked');
-          setGateEmail(null);
-        } else {
-          setGateState('open');
-          setGateEmail(data.email || null);
-        }
+    fetch('/api/auth/session', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : { authenticated: false }))
+      .then((data: SessionPayloadResponse) => {
+        if (active) applySessionPayload(data);
       })
       .catch(() => {
-        if (active) setGateState('open');
+        if (active) {
+          setSessionUser(null);
+          setSessionGroup(null);
+          setSessionState('unauthenticated');
+        }
       });
     return () => {
       active = false;
     };
-  }, [authChecked, token]);
-
-  const handleResetGoogleGate = async () => {
-    await fetch('/api/auth/gate', { method: 'DELETE' }).catch(() => undefined);
-    const { signOutGoogleGate } = await import('../lib/firebase-client');
-    await signOutGoogleGate();
-    setGateEmail(null);
-    setGateState('locked');
-  };
+  }, [applySessionPayload]);
 
   const today = useSyncExternalStore(emptySubscribe, todayJst, () => '');
   const storedTheme = useSyncExternalStore(subscribeTheme, getThemeSnapshot, () => 'light' as const);
@@ -519,7 +523,6 @@ export default function Home() {
 
     if (!isQuotaExceededNow()) {
       fetch('/api/students', {
-        headers: { 'x-app-token': token },
         cache: 'no-store',
       })
         .then(async (res) => {
@@ -581,7 +584,6 @@ export default function Home() {
       if (now - lastUnreadCheckAtRef.current < 120_000) return;
       lastUnreadCheckAtRef.current = now;
       fetch('/api/chat?mode=rooms', {
-        headers: { 'x-app-token': token },
         cache: 'no-store',
       })
         .then(async (res) => {
@@ -625,7 +627,6 @@ export default function Home() {
       if (now - lastBoardCheckAtRef.current < 120_000) return;
       lastBoardCheckAtRef.current = now;
       fetch('/api/board?mode=status', {
-        headers: { 'x-app-token': token },
         cache: 'no-store',
       })
         .then(async (res) => {
@@ -816,7 +817,6 @@ export default function Home() {
     });
 
     fetch(`/api/entries?${query.toString()}`, {
-      headers: { 'x-app-token': token },
       signal: controller.signal,
       cache: 'no-store',
     })
@@ -929,7 +929,6 @@ export default function Home() {
         ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
       });
       const res = await fetch(`/api/entries?${query.toString()}`, {
-        headers: { 'x-app-token': token },
         cache: 'no-store',
       });
       const data = (await res.json().catch(() => null)) as { entries?: Record<string, DayEntry>; error?: string; code?: string; quotaExceeded?: boolean } | null;
@@ -978,7 +977,7 @@ export default function Home() {
       try {
         const res = await fetch('/api/students', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             ...(role === '先生' ? { studentId: targetId } : {}),
             ...patch,
@@ -1061,7 +1060,7 @@ export default function Home() {
       try {
         const res = await fetch('/api/entries', {
           method: 'PUT',
-          headers: { 'content-type': 'application/json', 'x-app-token': token },
+          headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             ...payload,
             ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
@@ -1106,7 +1105,6 @@ export default function Home() {
                 ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
               });
               const res = await fetch(`/api/entries?${query.toString()}`, {
-                headers: { 'x-app-token': token },
                 cache: 'no-store',
               });
               const data = (await res.json().catch(() => null)) as {
@@ -1152,7 +1150,7 @@ export default function Home() {
           try {
             const res = await fetch('/api/entries', {
               method: 'PUT',
-              headers: { 'content-type': 'application/json', 'x-app-token': token },
+              headers: { 'content-type': 'application/json' },
               body: JSON.stringify(op.payload),
             });
             const data = (await res.json().catch(() => null)) as {
@@ -1209,7 +1207,6 @@ export default function Home() {
               ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
             });
             fetch(`/api/entries?${query.toString()}`, {
-              headers: { 'x-app-token': token },
               cache: 'no-store',
             })
               .then(async (res) => (res.ok ? ((await res.json()) as { entries?: Record<string, DayEntry> }) : null))
@@ -1411,12 +1408,30 @@ export default function Home() {
     const existing = sessions.find((session) => session.id === id);
     const now = new Date().toISOString();
     const isLiveFinish = Boolean(pendingLiveMeta && !existing);
+    const defaultShare =
+      typeof window !== 'undefined'
+        ? localStorage.getItem('homework_default_share_to_board') !== 'false'
+        : true;
+    const shareToBoard =
+      typeof draft.shareToBoard === 'boolean'
+        ? draft.shareToBoard
+        : existing?.shareToBoard !== undefined
+          ? existing.shareToBoard
+          : defaultShare;
+    if (!existing && typeof window !== 'undefined') {
+      try {
+        localStorage.setItem('homework_default_share_to_board', shareToBoard ? 'true' : 'false');
+      } catch {
+        // ignore
+      }
+    }
     const next: StudySession = {
       id,
       content,
       ...(subjectTrimmed ? { subject: subjectTrimmed } : {}),
       ...(minutes ? { minutes } : {}),
       ...(existing?.evidencePath ? { evidencePath: existing.evidencePath } : {}),
+      shareToBoard,
       createdAt: existing?.createdAt || now,
       updatedAt: now,
     };
@@ -1427,6 +1442,7 @@ export default function Home() {
       id,
       content,
       subject: subjectTrimmed,
+      shareToBoard,
       ...(minutes !== undefined ? { minutes } : {}),
       ...(isLiveFinish && pendingLiveMeta
         ? {
@@ -1436,7 +1452,6 @@ export default function Home() {
           clearLiveTimer: true,
         }
         : {}),
-      ...(role === '先生' && selectedStudentId ? { studentId: selectedStudentId } : {}),
     };
 
     const finishOfflineSave = () => {
@@ -1584,7 +1599,6 @@ export default function Home() {
       const blob = await upload(pathname, file, {
         access: 'private',
         handleUploadUrl: '/api/evidence/upload',
-        headers: { 'x-app-token': token },
         clientPayload: JSON.stringify({ date: day, sessionId: session.id, studentId: studentPrefix }),
         onUploadProgress: (progress) => setUploadPercent(Math.round(progress.percentage)),
       });
@@ -1654,11 +1668,12 @@ export default function Home() {
       cancelLabel: 'キャンセル',
       tone: 'primary',
       icon: 'logout',
-      onConfirm: () => {
-        try {
-          localStorage.removeItem('homework_auth');
-        } catch { }
-        setAuthOverride({ token: '', role: '生徒' });
+      onConfirm: async () => {
+        await fetch('/api/auth/session', { method: 'DELETE' }).catch(() => undefined);
+        await signOutFirebase();
+        setSessionUser(null);
+        setSessionGroup(null);
+        setSessionState('unauthenticated');
         // キャッシュとステートを完全にリセット
         setBaseEntries({});
         setPendingOps([]);
@@ -1677,27 +1692,7 @@ export default function Home() {
   };
 
   // ログイン成功時の処理
-  const handleLoginSuccess = (data: {
-    role: 'teacher' | 'student';
-    token: string;
-    student?: {
-      id: string;
-      name: string;
-      displayName: string;
-      color: string;
-      icon: string;
-      avatarUrl?: string;
-    };
-  }) => {
-    if (data.role !== 'student') return;
-    const roleLabel = '生徒';
-    try {
-      localStorage.setItem(
-        'homework_auth',
-        JSON.stringify({ token: data.token, role: roleLabel })
-      );
-    } catch { }
-    // キャッシュをクリアして新アカウントのデータを確実に再取得
+  const handleAuthenticated = (data: SessionPayloadResponse) => {
     setBaseEntries({});
     setPendingOps([]);
     setLoadedMonths({});
@@ -1707,94 +1702,27 @@ export default function Home() {
     setHasUnreadBoard(false);
     lastUnreadCheckAtRef.current = 0;
     lastBoardCheckAtRef.current = 0;
-
-    setAuthOverride({ token: data.token, role: roleLabel });
     setActiveTab('timeline');
-    if (data.student) {
-      setSelectedStudentId(data.student.id);
-      setStudents([{
-        id: data.student.id,
-        teacherId: 'default-teacher',
-        name: data.student.name,
-        displayName: data.student.displayName,
-        color: data.student.color,
-        icon: data.student.icon,
-        avatarUrl: data.student.avatarUrl || '',
-        token: data.token,
-        status: 'active',
-      }]);
-    }
+    applySessionPayload(data);
     setAppSoundRole('student');
     playAppSound('heart');
-    notify(`${data.student?.displayName || data.student?.name || '生徒'}としてログインしました`);
+    if (data.joinResult === 'joined' && data.group?.name) {
+      notify(`「${data.group.name}」に参加しました`);
+    } else if (data.user?.displayName) {
+      notify(`${data.user.displayName} としてログインしました`);
+    }
   };
 
-  // 未ログイン状態の場合、Google認証ゲート → 従来のログイン画面の順で表示
-  if (authChecked && !token) {
+  if (sessionState === 'loading') {
     return (
-      <div className={ui.shell}>
-        <header className={ui.header}>
-          <AppTitle variant="header" badge={gateState === 'locked' ? 'メンバー確認' : 'ログイン'} />
-          <button
-            type="button"
-            className={ui.themeToggle}
-            onClick={toggleTheme}
-            aria-label={theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
-            title={theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
-          >
-            {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
-          </button>
-        </header>
-
-        <main className="py-6 sm:py-10 px-4">
-          {gateState === 'checking' ? (
-            <div className="min-h-[60vh] grid place-items-center">
-              <LoaderCircle size={26} className="animate-spin text-primary" aria-label="読み込み中" />
-            </div>
-          ) : (
-            <div className="mx-auto grid w-full max-w-6xl grid-cols-1 lg:grid-cols-[minmax(0,440px)_minmax(0,1fr)] gap-6 lg:gap-8 items-start">
-              <div className="w-full min-w-0">
-                {gateState === 'locked' ? (
-                  <GoogleGateView
-                    onVerified={(email) => {
-                      setGateEmail(email);
-                      setGateState('open');
-                    }}
-                  />
-                ) : (
-                  <div className="space-y-4">
-                    <LoginView
-                      onLoginSuccess={handleLoginSuccess}
-                      onGateRequired={() => {
-                        setGateEmail(null);
-                        setGateState('locked');
-                      }}
-                    />
-                    {gateEmail && (
-                      <p className="m-0 text-center text-xs text-muted">
-                        Google認証済み: <span className="font-mono">{gateEmail}</span>
-                        {' · '}
-                        <button
-                          type="button"
-                          onClick={() => void handleResetGoogleGate()}
-                          className="text-primary hover:underline font-semibold cursor-pointer"
-                        >
-                          アカウント切り替え
-                        </button>
-                      </p>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              <div className="w-full min-w-0 lg:pt-8">
-                <StudyRoomDemo />
-              </div>
-            </div>
-          )}
-        </main>
+      <div className="min-h-screen grid place-items-center bg-canvas text-muted">
+        <LoaderCircle size={26} className="animate-spin text-primary" aria-label="読み込み中" />
       </div>
     );
+  }
+
+  if (sessionState === 'unauthenticated' || !token) {
+    return <LoginView onAuthenticated={handleAuthenticated} />;
   }
 
   const isStudyRoomTab = role !== '先生' && currentTab === 'ranking';
@@ -1850,6 +1778,20 @@ export default function Home() {
               </button>
             )}
           </div>
+
+          <button
+            type="button"
+            className={ui.themeToggle}
+            onClick={() => setGroupModalOpen(true)}
+            aria-label="友達を招待・自習室管理"
+            title={
+              sessionGroup
+                ? `${sessionGroup.name}（${sessionGroup.memberCount}/${sessionGroup.maxMembers}人）`
+                : '友達を招待・自習室管理'
+            }
+          >
+            <UserPlus size={16} />
+          </button>
 
           <button
             type="button"
@@ -2204,6 +2146,15 @@ export default function Home() {
                               customSubjects={customSubjects}
                               schoolLevel={schoolLevel}
                             />
+                            {session.shareToBoard === false && (
+                              <span
+                                className="inline-flex items-center gap-1 rounded-full border border-line bg-card-subtle px-2 py-0.5 text-[11px] font-semibold text-muted"
+                                title="タイムラインには共有されない非公開記録"
+                              >
+                                <Lock size={10} />
+                                非公開
+                              </span>
+                            )}
                             {pendingSessionIds.has(session.id) && (
                               <span className="inline-flex items-center rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
                                 未同期（端末保存）
@@ -2471,7 +2422,7 @@ export default function Home() {
         />
       )}
 
-      {/* 生徒用: プロフィール・設定・アカウント切り替えモーダル */}
+      {/* 生徒用: プロフィール・設定・ログアウトモーダル */}
       {profileModalOpen && currentStudent && (
         <ProfileModal
           student={currentStudent}
@@ -2481,6 +2432,21 @@ export default function Home() {
           monthRecordedDays={monthRecordedDays}
           monthTotalMinutes={monthTotalMinutes}
           isLiveActive={Boolean(live.myTimer)}
+          email={sessionUser?.email}
+          provider={sessionUser?.provider}
+          linkedLegacy={sessionUser?.linkedLegacy}
+          groupName={sessionGroup?.name}
+          groupMemberCount={sessionGroup?.memberCount}
+          groupMaxMembers={sessionGroup?.maxMembers}
+          onOpenGroupManage={() => setGroupModalOpen(true)}
+          onLegacyMigrated={async () => {
+            setBaseEntries({});
+            setLoadedMonths({});
+            setHasLoadedAll(false);
+            await refreshSession();
+            setProfileRefreshKey((k) => k + 1);
+            setBoardRefreshKey((k) => k + 1);
+          }}
           onToggleTheme={toggleTheme}
           onToggleSound={toggleSound}
           onSwitchAccount={() => {
@@ -2543,6 +2509,31 @@ export default function Home() {
           </div>
         </div>
       )}
+
+      {sessionUser && sessionUser.onboardingCompleted === false && (
+        <OnboardingModal
+          open
+          initialDisplayName={sessionUser.displayName}
+          initialColor={sessionUser.color}
+          initialSchoolLevel={sessionUser.schoolLevel as SchoolLevel}
+          onCompleted={async () => {
+            await refreshSession();
+            setProfileRefreshKey((k) => k + 1);
+            setBoardRefreshKey((k) => k + 1);
+            notify('設定を保存しました');
+          }}
+        />
+      )}
+
+      <GroupManageModal
+        open={groupModalOpen}
+        onOpenChange={setGroupModalOpen}
+        onGroupChanged={async () => {
+          await refreshSession();
+          setProfileRefreshKey((k) => k + 1);
+          setBoardRefreshKey((k) => k + 1);
+        }}
+      />
 
       {role !== '先生' && deskReward && (
         <DeskRewardModal

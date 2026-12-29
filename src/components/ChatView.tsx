@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -194,7 +194,7 @@ function ChatView({
     try {
       const res = await fetch('/api/board', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'read-notifications' }),
       });
       const data = (await res.json().catch(() => null)) as { lastReadAt?: string } | null;
@@ -213,7 +213,6 @@ function ChatView({
       setLoadingNotifs(true);
       try {
         const res = await fetch('/api/board?mode=notifications', {
-          headers: { 'x-app-token': token },
           cache: 'no-store',
         });
         const data = (await res.json().catch(() => null)) as {
@@ -258,7 +257,7 @@ function ChatView({
       try {
         await fetch('/api/chat', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'read', roomId }),
         });
         setRooms((prev) => {
@@ -281,7 +280,6 @@ function ChatView({
     const seq = ++roomSeqRef.current;
     try {
       const res = await fetch('/api/chat?mode=rooms', {
-        headers: { 'x-app-token': token },
         cache: 'no-store',
       });
       const data = (await res.json().catch(() => null)) as {
@@ -355,7 +353,6 @@ function ChatView({
         const res = await fetch(
           `/api/chat?roomId=${encodeURIComponent(roomId)}&bucket=latest`,
           {
-            headers: { 'x-app-token': token },
             cache: 'no-store',
           }
         );
@@ -488,7 +485,6 @@ function ChatView({
       const res = await fetch(
         `/api/chat?roomId=${encodeURIComponent(activeRoomId)}&bucket=${encodeURIComponent(prevBucketId)}`,
         {
-          headers: { 'x-app-token': token },
           cache: 'no-store',
         }
       );
@@ -526,7 +522,7 @@ function ChatView({
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'send', roomId: activeRoomId, text }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -582,7 +578,7 @@ function ChatView({
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'react',
           roomId: activeRoomId,
@@ -614,7 +610,7 @@ function ChatView({
     try {
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'delete',
           roomId: activeRoomId,

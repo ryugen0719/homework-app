@@ -1,6 +1,12 @@
 import { get } from '@vercel/blob';
 import { NextRequest, NextResponse } from 'next/server';
-import { authenticate, database, parseEvidencePath, sessionsFromDay } from '../../../lib/homework-server';
+import {
+  authenticate,
+  database,
+  getGroupMemberIds,
+  parseEvidencePath,
+  sessionsFromDay,
+} from '../../../lib/homework-server';
 
 export async function GET(request: NextRequest) {
   const auth = await authenticate(request);
@@ -11,51 +17,28 @@ export async function GET(request: NextRequest) {
   if (!evidence) return new NextResponse('Not found', { status: 404 });
 
   const db = database();
+  const isOwner = auth.studentId === evidence.studentId;
 
-  // 生徒本人のアクセス検証（同じグループ内のアクティブな生徒同士は掲示板の写真閲覧を許可）
-  if (auth.role === 'student') {
-    if (auth.studentId !== evidence.studentId) {
-      const myTeacherId = auth.teacherId || 'default-teacher';
-      if (evidence.studentId === 'default-student') {
-        if (myTeacherId !== 'default-teacher') {
-          return new NextResponse('Not found', { status: 404 });
-        }
-      } else {
-        const targetDoc = await db.collection('students').doc(evidence.studentId).get();
-        if (!targetDoc.exists) return new NextResponse('Not found', { status: 404 });
-        const targetData = targetDoc.data() || {};
-        if (
-          targetData.status === 'suspended' ||
-          (targetData.teacherId || 'default-teacher') !== myTeacherId
-        ) {
-          return new NextResponse('Not found', { status: 404 });
-        }
-      }
+  if (!isOwner) {
+    const memberIds = await getGroupMemberIds(db, auth.groupId);
+    if (!memberIds.includes(evidence.studentId)) {
+      return new NextResponse('Not found', { status: 404 });
     }
-  } else if (auth.role === 'teacher') {
-    // 担当生徒かどうかの検証
-    if (evidence.studentId !== 'default-student') {
-      const studentDoc = await db.collection('students').doc(evidence.studentId).get();
-      if (!studentDoc.exists) return new NextResponse('Not found', { status: 404 });
-      const studentData = studentDoc.data() || {};
-      if (studentData.teacherId !== auth.teacherId) {
-        return new NextResponse('Not found', { status: 404 });
-      }
-    }
-  } else {
-    return new NextResponse('Not found', { status: 404 });
   }
 
   try {
-    // Firestore からセッションの確認
     let snapshot = await db.collection('students').doc(evidence.studentId).collection('days').doc(evidence.date).get();
     if (!snapshot.exists && evidence.studentId === 'default-student') {
-      // 旧コレクション days/{date} へのフォールバック
       snapshot = await db.collection('days').doc(evidence.date).get();
     }
 
     const session = sessionsFromDay(snapshot.data() || {}).find((item) => item.id === evidence.sessionId);
     if (!session || session.evidencePath !== pathname) {
+      return new NextResponse('Not found', { status: 404 });
+    }
+
+    // Non-owners can only view evidence for sessions shared to the group timeline
+    if (!isOwner && session.shareToBoard === false) {
       return new NextResponse('Not found', { status: 404 });
     }
 

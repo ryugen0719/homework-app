@@ -17,7 +17,6 @@ export async function POST(request: Request) {
   try {
     const formData = await request.formData();
     const file = formData.get('file') as File | null;
-    const reqStudentId = formData.get('studentId') as string | null;
 
     if (!file) {
       return respond('画像ファイルが指定されていません', 400);
@@ -31,25 +30,8 @@ export async function POST(request: Request) {
       return respond('画像サイズは5MB以下にしてください', 400);
     }
 
-    // 対象生徒IDの特定と認可検証
-    let targetStudentId = '';
+    const targetStudentId = auth.studentId;
     const db = database();
-
-    if (auth.role === 'student') {
-      targetStudentId = auth.studentId;
-    } else if (auth.role === 'teacher') {
-      if (!reqStudentId) return respond('生徒IDが指定されていません', 400);
-      targetStudentId = reqStudentId;
-      // 担当生徒かどうかの検証
-      if (targetStudentId !== 'default-student') {
-        const studentDoc = await db.collection('students').doc(targetStudentId).get();
-        if (!studentDoc.exists) return respond('指定された生徒が見つかりません', 404);
-        const studentData = studentDoc.data() || {};
-        if (studentData.teacherId && studentData.teacherId !== auth.teacherId) {
-          return respond('権限がありません', 403);
-        }
-      }
-    }
 
     const ext = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : file.type === 'image/gif' ? 'gif' : 'jpg';
     const filename = `avatars/${targetStudentId}-${Date.now()}.${ext}`;

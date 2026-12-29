@@ -7,6 +7,7 @@ export type PendingSessionSavePayload = {
   content: string;
   subject?: string;
   minutes?: number;
+  shareToBoard?: boolean;
   source?: 'manual' | 'live';
   startedAt?: string;
   endedAt?: string;
@@ -45,6 +46,7 @@ export interface OfflineSessionLike {
   content: string;
   subject?: string;
   minutes?: number;
+  shareToBoard?: boolean;
   evidencePath?: string;
   source?: 'manual' | 'live';
   createdAt?: string;

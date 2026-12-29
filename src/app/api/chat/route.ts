@@ -6,9 +6,6 @@ import {
   database,
   DEFAULT_STUDENT_COLORS,
   DEFAULT_STUDENT_ICONS,
-  getStudentsForTeacher,
-  getTeacherCredentials,
-  resolveTeacherGroupId,
   type AuthIdentity,
 } from '../../../lib/homework-server';
 import {
@@ -42,9 +39,9 @@ function respondError(message: string, status = 400) {
 
 type ChatActor = {
   userId: string;
-  role: 'teacher' | 'student';
-  teacherId: string;
-  studentId?: string;
+  role: 'student';
+  groupId: string;
+  studentId: string;
   name: string;
   color: string;
   icon: string;
@@ -52,8 +49,6 @@ type ChatActor = {
 };
 
 function parseRoomId(roomId: string): { type: ChatRoomType; targetId: string } | null {
-  const dmMatch = /^dm_([a-zA-Z0-9_-]{1,64})$/.exec(roomId);
-  if (dmMatch) return { type: 'dm', targetId: dmMatch[1] };
   const groupMatch = /^group_([a-zA-Z0-9_-]{1,64})$/.exec(roomId);
   if (groupMatch) return { type: 'group', targetId: groupMatch[1] };
   return null;
@@ -67,27 +62,14 @@ async function resolveActor(
   db: FirebaseFirestore.Firestore,
   auth: AuthIdentity
 ): Promise<ChatActor> {
-  if (auth.role === 'teacher') {
-    const teacher = getTeacherCredentials();
-    return {
-      userId: `teacher:${auth.teacherId}`,
-      role: 'teacher',
-      teacherId: auth.teacherId,
-      name: teacher.name,
-      color: DEFAULT_STUDENT_COLORS[0],
-      icon: 'crown',
-      avatarUrl: '',
-    };
-  }
-
   const sDoc = await db.collection('students').doc(auth.studentId).get();
   const sData = sDoc.exists ? sDoc.data() || {} : {};
   return {
     userId: `student:${auth.studentId}`,
     role: 'student',
-    teacherId: (sData.teacherId as string) || auth.teacherId || 'default-teacher',
+    groupId: auth.groupId,
     studentId: auth.studentId,
-    name: (sData.displayName as string) || (sData.name as string) || '生徒',
+    name: (sData.displayName as string) || (sData.name as string) || 'ユーザー',
     color: (sData.color as string) || DEFAULT_STUDENT_COLORS[0],
     icon: (sData.icon as string) || DEFAULT_STUDENT_ICONS[0],
     avatarUrl: (sData.avatarUrl as string) || '',
@@ -95,42 +77,13 @@ async function resolveActor(
 }
 
 async function authorizeRoom(
-  db: FirebaseFirestore.Firestore,
   auth: AuthIdentity,
-  teacherId: string,
   roomId: string
 ): Promise<{ type: ChatRoomType; targetId: string; peerUserId?: string } | null> {
   const parsed = parseRoomId(roomId);
   if (!parsed) return null;
-
-  if (parsed.type === 'dm') {
-    if (auth.role === 'student') {
-      if (parsed.targetId !== auth.studentId) return null;
-      return { ...parsed, peerUserId: `teacher:${teacherId}` };
-    }
-    const sDoc = await db.collection('students').doc(parsed.targetId).get();
-    if (!sDoc.exists && parsed.targetId !== 'default-student') return null;
-    const sTeacher = (sDoc.data()?.teacherId as string) || 'default-teacher';
-    if (sTeacher !== auth.teacherId) return null;
-    return { ...parsed, peerUserId: `student:${parsed.targetId}` };
-  }
-
-  // group room
-  const expectedGroupId = await resolveTeacherGroupId(db, teacherId);
-  const defaultFallbackId = `default_${teacherId}`;
-  if (parsed.targetId === expectedGroupId || (!expectedGroupId && parsed.targetId === defaultFallbackId)) {
+  if (parsed.type === 'group' && parsed.targetId === auth.groupId) {
     return parsed;
-  }
-  if (auth.role === 'student') {
-    const memberSnap = await db
-      .collection('groups')
-      .doc(parsed.targetId)
-      .collection('members')
-      .doc(auth.studentId)
-      .get();
-    if (memberSnap.exists && memberSnap.data()?.status !== 'suspended') {
-      return parsed;
-    }
   }
   return null;
 }
@@ -149,9 +102,9 @@ export async function GET(request: NextRequest) {
 
     const actor = await resolveActor(db, auth);
 
-    // 1. ルーム一覧取得（15秒キャッシュ付き）
+    // 1. ルーム一覧取得（グループチャットに一本化・15秒キャッシュ付き）
     if (mode === 'rooms' || !roomId) {
-      const cacheKey = `${actor.userId}:${actor.teacherId}`;
+      const cacheKey = `${actor.userId}:${actor.groupId}`;
       const cached = getCachedChatRooms<{
         rooms: ChatRoomSummary[];
         myUserId: string;
@@ -162,8 +115,9 @@ export async function GET(request: NextRequest) {
         return json(cached);
       }
 
-      const groupId = await resolveTeacherGroupId(db, actor.teacherId);
-      const groupRoomId = groupId ? `group_${groupId}` : `group_default_${actor.teacherId}`;
+      const groupRoomId = `group_${actor.groupId}`;
+      const groupSnap = await db.collection('groups').doc(actor.groupId).get();
+      const groupTitle = (groupSnap.data()?.name as string) || 'グループチャット';
 
       const roomDefs: Array<{
         roomId: string;
@@ -179,30 +133,12 @@ export async function GET(request: NextRequest) {
         {
           roomId: groupRoomId,
           type: 'group',
-          title: 'クラスチャット',
-          subtitle: 'メンバー全員の共有トーク',
+          title: groupTitle,
+          subtitle: '自習室メンバー全員の共有トーク',
           color: '#0057FF',
           icon: 'users',
         },
       ];
-
-      if (auth.role === 'teacher') {
-        const students = await getStudentsForTeacher(auth.teacherId);
-        for (const s of students) {
-          if (s.status === 'suspended') continue;
-          roomDefs.push({
-            roomId: `dm_${s.id}`,
-            type: 'dm',
-            title: s.displayName || s.name,
-            subtitle: `${s.name}との1対1チャット`,
-            studentId: s.id,
-            avatarUrl: s.avatarUrl || '',
-            color: s.color || DEFAULT_STUDENT_COLORS[0],
-            icon: s.icon || DEFAULT_STUDENT_ICONS[0],
-            peerUserId: `student:${s.id}`,
-          });
-        }
-      }
 
       const roomDocs = await Promise.all(
         roomDefs.map((def) => db.collection('chatRooms').doc(def.roomId).get())
@@ -245,14 +181,12 @@ export async function GET(request: NextRequest) {
       });
 
       let unreadNotificationCount = 0;
-      if (auth.role === 'student') {
-        try {
-          const boardId = await resolveBoardId(db, actor.teacherId);
-          const notif = await getTimelineNotifications(db, boardId, auth.studentId);
-          unreadNotificationCount = notif.unreadCount;
-        } catch {
-          // ignore notification read error
-        }
+      try {
+        const boardId = await resolveBoardId(actor.groupId);
+        const notif = await getTimelineNotifications(db, boardId, auth.studentId);
+        unreadNotificationCount = notif.unreadCount;
+      } catch {
+        // ignore notification read error
       }
 
       const payload = {
@@ -270,7 +204,7 @@ export async function GET(request: NextRequest) {
       return respondError('バケット指定を確認してください', 400);
     }
 
-    const authorized = await authorizeRoom(db, auth, actor.teacherId, roomId);
+    const authorized = await authorizeRoom(auth, roomId);
     if (!authorized) return respondError('このチャットにはアクセスできません', 403);
 
     const roomRef = db.collection('chatRooms').doc(roomId);
@@ -323,7 +257,7 @@ export async function POST(request: NextRequest) {
   try {
     const db = database();
     const actor = await resolveActor(db, auth);
-    const authorized = await authorizeRoom(db, auth, actor.teacherId, roomId);
+    const authorized = await authorizeRoom(auth, roomId);
     if (!authorized) return respondError('このチャットを操作する権限がありません', 403);
 
     const roomRef = db.collection('chatRooms').doc(roomId);
@@ -468,7 +402,7 @@ export async function POST(request: NextRequest) {
         const current = Array.isArray(data.messages) ? data.messages : [];
         const target = current.find((m) => m.id === messageId);
         if (!target) return { status: 404 as const, messages: current };
-        if (target.senderId !== actor.userId && auth.role !== 'teacher') {
+        if (target.senderId !== actor.userId) {
           return { status: 403 as const, messages: current };
         }
         const nextMessages = current.map((m) =>

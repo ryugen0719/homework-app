@@ -34,7 +34,7 @@ export async function GET(request: NextRequest) {
     const db = database();
     const state = await getLiveStateForStudent(db, {
       studentId: auth.studentId,
-      teacherId: auth.teacherId || 'default-teacher',
+      groupId: auth.groupId,
     });
     return json(state);
   } catch (error) {
@@ -64,7 +64,7 @@ export async function POST(request: NextRequest) {
     const db = database();
     const result = await mutateLiveTimerForStudent(db, {
       studentId: auth.studentId,
-      teacherId: auth.teacherId || 'default-teacher',
+      groupId: auth.groupId,
       body,
       defaultSourceApp: 'homework',
     });

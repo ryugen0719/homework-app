@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -9,21 +9,23 @@ import {
   Camera,
   Check,
   ChevronRight,
-  Eye,
-  EyeOff,
   KeyRound,
   Link2,
   LoaderCircle,
+  LogOut,
+  Mail,
   Moon,
   PencilLine,
   Shirt,
   Sun,
   Trash2,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
+import { sendPasswordReset } from '../lib/firebase-client';
 import dynamic from 'next/dynamic';
 import StudentAvatar, { STUDENT_COLOR_OPTIONS } from './StudentAvatar';
 const ImageCropModal = dynamic(() => import('./ImageCropModal'), { ssr: false });
@@ -64,6 +66,14 @@ interface ProfileModalProps {
   monthRecordedDays?: number;
   monthTotalMinutes?: number;
   isLiveActive?: boolean;
+  email?: string;
+  provider?: string;
+  linkedLegacy?: boolean;
+  groupName?: string;
+  groupMemberCount?: number;
+  groupMaxMembers?: number;
+  onOpenGroupManage?: () => void;
+  onLegacyMigrated?: () => Promise<void> | void;
   onToggleTheme: () => void;
   onToggleSound: () => void;
   onSwitchAccount: () => void;
@@ -90,13 +100,21 @@ export default function ProfileModal({
   monthRecordedDays = 0,
   monthTotalMinutes = 0,
   isLiveActive = false,
+  email,
+  provider,
+  linkedLegacy = false,
+  groupName,
+  groupMemberCount,
+  groupMaxMembers = 4,
+  onOpenGroupManage,
+  onLegacyMigrated,
   onToggleTheme,
   onToggleSound,
   onSwitchAccount,
   onClose,
   onUpdated,
 }: ProfileModalProps) {
-  const [mode, setMode] = useState<'view' | 'edit' | 'password' | 'avatar'>('view');
+  const [mode, setMode] = useState<'view' | 'edit' | 'migrate' | 'avatar'>('view');
   const [avatarDraft, setAvatarDraft] = useState<VoxelAvatarConfig>(() =>
     resolveAvatarConfig(student.avatarConfig, true, 0)
   );
@@ -105,11 +123,10 @@ export default function ProfileModal({
   const [color, setColor] = useState(student.color || STUDENT_COLOR_OPTIONS[0]);
   const [avatarUrl, setAvatarUrl] = useState(student.avatarUrl || '');
   const [rankingOptOut, setRankingOptOut] = useState(Boolean(student.rankingOptOut));
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [showCurrentPw, setShowCurrentPw] = useState(false);
-  const [showNewPw, setShowNewPw] = useState(false);
+  const [legacyName, setLegacyName] = useState('');
+  const [legacyPassword, setLegacyPassword] = useState('');
+  const [sendingReset, setSendingReset] = useState(false);
+  const [resetSent, setResetSent] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [togglingRanking, setTogglingRanking] = useState(false);
@@ -142,7 +159,7 @@ export default function ProfileModal({
   }, [onClose, pendingCropFile]);
 
   useEffect(() => {
-    fetch('/api/integrations', { headers: { 'x-app-token': token }, cache: 'no-store' })
+    fetch('/api/integrations', { cache: 'no-store' })
       .then((response) => response.ok ? response.json() : null)
       .then((data) => { if (data) setIntegrationEnabled(Boolean(data.enabled)); })
       .catch(() => undefined);
@@ -152,7 +169,7 @@ export default function ProfileModal({
     setIntegrationBusy(true);
     setError('');
     try {
-      const response = await fetch('/api/integrations', { method, headers: { 'x-app-token': token } });
+      const response = await fetch('/api/integrations', { method });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || '連携設定を変更できませんでした');
       setIntegrationEnabled(method === 'POST');
@@ -171,7 +188,6 @@ export default function ProfileModal({
     try {
       const response = await fetch('/api/integrations/studyquest/pair', {
         method: 'POST',
-        headers: { 'x-app-token': token },
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'ペアリングコードを発行できませんでした');
@@ -222,7 +238,6 @@ export default function ProfileModal({
 
       const res = await fetch('/api/avatar/upload', {
         method: 'POST',
-        headers: { 'x-app-token': token },
         body: formData,
       });
       const json = await res.json();
@@ -268,7 +283,6 @@ export default function ProfileModal({
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'x-app-token': token,
         },
         body: JSON.stringify({
           studentId: student.id,
@@ -306,7 +320,6 @@ export default function ProfileModal({
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'x-app-token': token,
         },
         body: JSON.stringify({
           studentId: student.id,
@@ -341,7 +354,6 @@ export default function ProfileModal({
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'x-app-token': token,
         },
         body: JSON.stringify({
           studentId: student.id,
@@ -378,11 +390,8 @@ export default function ProfileModal({
     setAvatarUrl(student.avatarUrl || '');
     setAvatarDraft(resolveAvatarConfig(student.avatarConfig, true, 0));
     setRankingOptOut(Boolean(student.rankingOptOut));
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setShowCurrentPw(false);
-    setShowNewPw(false);
+    setLegacyName('');
+    setLegacyPassword('');
     setError('');
     setMode('view');
   };
@@ -395,7 +404,6 @@ export default function ProfileModal({
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'x-app-token': token,
         },
         body: JSON.stringify({
           studentId: student.id,
@@ -425,7 +433,6 @@ export default function ProfileModal({
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
-          'x-app-token': token,
         },
         body: JSON.stringify({
           studentId: student.id,
@@ -448,52 +455,50 @@ export default function ProfileModal({
     }
   };
 
-  const handleSavePassword = async (e: React.FormEvent) => {
+  const handleMigrateLegacy = async (e: React.FormEvent) => {
     e.preventDefault();
-    const trimmedCurrent = currentPassword.trim();
-    const trimmedNext = newPassword.trim();
-    const trimmedConfirm = confirmPassword.trim();
-
-    if (!trimmedCurrent) {
-      setError('現在のパスワードを入力してください');
+    if (!legacyName.trim() || !legacyPassword.trim()) {
+      setError('以前の名前とパスワードを入力してください');
       return;
     }
-    if (trimmedNext.length < 4 || trimmedNext.length > 20) {
-      setError('新しいパスワードは4〜20文字で入力してください');
-      return;
-    }
-    if (trimmedNext !== trimmedConfirm) {
-      setError('新しいパスワード（確認）が一致しません');
-      return;
-    }
-
     setSaving(true);
     setError('');
     try {
-      const res = await fetch('/api/students', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-app-token': token,
-        },
+      const res = await fetch('/api/auth/migrate-legacy', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          studentId: student.id,
-          currentPassword: trimmedCurrent,
-          password: trimmedNext,
+          legacyName: legacyName.trim(),
+          legacyPassword: legacyPassword.trim(),
         }),
       });
-      const json = await res.json();
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
       if (!res.ok) {
-        setError(json.error || 'パスワードの変更に失敗しました');
+        setError(json.error || '引き継ぎに失敗しました');
         return;
       }
       playAppSound('heart');
-      onUpdated({}, 'パスワードを変更しました');
-      resetEditDraft();
+      await onLegacyMigrated?.();
+      onUpdated({}, '以前のアカウントを引き継ぎました');
+      onClose();
     } catch {
       setError('通信エラーが発生しました');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleSendPasswordReset = async () => {
+    if (!email || sendingReset) return;
+    setSendingReset(true);
+    setError('');
+    try {
+      await sendPasswordReset(email);
+      setResetSent(true);
+    } catch {
+      setError('再設定メールを送信できませんでした');
+    } finally {
+      setSendingReset(false);
     }
   };
 
@@ -502,8 +507,8 @@ export default function ProfileModal({
       ? 'プロフィールを編集'
       : mode === 'avatar'
         ? '自習室キャラクター'
-        : mode === 'password'
-          ? 'パスワードを変更'
+        : mode === 'migrate'
+          ? '以前のアカウントを引き継ぐ'
           : '';
 
   return (
@@ -1051,50 +1056,125 @@ export default function ProfileModal({
                   )}
                 </div>
 
-                {/* ログインパスワード変更 */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError('');
-                    setCurrentPassword('');
-                    setNewPassword('');
-                    setConfirmPassword('');
-                    setMode('password');
-                  }}
-                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
-                      <KeyRound size={15} />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="m-0 text-xs font-bold text-ink">ログインパスワード</p>
-                      <p className="m-0 text-[11px] text-muted">
-                        自分のパスワードを変更する
-                      </p>
+                {/* 自習室・友達招待管理 */}
+                {onOpenGroupManage && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenGroupManage();
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
+                        <Users size={15} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="m-0 text-xs font-bold text-ink">自習室・友達招待</p>
+                        <p className="m-0 text-[11px] text-muted truncate">
+                          {groupName
+                            ? `${groupName}${groupMemberCount ? `（${groupMemberCount}/${groupMaxMembers}人）` : ''}`
+                            : '招待URLの発行・メンバー管理'}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <ChevronRight size={15} className="text-muted shrink-0" />
-                </button>
+                    <ChevronRight size={15} className="text-muted shrink-0" />
+                  </button>
+                )}
 
-                {/* アカウント切り替え */}
+                {/* ログインアカウント情報 */}
+                {email && (
+                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
+                        <Mail size={15} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="m-0 text-xs font-bold text-ink">ログインアカウント</p>
+                        <p className="m-0 text-[11px] text-muted truncate">{email}</p>
+                      </div>
+                    </div>
+                    <span className="shrink-0 rounded-full bg-card border border-line px-2 py-0.5 text-[10px] font-semibold text-muted">
+                      {provider === 'google.com' ? 'Google' : 'メール'}
+                    </span>
+                  </div>
+                )}
+
+                {/* パスワード再設定メール（メールログインユーザーのみ） */}
+                {provider === 'password' && email && (
+                  <button
+                    type="button"
+                    disabled={sendingReset || resetSent}
+                    onClick={() => void handleSendPasswordReset()}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
+                        <KeyRound size={15} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="m-0 text-xs font-bold text-ink">パスワード再設定</p>
+                        <p className="m-0 text-[11px] text-muted">
+                          {resetSent ? '再設定メールを送信しました' : '登録メールに再設定リンクを送る'}
+                        </p>
+                      </div>
+                    </div>
+                    {sendingReset ? (
+                      <LoaderCircle size={14} className="animate-spin text-muted shrink-0" />
+                    ) : resetSent ? (
+                      <Check size={14} className="text-emerald-600 shrink-0" />
+                    ) : (
+                      <ChevronRight size={15} className="text-muted shrink-0" />
+                    )}
+                  </button>
+                )}
+
+                {/* 旧アカウント引き継ぎ（未連携のみ） */}
+                {!linkedLegacy && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError('');
+                      setLegacyName('');
+                      setLegacyPassword('');
+                      setMode('migrate');
+                    }}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
+                        <ArrowLeftRight size={15} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="m-0 text-xs font-bold text-ink">以前のアカウントを引き継ぐ</p>
+                        <p className="m-0 text-[11px] text-muted truncate">
+                          旧ログインの名前・パスワードでデータ連携
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight size={15} className="text-muted shrink-0" />
+                  </button>
+                )}
+
+                {/* ログアウト */}
                 <button
                   type="button"
                   disabled={isLiveActive}
                   onClick={onSwitchAccount}
-                  title={isLiveActive ? 'タイマー計測中はアカウントを切り替えられません' : 'アカウントを切り替える'}
-                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  title={isLiveActive ? 'タイマー計測中はログアウトできません' : 'ログアウト'}
+                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-rose-500/8 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-ink shrink-0">
-                      <ArrowLeftRight size={15} />
+                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-rose-600 shrink-0">
+                      <LogOut size={15} />
                     </span>
                     <div className="min-w-0">
-                      <p className="m-0 text-xs font-bold text-ink">アカウント切り替え</p>
+                      <p className="m-0 text-xs font-bold text-rose-600">ログアウト</p>
                       <p className="m-0 text-[11px] text-muted truncate">
                         {isLiveActive
-                          ? '計測終了後に切り替えできます'
-                          : '別のアカウントでログインする'}
+                          ? '計測終了後にログアウトできます'
+                          : '別のアカウントでログインし直す'}
                       </p>
                     </div>
                   </div>
@@ -1285,81 +1365,38 @@ export default function ProfileModal({
               </div>
             </div>
           </div>
-        ) : mode === 'password' ? (
-          /* パスワード変更モード */
-          <form onSubmit={handleSavePassword} className="px-4 sm:px-5 pt-3.5 pb-5 space-y-3.5">
+        ) : mode === 'migrate' ? (
+          /* 旧アカウント引き継ぎモード */
+          <form onSubmit={handleMigrateLegacy} className="px-4 sm:px-5 pt-3.5 pb-5 space-y-3.5">
             <p className="m-0 text-center text-[11px] text-muted">
-              4〜20文字で設定できます。変更後は先生も確認できます。
+              以前の名前とパスワードで、これまでの勉強記録と自習室アイテムを連携します。
             </p>
 
             <div>
-              <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="student-current-pw">
-                現在のパスワード
-              </label>
-              <div className="relative">
-                <input
-                  id="student-current-pw"
-                  type={showCurrentPw ? 'text' : 'password'}
-                  autoComplete="current-password"
-                  maxLength={20}
-                  value={currentPassword}
-                  onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="現在のパスワードを入力"
-                  className="w-full pl-3.5 pr-10 py-2 text-sm font-mono rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowCurrentPw((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-ink cursor-pointer"
-                  aria-label={showCurrentPw ? '現在のパスワードを隠す' : '現在のパスワードを表示'}
-                >
-                  {showCurrentPw ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="student-new-pw">
-                新しいパスワード（4〜20文字）
-              </label>
-              <div className="relative">
-                <input
-                  id="student-new-pw"
-                  type={showNewPw ? 'text' : 'password'}
-                  autoComplete="new-password"
-                  minLength={4}
-                  maxLength={20}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="新しいパスワードを入力"
-                  className="w-full pl-3.5 pr-10 py-2 text-sm font-mono rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
-                  required
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowNewPw((v) => !v)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-ink cursor-pointer"
-                  aria-label={showNewPw ? '新しいパスワードを隠す' : '新しいパスワードを表示'}
-                >
-                  {showNewPw ? <EyeOff size={15} /> : <Eye size={15} />}
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="student-confirm-pw">
-                新しいパスワード（確認）
+              <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="legacy-name">
+                以前ログインしていた名前
               </label>
               <input
-                id="student-confirm-pw"
-                type={showNewPw ? 'text' : 'password'}
-                autoComplete="new-password"
-                minLength={4}
-                maxLength={20}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="もう一度入力してください"
+                id="legacy-name"
+                type="text"
+                value={legacyName}
+                onChange={(e) => setLegacyName(e.target.value)}
+                placeholder="例: 生徒1"
+                className="w-full px-3.5 py-2 text-sm rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
+                required
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="legacy-pw">
+                以前のパスワード
+              </label>
+              <input
+                id="legacy-pw"
+                type="password"
+                value={legacyPassword}
+                onChange={(e) => setLegacyPassword(e.target.value)}
+                placeholder="パスワード"
                 className="w-full px-3.5 py-2 text-sm font-mono rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
                 required
               />
@@ -1382,11 +1419,11 @@ export default function ProfileModal({
               </button>
               <button
                 type="submit"
-                disabled={saving || !currentPassword.trim() || newPassword.trim().length < 4 || !confirmPassword.trim()}
+                disabled={saving || !legacyName.trim() || !legacyPassword.trim()}
                 className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-full bg-primary text-white hover:bg-primary-hover active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
               >
                 {saving ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}
-                <span>{saving ? '変更中…' : 'パスワードを変更'}</span>
+                <span>{saving ? '連携中…' : '引き継ぐ'}</span>
               </button>
             </div>
           </form>

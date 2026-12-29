@@ -55,15 +55,12 @@ function isValidBucketId(bucketId: string): boolean {
 }
 
 async function resolveBoardActor(db: FirebaseFirestore.Firestore, auth: AuthIdentity) {
-  if (auth.role !== 'student') {
-    return null;
-  }
   const sDoc = await db.collection('students').doc(auth.studentId).get();
   const sData = sDoc.exists ? sDoc.data() || {} : {};
   return {
     studentId: auth.studentId,
-    teacherId: (sData.teacherId as string) || auth.teacherId || 'default-teacher',
-    name: (sData.displayName as string) || (sData.name as string) || '生徒',
+    groupId: auth.groupId,
+    name: (sData.displayName as string) || (sData.name as string) || 'ユーザー',
     color: (sData.color as string) || DEFAULT_STUDENT_COLORS[0],
     icon: (sData.icon as string) || DEFAULT_STUDENT_ICONS[0],
     avatarUrl: (sData.avatarUrl as string) || '',
@@ -75,8 +72,8 @@ export async function GET(request: NextRequest) {
   if (quotaResponse) return quotaResponse;
   if (!auth) return respondError('認証が必要です', 401);
 
-  const actorTeacherId = auth.role === 'student' ? auth.teacherId || 'default-teacher' : auth.teacherId;
-  const myStudentId = auth.role === 'student' ? auth.studentId : '';
+  const myStudentId = auth.studentId;
+  const groupId = auth.groupId;
 
   try {
     const db = database();
@@ -88,7 +85,7 @@ export async function GET(request: NextRequest) {
       return respondError('バケット指定を確認してください', 400);
     }
 
-    const boardId = await resolveBoardId(db, actorTeacherId);
+    const boardId = await resolveBoardId(groupId);
 
     // 1. 未読バッジ判定用の軽量ステータス
     if (mode === 'status') {
@@ -150,7 +147,7 @@ export async function GET(request: NextRequest) {
       }>(cacheKey);
       if (cached) return json(cached);
 
-      const result = await loadHistoricalBoardPosts(db, actorTeacherId, {
+      const result = await loadHistoricalBoardPosts(db, groupId, {
         beforeDate,
         beforeCreatedAt,
         limit,
@@ -161,7 +158,7 @@ export async function GET(request: NextRequest) {
 
     // 2. 初回のみ直近30日分の全メンバー記録から自動バックフィル
     if (bucketId === 'latest') {
-      await ensureBoardSeeded(db, boardId, actorTeacherId);
+      await ensureBoardSeeded(db, boardId, groupId);
     }
 
     const cacheKey = `bucket:${boardId}:${bucketId}`;
@@ -182,7 +179,7 @@ export async function GET(request: NextRequest) {
       const [boardSnap, bucketSnap, members] = await Promise.all([
         boardRef.get(),
         bucketRef.get(),
-        getBoardMembers(db, actorTeacherId),
+        getBoardMembers(db, groupId),
       ]);
 
       const boardData = boardSnap.exists ? boardSnap.data() || {} : {};
@@ -262,7 +259,7 @@ export async function POST(request: NextRequest) {
     const actor = await resolveBoardActor(db, auth);
     if (!actor) return respondError('生徒情報を確認できませんでした', 403);
 
-    const boardId = await resolveBoardId(db, actor.teacherId);
+    const boardId = await resolveBoardId(actor.groupId);
     const boardRef = db.collection('studyBoards').doc(boardId);
     const nowIso = new Date().toISOString();
 
@@ -347,7 +344,7 @@ export async function POST(request: NextRequest) {
       const targetPost = result.posts.find((p) => p.id === postId);
       if (targetPost) {
         try {
-          await pushTimelineCommentNotifications(db, boardId, actor.teacherId, {
+          await pushTimelineCommentNotifications(db, boardId, actor.groupId, {
             post: targetPost,
             comment: newComment,
           });
@@ -386,7 +383,7 @@ export async function POST(request: NextRequest) {
         await removeTimelineCommentNotification(
           db,
           boardId,
-          actor.teacherId,
+          actor.groupId,
           commentId,
           deletedPostAuthorId
         );

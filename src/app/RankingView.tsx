@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
@@ -460,7 +460,6 @@ function RankingView({
     setDeskLoading(true);
     try {
       const res = await fetch('/api/desk', {
-        headers: { 'x-app-token': token },
         cache: 'no-store',
       });
       if (!res.ok) return;
@@ -500,7 +499,7 @@ function RankingView({
       try {
         const res = await fetch('/api/desk', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'equip', slot, itemId }),
         });
         const json = (await res.json().catch(() => null)) as { progress?: DeskProgressView } | null;
@@ -538,7 +537,7 @@ function RankingView({
       try {
         const res = await fetch('/api/desk', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(
             status
               ? { action: 'set-status', preset: status.preset, text: status.text }
@@ -565,7 +564,7 @@ function RankingView({
       try {
         const res = await fetch('/api/desk', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'open-chest', category }),
         });
         const json = (await res.json().catch(() => null)) as {
@@ -634,7 +633,6 @@ function RankingView({
       const needsHistory = !cachedHistory || Boolean(options.force);
       try {
         const res = await fetch(buildUrl(queryString, needsHistory), {
-          headers: { 'x-app-token': token },
           cache: 'no-store',
           signal: options.signal,
         });
@@ -977,7 +975,6 @@ function RankingView({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-app-token': token,
         },
         body: JSON.stringify({
           action: 'join-group',
@@ -1083,7 +1080,6 @@ function RankingView({
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-app-token': token,
         },
         body: JSON.stringify({
           action: 'update-goal',

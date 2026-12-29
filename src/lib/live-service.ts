@@ -11,7 +11,7 @@ import {
   type LiveTimerPhase,
   type LiveTimerSourceApp,
   removeGroupLiveEntry,
-  resolveTeacherGroupId,
+  resolveUserGroupId,
   sanitizeIsoTimestamp,
   sanitizeLivePhase,
   sanitizeLivePreset,
@@ -129,14 +129,12 @@ export function buildLivePayloadFromEntries(
  */
 export async function getLiveStateForStudent(
   db: Firestore,
-  params: { studentId: string; teacherId?: string }
+  params: { studentId: string; groupId?: string; teacherId?: string }
 ): Promise<LiveStateResponse> {
   const nowMs = Date.now();
   const serverNow = new Date(nowMs).toISOString();
-  const teacherId = params.teacherId || 'default-teacher';
   const studentId = params.studentId;
-
-  const groupId = await resolveTeacherGroupId(db, teacherId);
+  const groupId = params.groupId || (await resolveUserGroupId(db, studentId));
 
   if (groupId) {
     const groupRef = db.collection('groups').doc(groupId);
@@ -285,13 +283,14 @@ export async function mutateLiveTimerForStudent(
   db: Firestore,
   params: {
     studentId: string;
+    groupId?: string;
     teacherId?: string;
     body: Record<string, unknown>;
     defaultSourceApp: LiveTimerSourceApp;
   }
 ): Promise<LiveMutationResult> {
   const { studentId, body, defaultSourceApp } = params;
-  const teacherId = params.teacherId || 'default-teacher';
+  const groupId = params.groupId || (await resolveUserGroupId(db, studentId));
   const action = typeof body.action === 'string' ? body.action : '';
   const timerRef = db.collection('students').doc(studentId).collection('liveTimer').doc('current');
   const nowMs = Date.now();
@@ -336,7 +335,7 @@ export async function mutateLiveTimerForStudent(
     });
     await upsertGroupLiveEntry(
       db,
-      teacherId,
+      groupId,
       studentId,
       outcome.doc,
       undefined,
@@ -379,7 +378,7 @@ export async function mutateLiveTimerForStudent(
 
     await upsertGroupLiveEntry(
       db,
-      teacherId,
+      groupId,
       studentId,
       outcome.doc,
       undefined,
@@ -451,7 +450,7 @@ export async function mutateLiveTimerForStudent(
     if (outcome) {
       await upsertGroupLiveEntry(
         db,
-        teacherId,
+        groupId,
         studentId,
         outcome.doc,
         undefined,
@@ -480,7 +479,7 @@ export async function mutateLiveTimerForStudent(
       return { doc: updatedDoc, state: computeLiveTimerState(updatedDoc, nowMs) };
     });
     if (outcome) {
-      await upsertGroupLiveEntry(db, teacherId, studentId, outcome.doc).catch(() => undefined);
+      await upsertGroupLiveEntry(db, groupId, studentId, outcome.doc).catch(() => undefined);
       invalidateRankingCache();
     }
     return { ok: true, status: 200, payload: { serverNow: nowIso, myTimer: outcome?.state ?? null } };
@@ -532,7 +531,7 @@ export async function mutateLiveTimerForStudent(
     if (outcome) {
       await upsertGroupLiveEntry(
         db,
-        teacherId,
+        groupId,
         studentId,
         outcome.doc,
         undefined,
@@ -584,7 +583,7 @@ export async function mutateLiveTimerForStudent(
     });
 
     if (outcome?.doc) {
-      await upsertGroupLiveEntry(db, teacherId, studentId, outcome.doc).catch(() => undefined);
+      await upsertGroupLiveEntry(db, groupId, studentId, outcome.doc).catch(() => undefined);
       if (outcome.autoPaused) {
         invalidateRankingCache();
       }
@@ -655,7 +654,7 @@ export async function mutateLiveTimerForStudent(
 
     await upsertGroupLiveEntry(
       db,
-      teacherId,
+      groupId,
       studentId,
       outcome.doc,
       undefined,
@@ -669,7 +668,7 @@ export async function mutateLiveTimerForStudent(
 
   if (action === 'cancel') {
     await timerRef.delete();
-    await removeGroupLiveEntry(db, teacherId, studentId, { recordLeaveEvent: true });
+    await removeGroupLiveEntry(db, groupId, studentId, { recordLeaveEvent: true });
     invalidateRankingCache();
     return { ok: true, status: 200, payload: { serverNow: nowIso, myTimer: null } };
   }

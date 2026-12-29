@@ -1,4 +1,4 @@
-'use client';
+﻿'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -191,7 +191,6 @@ export function useLiveTimer(
     const reqSeq = ++seqRef.current;
     try {
       const res = await fetch('/api/live', {
-        headers: { 'x-app-token': token },
         cache: 'no-store',
       });
       const data = (await res.json().catch(() => null)) as {
@@ -309,7 +308,6 @@ export function useLiveTimer(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-app-token': token,
         },
         body: JSON.stringify({ action: 'heartbeat' }),
       })
@@ -447,7 +445,6 @@ export function useLiveTimer(
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
-            'x-app-token': token,
           },
           body: JSON.stringify({ action, ...extra }),
         });
