@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build --webpack",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "check:desk-items": "node scripts/check-desk-catalog.mjs"
   },
   "dependencies": {
     "@ncdai/react-wheel-picker": "^1.2.3",

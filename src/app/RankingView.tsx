@@ -31,6 +31,10 @@ import StudentAvatar from '../components/StudentAvatar';
 import CountUp from '../components/CountUp/CountUp';
 import GlideSelect from '../components/GlideSelect/GlideSelect';
 import StudyRoomSection from '../components/study-room/StudyRoomSection';
+const DeskCustomizeDrawer = dynamic(
+  () => import('../components/study-room/DeskCustomizeDrawer'),
+  { ssr: false }
+);
 const DateRangePicker = dynamic(() => import('../components/DateRangePicker'), { ssr: false });
 const RaceFullscreenOverlay = dynamic(() => import('../components/RaceFullscreenOverlay'), {
   ssr: false,
@@ -38,6 +42,12 @@ const RaceFullscreenOverlay = dynamic(() => import('../components/RaceFullscreen
 import type { StudyRoomEvent, StudyRoomMember } from '../components/study-room/types';
 import type { LibraryRaceBoardData } from '../components/study-room/textures';
 import type { VoxelAvatarConfig } from '../lib/avatar-config';
+import type {
+  DeskChestCategory,
+  DeskProgressView,
+  DeskPublicConfig,
+  DeskSlotId,
+} from '../lib/study-desk';
 import { playAppSound } from '../components/sounds';
 import { formatDuration } from '../lib/format-duration';
 import {
@@ -84,6 +94,7 @@ interface RankingMember {
   icon: string;
   avatarUrl?: string;
   avatarConfig?: VoxelAvatarConfig;
+  deskConfig?: DeskPublicConfig;
   weekMinutes: number;
   weekStreakBonus: number;
   weekPhotoBonus?: number;
@@ -434,6 +445,101 @@ function RankingView({
   const [goalError, setGoalError] = useState('');
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [raceSheetOpen, setRaceSheetOpen] = useState(false);
+  const [deskDrawerOpen, setDeskDrawerOpen] = useState(false);
+  const [deskProgress, setDeskProgress] = useState<DeskProgressView | null>(null);
+  const [deskLoading, setDeskLoading] = useState(false);
+  const [deskBusy, setDeskBusy] = useState(false);
+
+  const fetchDeskProgress = useCallback(async () => {
+    if (role !== '生徒' || !token) return;
+    setDeskLoading(true);
+    try {
+      const res = await fetch('/api/desk', {
+        headers: { 'x-app-token': token },
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const json = (await res.json().catch(() => null)) as { progress?: DeskProgressView } | null;
+      if (json?.progress) setDeskProgress(json.progress);
+    } catch {
+      // ignore
+    } finally {
+      setDeskLoading(false);
+    }
+  }, [role, token]);
+
+  useEffect(() => {
+    if (role !== '生徒' || !token) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (active) void fetchDeskProgress();
+    }, 0);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [role, token, refreshKey, fetchDeskProgress]);
+
+  const handleEquipDeskItem = useCallback(
+    async (slot: DeskSlotId, itemId: string | null) => {
+      if (!token) return;
+      setDeskBusy(true);
+      // 楽観的更新で3D即座反映
+      setDeskProgress((prev) => {
+        if (!prev) return prev;
+        const nextEq = { ...prev.equipped };
+        if (itemId) nextEq[slot] = itemId;
+        else delete nextEq[slot];
+        return { ...prev, equipped: nextEq };
+      });
+      try {
+        const res = await fetch('/api/desk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+          body: JSON.stringify({ action: 'equip', slot, itemId }),
+        });
+        const json = (await res.json().catch(() => null)) as { progress?: DeskProgressView } | null;
+        if (res.ok && json?.progress) {
+          setDeskProgress(json.progress);
+        } else {
+          void fetchDeskProgress();
+        }
+      } catch {
+        void fetchDeskProgress();
+      } finally {
+        setDeskBusy(false);
+      }
+    },
+    [token, fetchDeskProgress]
+  );
+
+  const handleOpenDeskChest = useCallback(
+    async (category: DeskChestCategory): Promise<string | null> => {
+      if (!token) return null;
+      setDeskBusy(true);
+      try {
+        const res = await fetch('/api/desk', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-app-token': token },
+          body: JSON.stringify({ action: 'open-chest', category }),
+        });
+        const json = (await res.json().catch(() => null)) as {
+          itemId?: string;
+          progress?: DeskProgressView;
+        } | null;
+        if (res.ok && json?.progress && json.itemId) {
+          setDeskProgress(json.progress);
+          return json.itemId;
+        }
+        return null;
+      } catch {
+        return null;
+      } finally {
+        setDeskBusy(false);
+      }
+    },
+    [token]
+  );
   const [rankDelta, setRankDelta] = useState<number>(0);
   const prevRankRef = useRef<{ key: string; rank: number } | null>(null);
   const requestSeqRef = useRef<number>(0);
@@ -775,6 +881,14 @@ function RankingView({
         icon: m.icon,
         avatarUrl: m.avatarUrl,
         avatarConfig: m.isMe && myAvatarConfig !== undefined ? myAvatarConfig : m.avatarConfig,
+        deskConfig:
+          m.isMe && deskProgress
+            ? {
+                level: deskProgress.level,
+                totalMinutes: deskProgress.totalMinutes,
+                equipped: deskProgress.equipped,
+              }
+            : m.deskConfig,
         isMe: Boolean(m.isMe),
         status: live ? live.status : 'idle',
         liveElapsedSec: live ? live.liveElapsedSec : 0,
@@ -788,7 +902,7 @@ function RankingView({
         goalReached: m.hasScore && m.weekMinutes >= weeklyGoalMin,
       };
     });
-  }, [studyRoomStandings, weeklySourceData, liveByStudentId, myAvatarConfig]);
+  }, [studyRoomStandings, weeklySourceData, liveByStudentId, myAvatarConfig, deskProgress]);
 
   // 同一期間内での順位変動フィードバック
   useEffect(() => {
@@ -1063,6 +1177,19 @@ function RankingView({
         raceBoardData={raceBoardData}
         showControls={showStudyRoomControls}
         paused={raceSheetOpen || fullscreenOpen}
+        customizingDesk={deskDrawerOpen}
+        pendingChestCount={deskProgress?.totalPendingChests ?? 0}
+        onToggleCustomizeDesk={
+          isStudent
+            ? () => {
+                setDeskDrawerOpen((v) => {
+                  const next = !v;
+                  if (next) void fetchDeskProgress();
+                  return next;
+                });
+              }
+            : undefined
+        }
         myTimer={myTimer}
         myElapsedSec={myElapsedSec}
         liveBusy={liveBusy}
@@ -1073,6 +1200,19 @@ function RankingView({
         onUpdateLiveNote={onUpdateLiveNote}
         onOpenRaceSheet={() => setRaceSheetOpen(true)}
       />
+
+      {isStudent && (
+        <DeskCustomizeDrawer
+          open={deskDrawerOpen}
+          loading={deskLoading}
+          busy={deskBusy}
+          progress={deskProgress}
+          isDark={theme === 'dark'}
+          onClose={() => setDeskDrawerOpen(false)}
+          onEquip={handleEquipDeskItem}
+          onOpenChest={handleOpenDeskChest}
+        />
+      )}
 
       {/* 下部から開くスライドアップシート：既存のクラスレースUIをそのまま格納 */}
       {raceSheetOpen && (

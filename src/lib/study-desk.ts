@@ -1,0 +1,914 @@
+import { SUBJECT_CATEGORIES, type SubjectCategoryId } from './subject-classifier';
+
+export type DeskSlotId = 'mat' | 'lamp' | 'leftProp' | 'rightProp' | 'symbol';
+
+export type DeskLevel = 1 | 2 | 3 | 4;
+
+export type DeskChestCategory = SubjectCategoryId | 'special';
+
+export type DeskItemRarity = 'milestone' | 'rare' | 'special';
+
+export type DeskMatPattern =
+  | 'solid'
+  | 'grid'
+  | 'manuscript'
+  | 'parchment'
+  | 'lined'
+  | 'circuit'
+  | 'dots'
+  | 'check'
+  | 'starry';
+
+export interface DeskSlotMeta {
+  id: DeskSlotId;
+  label: string;
+  shortLabel: string;
+}
+
+export const DESK_SLOTS: readonly DeskSlotMeta[] = [
+  { id: 'mat', label: 'デスクマット', shortLabel: 'マット' },
+  { id: 'lamp', label: 'デスクライト', shortLabel: 'ライト' },
+  { id: 'leftProp', label: '左の小物', shortLabel: '左' },
+  { id: 'rightProp', label: '右の小物', shortLabel: '右' },
+  { id: 'symbol', label: 'シンボル飾り', shortLabel: '飾り' },
+] as const;
+
+export const DESK_LEVEL_THRESHOLDS = [0, 60, 300, 600] as const;
+
+export const DESK_LEVEL_META: Record<DeskLevel, { name: string; description: string }> = {
+  1: { name: 'ベーシック', description: 'すっきりシンプルな共有デスク' },
+  2: { name: 'ペントレイ追加', description: '木製ペントレイ＆メモスタンドが追加' },
+  3: { name: '卓上ミニ棚', description: '2段シェルフが出現しシンボル飾りを高く展示' },
+  4: { name: 'マイブース', description: '有孔ボード＆ウォーム間接照明付きブース' },
+};
+
+export const MILESTONE_THRESHOLDS = [15, 60, 180, 420] as const;
+export const CHEST_INTERVAL_MINUTES = 60;
+
+export const ALL_SUBJECT_CATEGORY_IDS: readonly SubjectCategoryId[] = [
+  'japanese',
+  'math',
+  'english',
+  'science',
+  'social',
+  'info',
+  'homework',
+  'other',
+] as const;
+
+export const ALL_CHEST_CATEGORIES: readonly DeskChestCategory[] = [
+  ...ALL_SUBJECT_CATEGORY_IDS,
+  'special',
+] as const;
+
+export interface DeskItemDef {
+  id: string;
+  name: string;
+  slot: DeskSlotId;
+  category: DeskChestCategory;
+  rarity: DeskItemRarity;
+  unlockMinutes?: number; // milestone 時のみ（任意の分数で追加拡張可能）
+  series?: string; // 将来のシーズン・追加パック分類用（既定: 'core'）
+  description: string;
+  color: string;
+  accentColor: string;
+  lightColor?: string; // lamp 時
+  matPattern?: DeskMatPattern; // mat 時
+  hasAnimation?: boolean;
+}
+
+export interface DeskEquipped {
+  mat?: string | null;
+  lamp?: string | null;
+  leftProp?: string | null;
+  rightProp?: string | null;
+  symbol?: string | null;
+}
+
+export interface DeskPublicConfig {
+  level: DeskLevel;
+  totalMinutes: number;
+  equipped: DeskEquipped;
+}
+
+export interface DeskRewardDelta {
+  unlockedItemIds: string[];
+  gainedChests: Partial<Record<DeskChestCategory, number>>;
+  previousLevel: DeskLevel;
+  newLevel: DeskLevel;
+  totalMinutes: number;
+}
+
+export interface DeskCategoryProgress {
+  categoryId: SubjectCategoryId;
+  minutes: number;
+  nextMilestoneMinutes: number | null;
+  nextChestMinutes: number;
+  chestProgressMinutes: number;
+  pendingChests: number;
+  rareUnlockedCount: number;
+  rareTotalCount: number;
+  isRareCompleted: boolean;
+}
+
+export interface DeskProgressView {
+  startedAt: string | null;
+  level: DeskLevel;
+  totalMinutes: number;
+  nextLevel: { level: DeskLevel; requiredMinutes: number; remainingMinutes: number } | null;
+  subjectMinutes: Record<SubjectCategoryId, number>;
+  pendingChests: Record<DeskChestCategory, number>;
+  totalPendingChests: number;
+  unlockedItems: string[];
+  equipped: DeskEquipped;
+  categories: DeskCategoryProgress[];
+  specialUnlockedCount: number;
+  specialTotalCount: number;
+}
+
+/**
+ * アイテムカタログ（初期54種・今後も追記するだけで自動拡張可能）
+ *
+ * 【将来のアイテム追加手順（2ステップ）】
+ * 1. 下の DESK_ITEMS にアイテム定義を追加（id / slot / category / rarity / unlockMinutes）
+ * 2. mat 以外の場合、src/components/study-room/deskItemBuilders.ts（または新規パックファイル）で
+ *    registerVoxelItemBuilder / registerVoxelLampBuilder に3D造形関数を登録
+ * 3. `npm run check:desk-items` でID重複・造形登録漏れを自動検証
+ * ※ サーバーの解放判定・コンプ判定・宝箱プール・UIのマイルストーン表示は DESK_ITEMS から動的算出されます。
+ */
+export const DESK_ITEMS: readonly DeskItemDef[] = [
+  // ── 国語 (japanese) ──
+  {
+    id: 'jp_mat_manuscript',
+    name: '原稿用紙マット',
+    slot: 'mat',
+    category: 'japanese',
+    rarity: 'milestone',
+    unlockMinutes: 15,
+    description: '生成りの和紙に淡い朱色の升目が並ぶデスクマット。',
+    color: '#F4ECDF',
+    accentColor: '#C96F63',
+    matPattern: 'manuscript',
+  },
+  {
+    id: 'jp_left_fountain_pen',
+    name: '万年筆＆インク瓶',
+    slot: 'leftProp',
+    category: 'japanese',
+    rarity: 'milestone',
+    unlockMinutes: 60,
+    description: '深い藍のインク瓶と真鍮クリップ付き万年筆のセット。',
+    color: '#2B3F63',
+    accentColor: '#C9A96E',
+  },
+  {
+    id: 'jp_lamp_andon',
+    name: '和紙のミニ行灯',
+    slot: 'lamp',
+    category: 'japanese',
+    rarity: 'milestone',
+    unlockMinutes: 180,
+    description: '木枠と和紙シェードから柔らかな琥珀色が灯るランプ。',
+    color: '#735842',
+    accentColor: '#FAF2E3',
+    lightColor: '#FFD699',
+  },
+  {
+    id: 'jp_sym_sakura_bonsai',
+    name: '桜のミニ盆栽',
+    slot: 'symbol',
+    category: 'japanese',
+    rarity: 'milestone',
+    unlockMinutes: 420,
+    description: '淡い桜花を咲かせた陶鉢のミニチュア盆栽。',
+    color: '#E8A7B4',
+    accentColor: '#6D4F3B',
+  },
+  {
+    id: 'jp_rare_daruma',
+    name: '合格ミニだるま',
+    slot: 'rightProp',
+    category: 'japanese',
+    rarity: 'rare',
+    description: '金縁の眉が凛々しい、勉強を見守る小さな赤いだるま。',
+    color: '#C94747',
+    accentColor: '#E5BD67',
+  },
+  {
+    id: 'jp_rare_crane',
+    name: '金箔の折り鶴',
+    slot: 'symbol',
+    category: 'japanese',
+    rarity: 'rare',
+    description: '静かに翼を広げた白と金箔の立体ボクセル折り鶴。',
+    color: '#F5F0E6',
+    accentColor: '#D9AE57',
+  },
+
+  // ── 数学 (math) ──
+  {
+    id: 'ma_mat_grid',
+    name: '方眼設計マット',
+    slot: 'mat',
+    category: 'math',
+    rarity: 'milestone',
+    unlockMinutes: 15,
+    description: '精密な方眼グリッドが引かれたスレートブルーのマット。',
+    color: '#DCE7F0',
+    accentColor: '#4A729B',
+    matPattern: 'grid',
+  },
+  {
+    id: 'ma_right_calc',
+    name: '関数電卓',
+    slot: 'rightProp',
+    category: 'math',
+    rarity: 'milestone',
+    unlockMinutes: 60,
+    description: 'くっきり液晶と色分けキーが並ぶプロ仕様の電卓。',
+    color: '#46566A',
+    accentColor: '#76A6C8',
+  },
+  {
+    id: 'ma_lamp_drafter',
+    name: '建築家アームランプ',
+    slot: 'lamp',
+    category: 'math',
+    rarity: 'milestone',
+    unlockMinutes: 180,
+    description: '精密な2段アームで手元を照らすクールブルーのライト。',
+    color: '#3F5C78',
+    accentColor: '#D9C398',
+    lightColor: '#E3F0FF',
+  },
+  {
+    id: 'ma_sym_polyhedron',
+    name: '幾何学オブジェ',
+    slot: 'symbol',
+    category: 'math',
+    rarity: 'milestone',
+    unlockMinutes: 420,
+    description: '真鍮台座に浮かぶ青い正多面体フレームの立体模型。',
+    color: '#4F7CAC',
+    accentColor: '#C9A86A',
+    hasAnimation: true,
+  },
+  {
+    id: 'ma_rare_abacus',
+    name: '木製ミニそろばん',
+    slot: 'leftProp',
+    category: 'math',
+    rarity: 'rare',
+    description: '温かみのある欅枠に珠が並んだクラシックな計算具。',
+    color: '#8C6239',
+    accentColor: '#E6CFA8',
+  },
+  {
+    id: 'ma_rare_cube',
+    name: 'ルービックキューブ',
+    slot: 'symbol',
+    category: 'math',
+    rarity: 'rare',
+    description: '6色のタイルが鮮やかに並ぶ、頭をほぐす3×3の立体パズル。',
+    color: '#2563EB',
+    accentColor: '#FACC15',
+  },
+
+  // ── 英語 (english) ──
+  {
+    id: 'en_mat_parchment',
+    name: 'クラシック英字マット',
+    slot: 'mat',
+    category: 'english',
+    rarity: 'milestone',
+    unlockMinutes: 15,
+    description: 'セージグリーンに繊細な罫線が映える洋書風マット。',
+    color: '#DCE6DF',
+    accentColor: '#5B806B',
+    matPattern: 'parchment',
+  },
+  {
+    id: 'en_left_dictionary',
+    name: 'レトロ革装辞書',
+    slot: 'leftProp',
+    category: 'english',
+    rarity: 'milestone',
+    unlockMinutes: 60,
+    description: '金押し背表紙が美しい重厚なミニチュア英和辞典。',
+    color: '#2F6652',
+    accentColor: '#D6B368',
+  },
+  {
+    id: 'en_lamp_bankers',
+    name: 'バンカーズランプ',
+    slot: 'lamp',
+    category: 'english',
+    rarity: 'milestone',
+    unlockMinutes: 180,
+    description: '海外の図書館を思わせる深緑シェード×真鍮の象徴。',
+    color: '#236B4E',
+    accentColor: '#CBA65E',
+    lightColor: '#FFF0C2',
+  },
+  {
+    id: 'en_sym_phonebox',
+    name: 'ミニ赤色電話ボックス',
+    slot: 'symbol',
+    category: 'english',
+    rarity: 'milestone',
+    unlockMinutes: 420,
+    description: '格子窓と丸屋根が愛らしいロンドンの象徴ミニチュア。',
+    color: '#B83D3D',
+    accentColor: '#F2E7D8',
+  },
+  {
+    id: 'en_rare_owl',
+    name: '知恵のフクロウ',
+    slot: 'rightProp',
+    category: 'english',
+    rarity: 'rare',
+    description: '丸眼鏡をかけてちょこんと座る小さな賢者フクロウ。',
+    color: '#7A614A',
+    accentColor: '#EFE4D2',
+  },
+  {
+    id: 'en_rare_bigben',
+    name: 'ミニ時計塔',
+    slot: 'symbol',
+    category: 'english',
+    rarity: 'rare',
+    description: '淡い文字盤が輝く、石造り風のミニチュア時計塔。',
+    color: '#C7B697',
+    accentColor: '#6F5D48',
+  },
+
+  // ── 理科 (science) ──
+  {
+    id: 'sc_mat_lined',
+    name: 'ラボノートマット',
+    slot: 'mat',
+    category: 'science',
+    rarity: 'milestone',
+    unlockMinutes: 15,
+    description: '淡いラベンダーの実験目盛りが入った研究ノート風マット。',
+    color: '#E7E2F2',
+    accentColor: '#7661A8',
+    matPattern: 'lined',
+  },
+  {
+    id: 'sc_right_flask',
+    name: '三角フラスコ',
+    slot: 'rightProp',
+    category: 'science',
+    rarity: 'milestone',
+    unlockMinutes: 60,
+    description: 'ミントグリーンの液体が揺れるガラス製ミニフラスコ。',
+    color: '#74C2B5',
+    accentColor: '#DCEEF2',
+  },
+  {
+    id: 'sc_lamp_crystal',
+    name: '試験管クリスタル灯',
+    slot: 'lamp',
+    category: 'science',
+    rarity: 'milestone',
+    unlockMinutes: 180,
+    description: '透き通る結晶ガラスが淡い紫光で手元を照らすランプ。',
+    color: '#8069B8',
+    accentColor: '#CFC6E8',
+    lightColor: '#DFD4FF',
+  },
+  {
+    id: 'sc_sym_microscope',
+    name: 'ミニ顕微鏡',
+    slot: 'symbol',
+    category: 'science',
+    rarity: 'milestone',
+    unlockMinutes: 420,
+    description: '真鍮鏡筒とステージを備えた精巧なミニチュア顕微鏡。',
+    color: '#4F5C70',
+    accentColor: '#D4B475',
+  },
+  {
+    id: 'sc_rare_crystal',
+    name: '光る紫結晶クラスター',
+    slot: 'leftProp',
+    category: 'science',
+    rarity: 'rare',
+    description: '静かに光を宿す、台座付きの美しいミネラル結晶。',
+    color: '#9B7EDE',
+    accentColor: '#D9CCFF',
+    hasAnimation: true,
+  },
+  {
+    id: 'sc_rare_orrery',
+    name: 'ミニ太陽系儀',
+    slot: 'symbol',
+    category: 'science',
+    rarity: 'rare',
+    description: '小さな惑星たちがゆっくり公転するデスク上の宇宙模型。',
+    color: '#3B4E70',
+    accentColor: '#E5BD67',
+    hasAnimation: true,
+  },
+
+  // ── 地歴・公民 (social) ──
+  {
+    id: 'so_mat_parchment',
+    name: '古地図マット',
+    slot: 'mat',
+    category: 'social',
+    rarity: 'milestone',
+    unlockMinutes: 15,
+    description: '落ち着いた琥珀のコンパス線が描かれた羊皮紙マット。',
+    color: '#ECE0C6',
+    accentColor: '#A6783F',
+    matPattern: 'parchment',
+  },
+  {
+    id: 'so_left_compass',
+    name: '真鍮コンパス',
+    slot: 'leftProp',
+    category: 'social',
+    rarity: 'milestone',
+    unlockMinutes: 60,
+    description: '赤針が北を指すアンティーク調の旅する方位磁針。',
+    color: '#C29B59',
+    accentColor: '#B84A39',
+  },
+  {
+    id: 'so_lamp_amber',
+    name: '琥珀ステンドランプ',
+    slot: 'lamp',
+    category: 'social',
+    rarity: 'milestone',
+    unlockMinutes: 180,
+    description: '夕陽のような温かい光を落とすクラシックなデスク灯。',
+    color: '#BA7C3E',
+    accentColor: '#694F3B',
+    lightColor: '#FFCA8A',
+  },
+  {
+    id: 'so_sym_globe',
+    name: 'アンティーク地球儀',
+    slot: 'symbol',
+    category: 'social',
+    rarity: 'milestone',
+    unlockMinutes: 420,
+    description: '真鍮アーチに支えられた海洋ブルーと若草色の地球儀。',
+    color: '#4F7FA3',
+    accentColor: '#C9A45C',
+    hasAnimation: true,
+  },
+  {
+    id: 'so_rare_pyramid',
+    name: '砂岩ミニピラミッド',
+    slot: 'rightProp',
+    category: 'social',
+    rarity: 'rare',
+    description: '金色の頂冠が輝く、段差が美しい古代遺跡ミニチュア。',
+    color: '#D9BA82',
+    accentColor: '#E8C65B',
+  },
+  {
+    id: 'so_rare_rocket',
+    name: '探検ミニロケット',
+    slot: 'symbol',
+    category: 'social',
+    rarity: 'rare',
+    description: 'まだ見ぬ世界へ旅立つレトロな白と朱の宇宙ロケット。',
+    color: '#F2EDE4',
+    accentColor: '#C94E3E',
+  },
+
+  // ── 情報・資格 (info) ──
+  {
+    id: 'in_mat_circuit',
+    name: '回路パターンマット',
+    slot: 'mat',
+    category: 'info',
+    rarity: 'milestone',
+    unlockMinutes: 15,
+    description: '爽やかなシアンブルーの配線模様が走るデスクマット。',
+    color: '#D9ECF5',
+    accentColor: '#1E88B8',
+    matPattern: 'circuit',
+  },
+  {
+    id: 'in_left_keyboard',
+    name: 'ミニメカニカルキーボード',
+    slot: 'leftProp',
+    category: 'info',
+    rarity: 'milestone',
+    unlockMinutes: 60,
+    description: '白と水色のキーキャップが整列したコンパクトキーボード。',
+    color: '#5C6F82',
+    accentColor: '#4BA6D4',
+  },
+  {
+    id: 'in_lamp_ledbar',
+    name: 'スカイLEDバーライト',
+    slot: 'lamp',
+    category: 'info',
+    rarity: 'milestone',
+    unlockMinutes: 180,
+    description: 'ミニマルな直線デザインで手元を均一に照らすライト。',
+    color: '#3B566E',
+    accentColor: '#8ED6F5',
+    lightColor: '#DCF4FF',
+  },
+  {
+    id: 'in_sym_retropc',
+    name: 'レトロミニPC',
+    slot: 'symbol',
+    category: 'info',
+    rarity: 'milestone',
+    unlockMinutes: 420,
+    description: '淡いグリーンの画面が灯る懐かしい一体型コンピュータ。',
+    color: '#E6DFD0',
+    accentColor: '#46A389',
+    hasAnimation: true,
+  },
+  {
+    id: 'in_rare_robot',
+    name: 'デスク相棒ミニロボ',
+    slot: 'rightProp',
+    category: 'info',
+    rarity: 'rare',
+    description: '丸い目と揺れるアンテナが可愛い勉強パートナーロボ。',
+    color: '#7393B3',
+    accentColor: '#7BDFF2',
+    hasAnimation: true,
+  },
+  {
+    id: 'in_rare_arcade',
+    name: 'ミニゲーム筐体',
+    slot: 'symbol',
+    category: 'info',
+    rarity: 'rare',
+    description: '色とりどりの画面とレバーを備えた小さなレトロ筐体。',
+    color: '#394D6E',
+    accentColor: '#F59E0B',
+    hasAnimation: true,
+  },
+
+  // ── 課題・宿題 (homework) ──
+  {
+    id: 'hw_mat_dots',
+    name: 'ドットプランマット',
+    slot: 'mat',
+    category: 'homework',
+    rarity: 'milestone',
+    unlockMinutes: 15,
+    description: 'やさしい桜ピンクに等間隔ドットが並ぶ計画用マット。',
+    color: '#F5E4EB',
+    accentColor: '#D66B95',
+    matPattern: 'dots',
+  },
+  {
+    id: 'hw_right_sticky',
+    name: 'カラフル付箋タワー',
+    slot: 'rightProp',
+    category: 'homework',
+    rarity: 'milestone',
+    unlockMinutes: 60,
+    description: 'パステルカラーの付箋が丁寧に積まれたタスクタワー。',
+    color: '#F6C8D6',
+    accentColor: '#F9E395',
+  },
+  {
+    id: 'hw_lamp_coral',
+    name: 'コーラルドームランプ',
+    slot: 'lamp',
+    category: 'homework',
+    rarity: 'milestone',
+    unlockMinutes: 180,
+    description: 'ころんと丸いドームシェードが優しい光を広げるライト。',
+    color: '#D97B8D',
+    accentColor: '#F2E8DC',
+    lightColor: '#FFE0D4',
+  },
+  {
+    id: 'hw_sym_hourglass',
+    name: '木枠の砂時計',
+    slot: 'symbol',
+    category: 'homework',
+    rarity: 'milestone',
+    unlockMinutes: 420,
+    description: '集中時間を美しく刻む、琥珀色の砂が入った砂時計。',
+    color: '#D6A46E',
+    accentColor: '#785A42',
+  },
+  {
+    id: 'hw_rare_shiba',
+    name: '応援ミニ豆柴',
+    slot: 'leftProp',
+    category: 'homework',
+    rarity: 'rare',
+    description: '赤い首輪をつけてちょこんと応援してくれる小さな柴犬。',
+    color: '#D1935A',
+    accentColor: '#F5EBD8',
+  },
+  {
+    id: 'hw_rare_flag',
+    name: 'ゴールフラッグ台座',
+    slot: 'symbol',
+    category: 'homework',
+    rarity: 'rare',
+    description: '目標達成を称える、真鍮ポールと深紅ペナントの記念旗。',
+    color: '#CF4B5D',
+    accentColor: '#D9B15F',
+  },
+
+  // ── その他 (other) ──
+  {
+    id: 'ot_mat_check',
+    name: 'カフェチェックマット',
+    slot: 'mat',
+    category: 'other',
+    rarity: 'milestone',
+    unlockMinutes: 15,
+    description: '落ち着いたベージュとグレーの北欧チェック柄マット。',
+    color: '#EAE5DB',
+    accentColor: '#7E8D9B',
+    matPattern: 'check',
+  },
+  {
+    id: 'ot_left_mug',
+    name: '北欧ラテマグセット',
+    slot: 'leftProp',
+    category: 'other',
+    rarity: 'milestone',
+    unlockMinutes: 60,
+    description: '木製コースターに載ったクリーム色のラテアートマグ。',
+    color: '#F5EFE4',
+    accentColor: '#8B6244',
+  },
+  {
+    id: 'ot_lamp_nordic',
+    name: '北欧ウッドランプ',
+    slot: 'lamp',
+    category: 'other',
+    rarity: 'milestone',
+    unlockMinutes: 180,
+    description: '白木支柱とリネンシェードの定番デザインデスク灯。',
+    color: '#D9C8AE',
+    accentColor: '#F7F1E6',
+    lightColor: '#FFEBCD',
+  },
+  {
+    id: 'ot_sym_bookstack',
+    name: 'ミニブックエンド本棚',
+    slot: 'symbol',
+    category: 'other',
+    rarity: 'milestone',
+    unlockMinutes: 420,
+    description: '色とりどりのハードカバーが綺麗に並ぶ小さな書庫。',
+    color: '#5C7A8C',
+    accentColor: '#C48F65',
+  },
+  {
+    id: 'ot_rare_blackcat',
+    name: 'まどろみ黒猫',
+    slot: 'rightProp',
+    category: 'other',
+    rarity: 'rare',
+    description: 'しっぽを丸めてデスクの端でくつろぐ小さな黒猫。',
+    color: '#2E3440',
+    accentColor: '#EBCB8B',
+  },
+  {
+    id: 'ot_rare_terrace',
+    name: 'ガラスのテラリウム',
+    slot: 'symbol',
+    category: 'other',
+    rarity: 'rare',
+    description: '小さな苔と多肉植物を閉じ込めた透明なガラスポット。',
+    color: '#7EA886',
+    accentColor: '#DCECF0',
+  },
+
+  // ── スペシャル宝箱 (special) ──
+  {
+    id: 'sp_mat_starry',
+    name: '星図ミッドナイトマット',
+    slot: 'mat',
+    category: 'special',
+    rarity: 'special',
+    description: '深い夜空に金色の星座線と星々がきらめく特別なマット。',
+    color: '#1F2D45',
+    accentColor: '#E5BD67',
+    matPattern: 'starry',
+  },
+  {
+    id: 'sp_lamp_aurora',
+    name: 'オーロラ・プリズム灯',
+    slot: 'lamp',
+    category: 'special',
+    rarity: 'special',
+    description: '青緑と紫が静かに溶け合う、幻想的なプリズムランプ。',
+    color: '#67D4C4',
+    accentColor: '#A98DF2',
+    lightColor: '#D6FFF7',
+    hasAnimation: true,
+  },
+  {
+    id: 'sp_aquarium',
+    name: 'ミニ卓上アクアリウム',
+    slot: 'rightProp',
+    category: 'special',
+    rarity: 'special',
+    description: '淡く光る水槽の中を小さな熱帯魚が泳ぐ特別な飾り。',
+    color: '#4AA8C8',
+    accentColor: '#F59E56',
+    hasAnimation: true,
+  },
+  {
+    id: 'sp_bonsai_gold',
+    name: '金葉のミラクル盆栽',
+    slot: 'leftProp',
+    category: 'special',
+    rarity: 'special',
+    description: '琥珀と黄金の葉を茂らせた、希少な祝福のミニ盆栽。',
+    color: '#E5BD67',
+    accentColor: '#5B402E',
+  },
+  {
+    id: 'sp_armillary',
+    name: '黄金の天球儀',
+    slot: 'symbol',
+    category: 'special',
+    rarity: 'special',
+    description: '重なり合う黄金のリングが静かに回転する至高のオブジェ。',
+    color: '#E2B659',
+    accentColor: '#365475',
+    hasAnimation: true,
+  },
+  {
+    id: 'sp_dragon',
+    name: '本棚の守りミニドラゴン',
+    slot: 'symbol',
+    category: 'special',
+    rarity: 'special',
+    description: '翡翠色の翼を休め、積み上がった本を守る小さな竜。',
+    color: '#52A38C',
+    accentColor: '#E5BD67',
+    hasAnimation: true,
+  },
+] as const;
+
+const ITEM_MAP = new Map<string, DeskItemDef>(DESK_ITEMS.map((item) => [item.id, item]));
+
+export function getDeskItemById(id: string | null | undefined): DeskItemDef | undefined {
+  if (!id) return undefined;
+  return ITEM_MAP.get(id);
+}
+
+export function getMilestoneItemsForCategory(category: SubjectCategoryId): DeskItemDef[] {
+  return DESK_ITEMS.filter((item) => item.category === category && item.rarity === 'milestone').sort(
+    (a, b) => (a.unlockMinutes ?? 0) - (b.unlockMinutes ?? 0)
+  );
+}
+
+/**
+ * 教科ごとのマイルストーン閾値一覧をカタログから動的算出する（将来の段階追加に自動追従）
+ */
+export function getMilestoneThresholdsForCategory(category: SubjectCategoryId): number[] {
+  const mins = getMilestoneItemsForCategory(category)
+    .map((item) => item.unlockMinutes)
+    .filter((m): m is number => typeof m === 'number' && m > 0);
+  return Array.from(new Set(mins)).sort((a, b) => a - b);
+}
+
+export function getChestItemsForCategory(category: DeskChestCategory): DeskItemDef[] {
+  return DESK_ITEMS.filter(
+    (item) => item.category === category && (item.rarity === 'rare' || item.rarity === 'special')
+  );
+}
+
+export function getCategoryLabel(category: DeskChestCategory): string {
+  if (category === 'special') return 'スペシャル';
+  return SUBJECT_CATEGORIES.find((c) => c.id === category)?.name ?? 'その他';
+}
+
+export function getCategoryColor(category: DeskChestCategory): string {
+  if (category === 'special') return '#D9A441';
+  return SUBJECT_CATEGORIES.find((c) => c.id === category)?.color ?? '#9CA3AF';
+}
+
+export function computeDeskLevel(totalMinutes: number): DeskLevel {
+  const safe = Math.max(0, Math.floor(Number(totalMinutes) || 0));
+  if (safe >= DESK_LEVEL_THRESHOLDS[3]) return 4;
+  if (safe >= DESK_LEVEL_THRESHOLDS[2]) return 3;
+  if (safe >= DESK_LEVEL_THRESHOLDS[1]) return 2;
+  return 1;
+}
+
+export function getNextDeskLevelInfo(
+  totalMinutes: number
+): { level: DeskLevel; requiredMinutes: number; remainingMinutes: number } | null {
+  const safe = Math.max(0, Math.floor(Number(totalMinutes) || 0));
+  const current = computeDeskLevel(safe);
+  if (current === 4) return null;
+  const nextLevel = (current + 1) as DeskLevel;
+  const requiredMinutes = DESK_LEVEL_THRESHOLDS[nextLevel - 1];
+  return {
+    level: nextLevel,
+    requiredMinutes,
+    remainingMinutes: Math.max(0, requiredMinutes - safe),
+  };
+}
+
+export function isValidDeskSlotId(value: unknown): value is DeskSlotId {
+  return (
+    value === 'mat' ||
+    value === 'lamp' ||
+    value === 'leftProp' ||
+    value === 'rightProp' ||
+    value === 'symbol'
+  );
+}
+
+export function isValidChestCategory(value: unknown): value is DeskChestCategory {
+  return (
+    typeof value === 'string' &&
+    ALL_CHEST_CATEGORIES.includes(value as DeskChestCategory)
+  );
+}
+
+export function sanitizeDeskEquipped(raw: unknown): DeskEquipped {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const obj = raw as Record<string, unknown>;
+  const result: DeskEquipped = {};
+  for (const slot of DESK_SLOTS) {
+    const val = obj[slot.id];
+    if (typeof val === 'string' && val.trim()) {
+      const def = getDeskItemById(val.trim());
+      if (def && def.slot === slot.id) {
+        result[slot.id] = def.id;
+      }
+    }
+  }
+  return result;
+}
+
+export function sanitizeDeskPublicConfig(raw: unknown): DeskPublicConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const totalMinutes = Math.max(0, Math.floor(Number(obj.totalMinutes) || 0));
+  const computedLevel = computeDeskLevel(totalMinutes);
+  const rawLevel = Number(obj.level);
+  const level: DeskLevel =
+    rawLevel === 1 || rawLevel === 2 || rawLevel === 3 || rawLevel === 4
+      ? (Math.max(rawLevel, computedLevel) as DeskLevel)
+      : computedLevel;
+  const equipped = sanitizeDeskEquipped(obj.equipped);
+  if (level === 1 && totalMinutes === 0 && Object.keys(equipped).length === 0) {
+    return undefined;
+  }
+  return { level, totalMinutes, equipped };
+}
+
+export function serializeDeskPublicConfig(config: DeskPublicConfig | undefined): string {
+  if (!config) return 'lv1';
+  const e = config.equipped || {};
+  return `lv${config.level}:${e.mat || ''}|${e.lamp || ''}|${e.leftProp || ''}|${e.rightProp || ''}|${e.symbol || ''}`;
+}
+
+export function createEmptySubjectMinutes(): Record<SubjectCategoryId, number> {
+  return {
+    japanese: 0,
+    math: 0,
+    english: 0,
+    science: 0,
+    social: 0,
+    info: 0,
+    homework: 0,
+    other: 0,
+  };
+}
+
+export function createEmptyChestMap(): Record<DeskChestCategory, number> {
+  return {
+    japanese: 0,
+    math: 0,
+    english: 0,
+    science: 0,
+    social: 0,
+    info: 0,
+    homework: 0,
+    other: 0,
+    special: 0,
+  };
+}
+
+export function getUnlockConditionLabel(item: DeskItemDef): string {
+  const catLabel = getCategoryLabel(item.category);
+  if (item.rarity === 'milestone' && item.unlockMinutes) {
+    return `${catLabel} ${item.unlockMinutes}分で解放`;
+  }
+  if (item.rarity === 'special') {
+    return 'スペシャル宝箱';
+  }
+  return `${catLabel}の宝箱`;
+}

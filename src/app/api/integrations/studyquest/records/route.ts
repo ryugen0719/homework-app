@@ -12,6 +12,7 @@ import {
   validDate,
 } from '../../../../../lib/homework-server';
 import { syncBoardPostDelete, syncBoardPostUpsert } from '../../../../../lib/board-server';
+import { applyDeskSessionChange } from '../../../../../lib/desk-server';
 import { invalidateRankingCache } from '../../../../../lib/server-cache';
 import { normalizeSubjectName } from '../../../../../lib/subject-classifier';
 import {
@@ -557,6 +558,16 @@ export async function POST(request: Request) {
       } catch {
         // ignore board sync failure
       }
+      try {
+        await applyDeskSessionChange(db, studentId, {
+          sessionId: result.id,
+          content,
+          ...(subject ? { subject } : {}),
+          ...(validMinutes === undefined ? {} : { minutes: validMinutes }),
+        });
+      } catch {
+        // ignore desk sync failure
+      }
       invalidateRankingCache();
     }
 
@@ -799,6 +810,18 @@ export async function PATCH(request: Request) {
     } catch {
       // ignore board sync failure
     }
+    try {
+      await applyDeskSessionChange(db, studentId, {
+        sessionId: updatedSession.id,
+        content: updatedSession.content,
+        subject: updatedSession.subject,
+        minutes: updatedSession.minutes,
+        isExisting: true,
+        oldCreatedAt: updatedSession.createdAt,
+      });
+    } catch {
+      // ignore desk sync failure
+    }
     invalidateRankingCache();
 
     return corsJson(
@@ -934,6 +957,16 @@ export async function DELETE(request: Request) {
         await syncBoardPostDelete(db, teacherId || 'default-teacher', studentId, targetSessionId);
       } catch {
         // ignore board sync failure
+      }
+      try {
+        await applyDeskSessionChange(db, studentId, {
+          sessionId: targetSessionId,
+          deleted: true,
+          isExisting: true,
+          oldCreatedAt: located.session.createdAt,
+        });
+      } catch {
+        // ignore desk sync failure
       }
       invalidateRankingCache();
     } else if (dedupRef && dedupSnap?.exists) {

@@ -61,6 +61,7 @@ import {
   saveStudentsCache,
 } from '../lib/offline-queue';
 import { formatDuration, formatDurationCompact } from '../lib/format-duration';
+import type { DeskRewardDelta } from '../lib/study-desk';
 import { calculateSavePointsBreakdown, PHOTO_DAILY_BONUS } from '../lib/points';
 import {
   normalizeSubjectName,
@@ -87,6 +88,7 @@ const ChatView = dynamic(() => import('../components/ChatView'), { ssr: false, l
 const LoginView = dynamic(() => import('./LoginView'), { ssr: false, loading: TabLoadingFallback });
 const GoogleGateView = dynamic(() => import('../components/GoogleGateView'), { ssr: false, loading: TabLoadingFallback });
 const StudyRoomDemo = dynamic(() => import('../components/study-room/StudyRoomDemo'), { ssr: false, loading: TabLoadingFallback });
+const DeskRewardModal = dynamic(() => import('../components/study-room/DeskRewardModal'), { ssr: false });
 const ProfileModal = dynamic(() => import('../components/ProfileModal'), { ssr: false });
 const ImageCropModal = dynamic(() => import('../components/ImageCropModal'), { ssr: false });
 const StudyComposerModal = dynamic(() => import('../components/StudyComposerModal'), { ssr: false });
@@ -455,6 +457,7 @@ export default function Home() {
   const [uploading, setUploading] = useState('');
   const [uploadPercent, setUploadPercent] = useState(0);
   const [showPastComposer, setShowPastComposer] = useState(false);
+  const [deskReward, setDeskReward] = useState<DeskRewardDelta | null>(null);
   const [composerMounted, setComposerMounted] = useState(false);
   useEffect(() => {
     if (showPastComposer) {
@@ -1053,6 +1056,7 @@ export default function Home() {
       ok: boolean;
       fallbackEligible: boolean;
       errorMessage?: string;
+      deskReward?: DeskRewardDelta | null;
     }> => {
       try {
         const res = await fetch('/api/entries', {
@@ -1067,6 +1071,7 @@ export default function Home() {
           error?: string;
           code?: string;
           quotaExceeded?: boolean;
+          deskReward?: DeskRewardDelta;
         } | null;
         if (!res.ok) {
           const isQuota = inspectQuotaResponse(res, data);
@@ -1076,7 +1081,7 @@ export default function Home() {
             errorMessage: typeof data?.error === 'string' ? data.error : undefined,
           };
         }
-        return { ok: true, fallbackEligible: false };
+        return { ok: true, fallbackEligible: false, deskReward: data?.deskReward ?? null };
       } catch {
         return { ok: false, fallbackEligible: true };
       }
@@ -1470,6 +1475,10 @@ export default function Home() {
     setProfileRefreshKey((k) => k + 1);
     setBoardRefreshKey((k) => k + 1);
     setSaving(false);
+    if (role !== '先生' && result.deskReward) {
+      playAppSound('treasure');
+      setDeskReward(result.deskReward);
+    }
     if (existing) {
       notify('記録を更新しました（タイムラインにも反映）');
     } else {
@@ -2517,6 +2526,18 @@ export default function Home() {
             <p className="text-xs text-muted mt-2 font-medium">{previewImage.label}</p>
           </div>
         </div>
+      )}
+
+      {role !== '先生' && deskReward && (
+        <DeskRewardModal
+          reward={deskReward}
+          token={token}
+          onClose={() => setDeskReward(null)}
+          onGoToStudyRoom={() => {
+            setProfileRefreshKey((k) => k + 1);
+            selectNonChatTab('ranking');
+          }}
+        />
       )}
     </div>
   );

@@ -20,6 +20,7 @@ import {
   syncBoardPostPhoto,
   syncBoardPostUpsert,
 } from '../../../lib/board-server';
+import { applyDeskSessionChange } from '../../../lib/desk-server';
 import { normalizeSubjectName } from '../../../lib/subject-classifier';
 
 type Payload = Record<string, unknown>;
@@ -287,7 +288,7 @@ export async function PUT(request: Request) {
         if (clearLiveTimer) {
           transaction.delete(studentRef.collection('liveTimer').doc('current'));
         }
-        return next;
+        return { next, isExisting: Boolean(old), oldCreatedAt: old?.createdAt };
       });
       if (clearLiveTimer) {
         await removeGroupLiveEntry(db, auth.teacherId || 'default-teacher', targetStudentId, {
@@ -296,21 +297,37 @@ export async function PUT(request: Request) {
       }
       try {
         await syncBoardPostUpsert(db, auth.teacherId || 'default-teacher', targetStudentId, {
-          id: savedMeta.id,
+          id: savedMeta.next.id,
           date,
-          content: savedMeta.content,
-          subject: 'subject' in savedMeta && typeof savedMeta.subject === 'string' ? savedMeta.subject : undefined,
-          minutes: savedMeta.minutes,
-          evidencePath: savedMeta.evidencePath,
-          source: savedMeta.source === 'live' || savedMeta.source === 'manual' ? savedMeta.source : undefined,
-          createdAt: savedMeta.createdAt,
-          updatedAt: savedMeta.updatedAt,
+          content: savedMeta.next.content,
+          subject: 'subject' in savedMeta.next && typeof savedMeta.next.subject === 'string' ? savedMeta.next.subject : undefined,
+          minutes: savedMeta.next.minutes,
+          evidencePath: savedMeta.next.evidencePath,
+          source: savedMeta.next.source === 'live' || savedMeta.next.source === 'manual' ? savedMeta.next.source : undefined,
+          createdAt: savedMeta.next.createdAt,
+          updatedAt: savedMeta.next.updatedAt,
         });
       } catch {
         // 掲示板同期エラーは元の記録保存を失敗させない
       }
+      let deskReward = null;
+      try {
+        deskReward = await applyDeskSessionChange(db, targetStudentId, {
+          sessionId: savedMeta.next.id,
+          content: savedMeta.next.content,
+          subject: 'subject' in savedMeta.next && typeof savedMeta.next.subject === 'string' ? savedMeta.next.subject : undefined,
+          minutes: savedMeta.next.minutes,
+          isExisting: savedMeta.isExisting,
+          oldCreatedAt: savedMeta.oldCreatedAt,
+        });
+      } catch {
+        // デスク育成の集計失敗は元の記録保存を失敗させない
+      }
       invalidateRankingCache();
-      return NextResponse.json({ ok: true }, { headers: { 'Cache-Control': 'no-store' } });
+      return NextResponse.json(
+        { ok: true, ...(deskReward ? { deskReward } : {}) },
+        { headers: { 'Cache-Control': 'no-store' } }
+      );
     }
 
     if (action === 'session-delete') {
@@ -331,6 +348,7 @@ export async function PUT(request: Request) {
         return {
           evidencePath: removed.evidencePath,
           externalRecordId: removed.externalRecordId,
+          createdAt: removed.createdAt,
         };
       });
 
@@ -343,6 +361,16 @@ export async function PUT(request: Request) {
           date,
           removedInfo.externalRecordId
         );
+        try {
+          await applyDeskSessionChange(db, targetStudentId, {
+            sessionId: value.sessionId,
+            deleted: true,
+            isExisting: true,
+            oldCreatedAt: removedInfo.createdAt,
+          });
+        } catch {
+          // ignore desk sync failure
+        }
       }
       try {
         await syncBoardPostDelete(db, auth.teacherId || 'default-teacher', targetStudentId, value.sessionId);

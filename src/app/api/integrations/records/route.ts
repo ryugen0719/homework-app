@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { database, isStudentDate, sessionsFromDay, validDate } from '../../../../lib/homework-server';
 import { syncBoardPostUpsert } from '../../../../lib/board-server';
+import { applyDeskSessionChange } from '../../../../lib/desk-server';
 
 const todayJst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
 function respond(message: string, status: number) {
@@ -49,6 +50,15 @@ export async function POST(request: Request) {
       });
     } catch {
       // ignore board sync failure
+    }
+    try {
+      await applyDeskSessionChange(db, studentId, {
+        sessionId: id,
+        content,
+        minutes: minutes === undefined ? undefined : (minutes as number),
+      });
+    } catch {
+      // ignore desk sync failure
     }
     return NextResponse.json({ ok: true, id, date }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
   } catch {

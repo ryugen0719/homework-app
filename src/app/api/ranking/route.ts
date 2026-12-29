@@ -28,6 +28,7 @@ import {
   setCachedRankingSnapshot,
 } from '../../../lib/server-cache';
 import { sanitizeAvatarConfig, type VoxelAvatarConfig } from '../../../lib/avatar-config';
+import { sanitizeDeskPublicConfig, type DeskPublicConfig } from '../../../lib/study-desk';
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -205,6 +206,7 @@ export async function GET(request: NextRequest) {
       icon: string;
       avatarUrl: string;
       avatarConfig?: VoxelAvatarConfig;
+      deskConfig?: DeskPublicConfig;
       isOptedOut: boolean;
       weekMinutes: number;
       weekStreakBonus: number;
@@ -356,6 +358,7 @@ export async function GET(request: NextRequest) {
             icon: (sData.icon as string) || member.icon,
             avatarUrl: (sData.avatarUrl as string) || '',
             avatarConfig: sanitizeAvatarConfig(sData.avatarConfig),
+            deskConfig: sanitizeDeskPublicConfig(sData.deskConfig),
             isOptedOut,
             weekMinutes: summary.weekMinutes,
             weekStreakBonus: summary.weekStreakBonus,
@@ -404,6 +407,7 @@ export async function GET(request: NextRequest) {
           icon: m.icon,
           avatarUrl: m.avatarUrl,
           avatarConfig: m.avatarConfig,
+          deskConfig: m.deskConfig,
           isOptedOut: m.isOptedOut,
           weekMinutes: m.weekMinutes,
           weekStreakBonus: m.weekStreakBonus,
@@ -485,6 +489,7 @@ export async function GET(request: NextRequest) {
           icon: m.icon,
           avatarUrl: m.avatarUrl,
           avatarConfig: m.avatarConfig,
+          deskConfig: m.deskConfig,
           weekMinutes: m.weekMinutes,
           weekStreakBonus: m.weekStreakBonus,
           weekPhotoBonus: m.weekPhotoBonus,

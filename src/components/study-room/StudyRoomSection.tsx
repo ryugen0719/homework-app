@@ -15,12 +15,14 @@ import {
   CloudRain,
   CloudSnow,
   Flag,
+  Home,
   LayoutGrid,
   Maximize2,
   MessageCircle,
   Minimize2,
   Moon,
   MoonStar,
+  Palette,
   Pause,
   Play,
   RotateCcw,
@@ -81,14 +83,16 @@ const StudyRoom2D = dynamic(() => import('./StudyRoom2D'), {
   loading: () => <StudyRoomStageSkeleton />,
 });
 
-const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string }> = [
-  { id: 'overview', label: '俯瞰' },
-  { id: 'race', label: 'レース板' },
-  { id: 'board', label: '掲示板' },
-  { id: 'table', label: '大机' },
-  { id: 'lounge', label: 'ラウンジ' },
-  { id: 'window', label: '窓辺' },
-  { id: 'booths', label: 'ブース' },
+const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; shortLabel: string }> = [
+  { id: 'overview', label: '俯瞰', shortLabel: '俯瞰' },
+  { id: 'personal', label: '個人ルーム', shortLabel: '個室' },
+  { id: 'myroom', label: 'マイルーム', shortLabel: '自室' },
+  { id: 'race', label: 'レース板', shortLabel: 'レース' },
+  { id: 'board', label: '掲示板', shortLabel: '掲示板' },
+  { id: 'table', label: '大机', shortLabel: '大机' },
+  { id: 'lounge', label: 'ラウンジ', shortLabel: '休憩' },
+  { id: 'window', label: '窓辺', shortLabel: '窓辺' },
+  { id: 'booths', label: 'ブース', shortLabel: 'ブース' },
 ];
 
 const STORAGE_KEY_DOF = 'homework_study_room_dof';
@@ -177,6 +181,9 @@ interface StudyRoomSectionProps {
   compact?: boolean;
   showControls: boolean;
   paused?: boolean;
+  customizingDesk?: boolean;
+  pendingChestCount?: number;
+  onToggleCustomizeDesk?: () => void;
   myTimer: LiveTimerState | null;
   myElapsedSec: number;
   liveBusy: boolean;
@@ -201,6 +208,9 @@ function StudyRoomSection({
   compact = false,
   showControls,
   paused = false,
+  customizingDesk = false,
+  pendingChestCount = 0,
+  onToggleCustomizeDesk,
   myTimer,
   myElapsedSec,
   liveBusy,
@@ -303,6 +313,7 @@ function StudyRoomSection({
   const [hudQuiet, setHudQuiet] = useState(false);
   const [enterTrigger, setEnterTrigger] = useState(0);
   const [focusedStudentId, setFocusedStudentId] = useState<string | null>(null);
+  const [focusedPersonalRoomId, setFocusedPersonalRoomId] = useState<string | null>(null);
   const [zoomCommand, setZoomCommand] = useState<ZoomCommand>({ seq: 0, action: 'reset' });
   const [activePresetIdx, setActivePresetIdx] = useState<number>(0);
   const [entryNoteDraft, setEntryNoteDraft] = useState('');
@@ -521,6 +532,9 @@ function StudyRoomSection({
     const idx = CAMERA_PRESETS.findIndex((p) => p.id === presetId);
     setActivePresetIdx(idx >= 0 ? idx : 0);
     setFocusedStudentId(null);
+    if (presetId !== 'myroom') {
+      setFocusedPersonalRoomId(null);
+    }
     setPresetMenuOpen(false);
     setZoomCommand((prev) => ({ seq: prev.seq + 1, action: 'preset', preset: presetId }));
   };
@@ -728,11 +742,17 @@ function StudyRoomSection({
           enterTrigger={enterTrigger}
           focusedStudentId={focusedStudentId}
           onSelectStudent={setFocusedStudentId}
+          focusedPersonalRoomId={focusedPersonalRoomId}
+          onSelectPersonalRoom={(sid) => {
+            setFocusedPersonalRoomId(sid);
+            if (sid) setFocusedStudentId(null);
+          }}
           zoomCommand={zoomCommand}
           enableDof={dofEnabled}
           dofLite={!isPc}
           paused={paused}
           compact={compact}
+          customizingDesk={customizingDesk}
           weather={isDemo ? null : weather}
           boardSummary={boardSummary}
           raceBoardData={computedRaceBoard}
@@ -860,6 +880,36 @@ function StudyRoomSection({
               {effective3D ? <Box size={12} /> : <LayoutGrid size={12} />}
               <span>{effective3D ? '3D' : '2D'}</span>
             </button>
+            {effective3D && (
+              <button
+                type="button"
+                aria-pressed={
+                  CAMERA_PRESETS[activePresetIdx]?.id === 'personal' ||
+                  CAMERA_PRESETS[activePresetIdx]?.id === 'myroom' ||
+                  Boolean(focusedPersonalRoomId)
+                }
+                onClick={() => {
+                  const isViewingPersonal =
+                    CAMERA_PRESETS[activePresetIdx]?.id === 'personal' ||
+                    CAMERA_PRESETS[activePresetIdx]?.id === 'myroom' ||
+                    Boolean(focusedPersonalRoomId);
+                  selectCameraPreset(isViewingPersonal ? 'overview' : 'personal');
+                }}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                  CAMERA_PRESETS[activePresetIdx]?.id === 'personal' ||
+                  CAMERA_PRESETS[activePresetIdx]?.id === 'myroom' ||
+                  Boolean(focusedPersonalRoomId)
+                    ? 'bg-[#536C80] text-white'
+                    : isDark
+                      ? 'text-slate-300 hover:text-white hover:bg-white/10'
+                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                }`}
+                title="みんなの個人ルーム棟を見る"
+              >
+                <Home size={12} />
+                <span>個人ルーム</span>
+              </button>
+            )}
             <button
               type="button"
               aria-pressed="false"
@@ -911,6 +961,66 @@ function StudyRoomSection({
           )}
         </div>
       </div>
+
+      {/* 個人ルーム棟閲覧時のメンバー切替ピル */}
+      {effective3D &&
+        !compact &&
+        !customizingDesk &&
+        (CAMERA_PRESETS[activePresetIdx]?.id === 'personal' ||
+          CAMERA_PRESETS[activePresetIdx]?.id === 'myroom' ||
+          Boolean(focusedPersonalRoomId)) && (
+          <div className="pointer-events-none absolute inset-x-0 top-28 sm:top-[68px] z-20 flex justify-center px-3">
+            <div
+              className={`pointer-events-auto inline-flex items-center gap-1 overflow-x-auto max-w-full rounded-2xl px-2 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}
+            >
+              <button
+                type="button"
+                onClick={() => selectCameraPreset('personal')}
+                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                  !focusedPersonalRoomId
+                    ? 'bg-[#536C80] text-white'
+                    : `${mutedTextClass} hover:bg-current/5`
+                }`}
+              >
+                全員の部屋
+              </button>
+              {members.map((m) => {
+                const active = focusedPersonalRoomId === m.studentId;
+                const lv = m.deskConfig?.level ?? 1;
+                return (
+                  <button
+                    key={m.studentId}
+                    type="button"
+                    onClick={() => {
+                      setFocusedStudentId(null);
+                      setFocusedPersonalRoomId(active ? null : m.studentId);
+                      if (active) {
+                        selectCameraPreset('personal');
+                      }
+                    }}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      active
+                        ? 'bg-[#536C80] text-white'
+                        : `${mutedTextClass} hover:bg-current/5`
+                    }`}
+                  >
+                    <span>{m.displayName}</span>
+                    <span className="text-[9.5px] font-numbers opacity-80">Lv.{lv}</span>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                onClick={() => selectCameraPreset('overview')}
+                className={`grid size-6 place-items-center rounded-lg cursor-pointer shrink-0 ${secondaryBtnClass}`}
+                title="自習室全体に戻る"
+                aria-label="自習室全体に戻る"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* 席フォーカス時のミニ詳細カード */}
       {focusedMember && (
@@ -1035,7 +1145,7 @@ function StudyRoomSection({
             >
               <RotateCcw size={13} />
               <span className="text-[8.5px] font-bold leading-none whitespace-nowrap">
-                {CAMERA_PRESETS[activePresetIdx].label.slice(0, 3)}
+                {CAMERA_PRESETS[activePresetIdx].shortLabel}
               </span>
             </button>
 
@@ -1351,6 +1461,25 @@ function StudyRoomSection({
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {onToggleCustomizeDesk && (
+                        <button
+                          type="button"
+                          onClick={onToggleCustomizeDesk}
+                          aria-expanded={customizingDesk}
+                          className={`relative inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
+                            customizingDesk ? 'bg-[#536C80] text-white' : secondaryBtnClass
+                          }`}
+                          title="デスクの模様替え・宝箱"
+                        >
+                          <Palette size={13} />
+                          <span className="hidden sm:inline">模様替え</span>
+                          {pendingChestCount > 0 && (
+                            <span className="inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
+                              {pendingChestCount}
+                            </span>
+                          )}
+                        </button>
+                      )}
                       {onUpdateLiveNote && (
                         <button
                           type="button"
@@ -1470,20 +1599,41 @@ function StudyRoomSection({
                   </span>
                 )}
 
-                <button
-                  type="button"
-                  onClick={onOpenRaceSheet}
-                  className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 ${secondaryBtnClass}`}
-                >
-                  <Trophy size={13} className="text-amber-500" />
-                  <span className="hidden sm:inline">レース・順位</span>
-                  <span className="sm:hidden">順位</span>
-                  {myStanding?.hasScore && (
-                    <span className={`font-numbers text-[11px] font-extrabold ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>
-                      {myStanding.computedRank}位
-                    </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onToggleCustomizeDesk && (
+                    <button
+                      type="button"
+                      onClick={onToggleCustomizeDesk}
+                      aria-expanded={customizingDesk}
+                      className={`relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 ${
+                        customizingDesk ? 'bg-[#536C80] text-white' : secondaryBtnClass
+                      }`}
+                      title="デスクの模様替え・宝箱"
+                    >
+                      <Palette size={13} />
+                      <span className="hidden sm:inline">模様替え</span>
+                      {pendingChestCount > 0 && (
+                        <span className="inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
+                          {pendingChestCount}
+                        </span>
+                      )}
+                    </button>
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={onOpenRaceSheet}
+                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 ${secondaryBtnClass}`}
+                  >
+                    <Trophy size={13} className="text-amber-500" />
+                    <span className="hidden sm:inline">レース・順位</span>
+                    <span className="sm:hidden">順位</span>
+                    {myStanding?.hasScore && (
+                      <span className={`font-numbers text-[11px] font-extrabold ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>
+                        {myStanding.computedRank}位
+                      </span>
+                    )}
+                  </button>
+                </div>
               </div>
             )}
           </div>

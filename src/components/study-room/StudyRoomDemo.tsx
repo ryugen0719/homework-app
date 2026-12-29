@@ -1,13 +1,26 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { Maximize2, Sparkles, Trophy, X } from 'lucide-react';
 import StudyRoomSection from './StudyRoomSection';
 import type { LibraryRaceBoardData } from './textures';
 import type { StudyRoomEvent, StudyRoomMember, StudyRoomTimeMode } from './types';
 import type { LiveTimerState } from '../../hooks/useLiveTimer';
+import {
+  ALL_SUBJECT_CATEGORY_IDS,
+  DESK_ITEMS,
+  getChestItemsForCategory,
+  getNextDeskLevelInfo,
+  type DeskChestCategory,
+  type DeskEquipped,
+  type DeskProgressView,
+  type DeskSlotId,
+} from '../../lib/study-desk';
 import { formatDuration } from '../../lib/format-duration';
 import { useModalBackgroundLock } from '../../hooks/useModalBackgroundLock';
+
+const DeskCustomizeDrawer = dynamic(() => import('./DeskCustomizeDrawer'), { ssr: false });
 
 const DEMO_TIME_OPTIONS: ReadonlyArray<{ mode: StudyRoomTimeMode; label: string }> = [
   { mode: 'morning', label: '朝' },
@@ -43,6 +56,17 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
       skinTone: 'light',
       glasses: false,
     },
+    deskConfig: {
+      level: 4,
+      totalMinutes: 640,
+      equipped: {
+        mat: 'sp_mat_starry',
+        lamp: 'ma_lamp_drafter',
+        leftProp: 'jp_left_fountain_pen',
+        rightProp: 'ma_right_calc',
+        symbol: 'sp_armillary',
+      },
+    },
   },
   {
     studentId: 'demo-haru',
@@ -66,6 +90,17 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
       outfitColor: '#059669',
       skinTone: 'medium',
       glasses: true,
+    },
+    deskConfig: {
+      level: 3,
+      totalMinutes: 350,
+      equipped: {
+        mat: 'en_mat_parchment',
+        lamp: 'en_lamp_bankers',
+        leftProp: 'en_left_dictionary',
+        rightProp: 'en_rare_owl',
+        symbol: 'jp_sym_sakura_bonsai',
+      },
     },
   },
   {
@@ -91,6 +126,17 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
       skinTone: 'warm',
       glasses: false,
     },
+    deskConfig: {
+      level: 3,
+      totalMinutes: 320,
+      equipped: {
+        mat: 'sc_mat_lined',
+        lamp: 'sc_lamp_crystal',
+        leftProp: 'sc_rare_crystal',
+        rightProp: 'sc_right_flask',
+        symbol: 'sc_rare_orrery',
+      },
+    },
   },
   {
     studentId: 'demo-yuna',
@@ -115,6 +161,17 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
       skinTone: 'light',
       glasses: false,
     },
+    deskConfig: {
+      level: 2,
+      totalMinutes: 120,
+      equipped: {
+        mat: 'so_mat_parchment',
+        lamp: 'so_lamp_amber',
+        leftProp: 'hw_rare_shiba',
+        rightProp: 'ot_rare_blackcat',
+        symbol: 'so_sym_globe',
+      },
+    },
   },
   {
     studentId: 'demo-sora',
@@ -138,6 +195,17 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
       outfitColor: '#475569',
       skinTone: 'medium',
       glasses: false,
+    },
+    deskConfig: {
+      level: 2,
+      totalMinutes: 85,
+      equipped: {
+        mat: 'in_mat_circuit',
+        lamp: 'in_lamp_ledbar',
+        leftProp: 'in_left_keyboard',
+        rightProp: 'in_rare_robot',
+        symbol: 'in_sym_retropc',
+      },
     },
   },
 ];
@@ -169,6 +237,39 @@ export default function StudyRoomDemo() {
   const [expanded, setExpanded] = useState(false);
   const [demoTimeMode, setDemoTimeMode] = useState<StudyRoomTimeMode>('evening');
   const [demoRaceOpen, setDemoRaceOpen] = useState(false);
+  const [demoCustomizeOpen, setDemoCustomizeOpen] = useState(false);
+  const [demoEquipped, setDemoEquipped] = useState<DeskEquipped>({
+    mat: 'sp_mat_starry',
+    lamp: 'ma_lamp_drafter',
+    leftProp: 'jp_left_fountain_pen',
+    rightProp: 'ma_right_calc',
+    symbol: 'sp_armillary',
+  });
+  const [demoUnlocked, setDemoUnlocked] = useState<string[]>(() =>
+    DESK_ITEMS.filter((_, idx) => idx % 2 === 0).map((i) => i.id).concat([
+      'sp_mat_starry',
+      'ma_lamp_drafter',
+      'jp_left_fountain_pen',
+      'ma_right_calc',
+      'sp_armillary',
+      'ma_rare_cube',
+      'ma_rare_abacus',
+      'so_sym_globe',
+      'sc_rare_orrery',
+      'jp_sym_sakura_bonsai',
+    ])
+  );
+  const [demoPendingChests, setDemoPendingChests] = useState<Record<DeskChestCategory, number>>({
+    japanese: 0,
+    math: 1,
+    english: 0,
+    science: 1,
+    social: 0,
+    info: 0,
+    homework: 0,
+    other: 0,
+    special: 1,
+  });
   const [myStatus, setMyStatus] = useState<'idle' | 'running' | 'paused'>('running');
   const [myNote, setMyNote] = useState('数学Ⅰ · 二次関数');
   const [elapsedTick, setElapsedTick] = useState(0);
@@ -206,6 +307,11 @@ export default function StudyRoomDemo() {
           liveElapsedSec: liveSec,
           startedAt: myStatus === 'idle' ? undefined : startedIso,
           studyNote: myStatus === 'idle' ? '' : myNote,
+          deskConfig: {
+            level: 4,
+            totalMinutes: 640,
+            equipped: demoEquipped,
+          },
         };
       }
       if (m.status === 'running') {
@@ -223,7 +329,52 @@ export default function StudyRoomDemo() {
       }
       return { ...m };
     });
-  }, [baseEpochMs, myStatus, myNote, elapsedTick]);
+  }, [baseEpochMs, myStatus, myNote, elapsedTick, demoEquipped]);
+
+  const demoProgress = useMemo<DeskProgressView>(() => {
+    const unlockedSet = new Set(demoUnlocked);
+    const subjectMinutes = {
+      japanese: 195,
+      math: 210,
+      english: 120,
+      science: 75,
+      social: 40,
+      info: 30,
+      homework: 25,
+      other: 15,
+    };
+    const totalPendingChests = Object.values(demoPendingChests).reduce((a, b) => a + b, 0);
+    const specialPool = getChestItemsForCategory('special');
+    return {
+      startedAt: new Date(baseEpochMs).toISOString(),
+      level: 4,
+      totalMinutes: 640,
+      nextLevel: getNextDeskLevelInfo(640),
+      subjectMinutes,
+      pendingChests: demoPendingChests,
+      totalPendingChests,
+      unlockedItems: Array.from(unlockedSet),
+      equipped: demoEquipped,
+      categories: ALL_SUBJECT_CATEGORY_IDS.map((categoryId) => {
+        const mins = subjectMinutes[categoryId];
+        const rarePool = getChestItemsForCategory(categoryId);
+        const rareUnlockedCount = rarePool.filter((i) => unlockedSet.has(i.id)).length;
+        return {
+          categoryId,
+          minutes: mins,
+          nextMilestoneMinutes: null,
+          nextChestMinutes: 60 - (mins % 60),
+          chestProgressMinutes: mins % 60,
+          pendingChests: demoPendingChests[categoryId] || 0,
+          rareUnlockedCount,
+          rareTotalCount: rarePool.length,
+          isRareCompleted: rareUnlockedCount >= rarePool.length,
+        };
+      }),
+      specialUnlockedCount: specialPool.filter((i) => unlockedSet.has(i.id)).length,
+      specialTotalCount: specialPool.length,
+    };
+  }, [baseEpochMs, demoUnlocked, demoPendingChests, demoEquipped]);
 
   const myElapsedSec = useMemo(() => {
     const me = members.find((m) => m.isMe);
@@ -432,6 +583,9 @@ export default function StudyRoomDemo() {
               isDemo
               showControls
               paused={demoRaceOpen}
+              customizingDesk={demoCustomizeOpen}
+              pendingChestCount={demoProgress.totalPendingChests}
+              onToggleCustomizeDesk={() => setDemoCustomizeOpen((v) => !v)}
               myTimer={myTimer}
               myElapsedSec={myElapsedSec}
               liveBusy={false}
@@ -444,6 +598,36 @@ export default function StudyRoomDemo() {
               onFinishLive={() => setMyStatus('idle')}
               onUpdateLiveNote={(note) => setMyNote(note)}
               onOpenRaceSheet={() => setDemoRaceOpen(true)}
+            />
+            <DeskCustomizeDrawer
+              open={demoCustomizeOpen}
+              loading={false}
+              busy={false}
+              progress={demoProgress}
+              isDark={demoTimeMode === 'evening' || demoTimeMode === 'night'}
+              onClose={() => setDemoCustomizeOpen(false)}
+              onEquip={async (slot: DeskSlotId, itemId: string | null) => {
+                setDemoEquipped((prev) => {
+                  const next = { ...prev };
+                  if (itemId) next[slot] = itemId;
+                  else delete next[slot];
+                  return next;
+                });
+              }}
+              onOpenChest={async (category: DeskChestCategory) => {
+                const count = demoPendingChests[category] || 0;
+                if (count <= 0) return null;
+                const unlockedSet = new Set(demoUnlocked);
+                let pool = getChestItemsForCategory(category).filter((i) => !unlockedSet.has(i.id));
+                if (pool.length === 0) {
+                  pool = getChestItemsForCategory('special').filter((i) => !unlockedSet.has(i.id));
+                }
+                if (pool.length === 0) return null;
+                const won = pool[0];
+                setDemoUnlocked((prev) => [...prev, won.id]);
+                setDemoPendingChests((prev) => ({ ...prev, [category]: Math.max(0, (prev[category] || 0) - 1) }));
+                return won.id;
+              }}
             />
           </div>
         </div>

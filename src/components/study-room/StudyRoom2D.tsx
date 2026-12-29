@@ -177,6 +177,17 @@ export default function StudyRoom2D({
                             あなた
                           </span>
                         )}
+                        {member.deskConfig && member.deskConfig.level > 1 && (
+                          <span
+                            className={`text-[9px] font-extrabold font-numbers px-1 rounded shrink-0 ${
+                              isDark
+                                ? 'bg-amber-500/25 text-amber-200'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            Lv.{member.deskConfig.level}
+                          </span>
+                        )}
                       </div>
                       <p
                         className={`m-0 mt-0.5 text-[11px] font-semibold font-numbers tabular-nums truncate ${

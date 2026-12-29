@@ -6,11 +6,23 @@ import StudentAvatar from '../StudentAvatar';
 import { formatTimerClock } from '../../hooks/useLiveTimer';
 import { formatDuration } from '../../lib/format-duration';
 import { serializeAvatarConfig } from '../../lib/avatar-config';
+import { getDeskItemById, serializeDeskPublicConfig, type DeskLevel } from '../../lib/study-desk';
+import {
+  buildDeskUpgradeStructure,
+  buildVoxelDeskItem,
+  buildVoxelDeskLamp,
+  disposeNonSharedObjectTree,
+  updateDeskAnimatedNodes,
+  type DeskAnimatedNode,
+} from './deskItemBuilders';
+import {
+  buildPersonalRoomsAnnex,
+  rebuildPersonalRoomCustomization,
+} from './personalRoomBuilders';
 import {
   buildArchitecturalTree,
   buildCantileverBalcony,
   buildCrescentMoon3D,
-  buildDeskLamp,
   buildDistantTownscape,
   buildEntranceDoorCorner,
   buildFloorLamp,
@@ -40,6 +52,7 @@ import {
   createRugTexture,
   createSoftParticleTexture,
   createSunbeamTexture,
+  getDeskMatTexture,
   updateLibraryBulletinTexture,
   updateRaceBoardTexture,
   type LibraryBulletinData,
@@ -56,7 +69,16 @@ import {
   type StudyRoomWeatherData,
 } from './types';
 
-export type CameraPresetId = 'overview' | 'race' | 'board' | 'table' | 'lounge' | 'window' | 'booths';
+export type CameraPresetId =
+  | 'overview'
+  | 'personal'
+  | 'myroom'
+  | 'race'
+  | 'board'
+  | 'table'
+  | 'lounge'
+  | 'window'
+  | 'booths';
 
 export interface ZoomCommand {
   seq: number;
@@ -71,11 +93,14 @@ interface StudyRoom3DProps {
   enterTrigger: number;
   focusedStudentId: string | null;
   onSelectStudent: (studentId: string | null) => void;
+  focusedPersonalRoomId?: string | null;
+  onSelectPersonalRoom?: (studentId: string | null) => void;
   zoomCommand: ZoomCommand;
   enableDof?: boolean;
   dofLite?: boolean;
   paused?: boolean;
   compact?: boolean;
+  customizingDesk?: boolean;
   weather?: StudyRoomWeatherData | null;
   boardSummary?: LibraryBulletinData;
   raceBoardData?: LibraryRaceBoardData;
@@ -112,6 +137,12 @@ interface DeskRuntime {
   lampBulbMat: THREE.MeshStandardMaterial;
   lampPoolMat: THREE.MeshBasicMaterial;
   lampWorldPos: THREE.Vector3;
+  lampContainer: THREE.Group;
+  lampLightColor: string;
+  deskCustomGroup: THREE.Group;
+  deskLevelGroup: THREE.Group;
+  animatedDecorNodes: DeskAnimatedNode[];
+  lastDeskSig: string;
   accentStripMat: THREE.MeshStandardMaterial;
   deskMatMeshMat: THREE.MeshStandardMaterial;
   lampIntensity: number;
@@ -343,11 +374,14 @@ export default function StudyRoom3D({
   enterTrigger,
   focusedStudentId,
   onSelectStudent,
+  focusedPersonalRoomId = null,
+  onSelectPersonalRoom,
   zoomCommand,
   enableDof = false,
   dofLite = false,
   paused = false,
   compact = false,
+  customizingDesk = false,
   weather = null,
   boardSummary,
   raceBoardData,
@@ -365,6 +399,7 @@ export default function StudyRoom3D({
   const enableDofRef = useRef<boolean>(enableDof);
   const dofLiteRef = useRef<boolean>(dofLite);
   const pausedRef = useRef<boolean>(paused);
+  const customizingDeskRef = useRef<boolean>(customizingDesk);
   const syncLoopRef = useRef<(() => void) | null>(null);
   const weatherRef = useRef<StudyRoomWeatherData | null>(weather);
   const boardSummaryRef = useRef<LibraryBulletinData | undefined>(boardSummary);
@@ -374,12 +409,19 @@ export default function StudyRoom3D({
   const onClickRaceBoardRef = useRef(onClickRaceBoard);
   const focusedIdRef = useRef<string | null>(focusedStudentId);
   const onSelectStudentRef = useRef(onSelectStudent);
+  const focusedPersonalRoomIdRef = useRef<string | null>(focusedPersonalRoomId);
+  const onSelectPersonalRoomRef = useRef(onSelectPersonalRoom);
   const onWebGLUnsupportedRef = useRef(onWebGLUnsupported);
 
   useEffect(() => {
     pausedRef.current = paused;
     syncLoopRef.current?.();
   }, [paused]);
+
+  useEffect(() => {
+    customizingDeskRef.current = customizingDesk;
+    syncLoopRef.current?.();
+  }, [customizingDesk]);
 
   useEffect(() => {
     weatherRef.current = weather;
@@ -430,6 +472,15 @@ export default function StudyRoom3D({
   useEffect(() => {
     onSelectStudentRef.current = onSelectStudent;
   }, [onSelectStudent]);
+
+  useEffect(() => {
+    focusedPersonalRoomIdRef.current = focusedPersonalRoomId;
+    syncLoopRef.current?.();
+  }, [focusedPersonalRoomId]);
+
+  useEffect(() => {
+    onSelectPersonalRoomRef.current = onSelectPersonalRoom;
+  }, [onSelectPersonalRoom]);
 
   useEffect(() => {
     onWebGLUnsupportedRef.current = onWebGLUnsupported;
@@ -2619,6 +2670,112 @@ export default function StudyRoom3D({
     const sharedChairLegGeo = new THREE.CylinderGeometry(0.022, 0.016, 0.43, 8);
     const sharedHitboxGeo = new THREE.BoxGeometry(1.62, 1.55, 1.55);
     const sharedAvatarAssets = createSharedAvatarAssets();
+    const sharedVoxelUnitGeo = new THREE.BoxGeometry(1, 1, 1);
+    sharedVoxelUnitGeo.userData.shared = true;
+
+    const rebuildSeatCustomization = (
+      desk: DeskRuntime,
+      member: StudyRoomMember | undefined,
+      isDark: boolean
+    ) => {
+      const cfg = member?.deskConfig;
+      const level: DeskLevel = cfg?.level ?? 1;
+      const eq = cfg?.equipped || {};
+
+      // 1. 既存カスタム・レベル・ランプをクリーン破棄
+      while (desk.deskCustomGroup.children.length > 0) {
+        const ch = desk.deskCustomGroup.children[0];
+        disposeNonSharedObjectTree(ch);
+        desk.deskCustomGroup.remove(ch);
+      }
+      while (desk.deskLevelGroup.children.length > 0) {
+        const ch = desk.deskLevelGroup.children[0];
+        disposeNonSharedObjectTree(ch);
+        desk.deskLevelGroup.remove(ch);
+      }
+      while (desk.lampContainer.children.length > 0) {
+        const ch = desk.lampContainer.children[0];
+        disposeNonSharedObjectTree(ch);
+        desk.lampContainer.remove(ch);
+      }
+      desk.animatedDecorNodes = [];
+
+      // 2. デスクマット（テクスチャ＆カラー反映）
+      const matItem = eq.mat ? getDeskItemById(eq.mat) : undefined;
+      if (matItem && matItem.matPattern) {
+        desk.deskMatMeshMat.map = getDeskMatTexture(
+          matItem.matPattern,
+          matItem.color,
+          matItem.accentColor
+        );
+        desk.deskMatMeshMat.color.set('#FFFFFF');
+        desk.deskMatMeshMat.needsUpdate = true;
+      } else {
+        desk.deskMatMeshMat.map = null;
+        desk.deskMatMeshMat.color.set(desk.isMe ? '#DCE8EF' : '#D4E0DA');
+        desk.deskMatMeshMat.needsUpdate = true;
+      }
+
+      // 3. デスクランプ（デフォルトまたはカスタムボクセルランプ）
+      const lampBuilt = buildVoxelDeskLamp(
+        eq.lamp,
+        sharedVoxelUnitGeo,
+        lampMetalMat,
+        lampBrassMat,
+        desk.lampBulbMat
+      );
+      desk.lampContainer.add(lampBuilt.group);
+      desk.lampLightColor = lampBuilt.lightColor;
+      desk.animatedDecorNodes.push(...lampBuilt.animatedNodes);
+
+      // 4. デスク成長構造物 (Lv.1〜4)
+      const upgradeBuilt = buildDeskUpgradeStructure(
+        level,
+        sharedVoxelUnitGeo,
+        tabletopSurfaceY,
+        isDark
+      );
+      desk.deskLevelGroup.add(upgradeBuilt.group);
+
+      // 5. 左の小物 (未装備時はデフォルト小物)
+      if (eq.leftProp) {
+        const leftBuilt = buildVoxelDeskItem(eq.leftProp, sharedVoxelUnitGeo);
+        leftBuilt.group.position.set(-0.56, tabletopSurfaceY, -0.76);
+        desk.deskCustomGroup.add(leftBuilt.group);
+        desk.animatedDecorNodes.push(...leftBuilt.animatedNodes);
+      } else {
+        const defaultLeft = new THREE.Group();
+        buildSeatProps(
+          defaultLeft,
+          desk.seedIndex,
+          desk.isMe,
+          tabletopSurfaceY,
+          lampMetalMat,
+          plantLeafMatA
+        );
+        desk.deskCustomGroup.add(defaultLeft);
+      }
+
+      // 6. 右の小物 (装備時のみ配置)
+      if (eq.rightProp) {
+        const rightBuilt = buildVoxelDeskItem(eq.rightProp, sharedVoxelUnitGeo);
+        rightBuilt.group.position.set(0.32, tabletopSurfaceY, -0.66);
+        desk.deskCustomGroup.add(rightBuilt.group);
+        desk.animatedDecorNodes.push(...rightBuilt.animatedNodes);
+      }
+
+      // 7. シンボル飾り (Lv.3以上はミニシェルフ天板の上)
+      if (eq.symbol) {
+        const symBuilt = buildVoxelDeskItem(eq.symbol, sharedVoxelUnitGeo);
+        symBuilt.group.position.set(
+          -0.26,
+          tabletopSurfaceY + upgradeBuilt.symbolOffsetY,
+          upgradeBuilt.symbolOffsetY > 0 ? -1.26 : -1.24
+        );
+        desk.deskCustomGroup.add(symBuilt.group);
+        desk.animatedDecorNodes.push(...symBuilt.animatedNodes);
+      }
+    };
 
     // デスクランプ用 PointLight プール（デスクトップは最大4灯、柔らかく広げて白飛びを防止）
     const deskLampLightPool: THREE.PointLight[] = [];
@@ -2679,10 +2836,13 @@ export default function StudyRoom3D({
       pgR.position.set(0.065, tabletopSurfaceY + 0.028, -0.70);
       seatGroup.add(pgR);
 
-      // 席ごとの個性小物（マグ色・ペン立て・電卓・付箋・サボテン）
-      buildSeatProps(seatGroup, idx, member.isMe, tabletopSurfaceY, lampMetalMat, plantLeafMatA);
+      // 席ごとのカスタム小物・デスク成長コンテナ（装備変更時にWebGL再生成せず即時切替）
+      const deskCustomGroup = new THREE.Group();
+      seatGroup.add(deskCustomGroup);
+      const deskLevelGroup = new THREE.Group();
+      seatGroup.add(deskLevelGroup);
 
-      // 北欧アーキテクチャル・デスクライト（奥左に配置しノート方向へ向ける）
+      // 北欧アーキテクチャル・デスクライト（カスタムボクセルランプ差し替え対応）
       const lampX = -0.66;
       const lampZ = -1.18;
       const lampBulbMat = new THREE.MeshStandardMaterial({
@@ -2691,10 +2851,10 @@ export default function StudyRoom3D({
         emissiveIntensity: 0,
         roughness: 0.26,
       });
-      const deskLamp = buildDeskLamp(lampMetalMat, lampBrassMat, lampBulbMat);
-      deskLamp.position.set(lampX, tabletopSurfaceY, lampZ);
-      deskLamp.rotation.y = -0.18;
-      seatGroup.add(deskLamp);
+      const lampContainer = new THREE.Group();
+      lampContainer.position.set(lampX, tabletopSurfaceY, lampZ);
+      lampContainer.rotation.y = -0.18;
+      seatGroup.add(lampContainer);
 
       // 境界が滑らかに溶ける放射グラデーション光溜まり（木目を潰さない加算合成）
       const lampPoolMat = new THREE.MeshBasicMaterial({
@@ -2795,7 +2955,7 @@ export default function StudyRoom3D({
         rig.group.position.set(initPosX, initGroundY, initPosZ);
         rig.group.rotation.y = initRotY;
       }
-      desks.push({
+      const runtime: DeskRuntime = {
         studentId: member.studentId,
         isMe: member.isMe,
         seedIndex: idx,
@@ -2807,6 +2967,12 @@ export default function StudyRoom3D({
         lampBulbMat,
         lampPoolMat,
         lampWorldPos,
+        lampContainer,
+        lampLightColor: '#FFD7A4',
+        deskCustomGroup,
+        deskLevelGroup,
+        animatedDecorNodes: [],
+        lastDeskSig: '',
         accentStripMat,
         deskMatMeshMat,
         lampIntensity: member.status === 'running' ? 1 : 0,
@@ -2835,8 +3001,34 @@ export default function StudyRoom3D({
         lastTransform: '',
         lastZIndex: '',
         lastOpacity: '',
-      });
+      };
+      runtime.lastDeskSig = `${serializeDeskPublicConfig(member.deskConfig)}:${initPreset.isDarkSurface ? 1 : 0}`;
+      rebuildSeatCustomization(runtime, member, initPreset.isDarkSurface);
+      desks.push(runtime);
     });
+
+    // 7. 同一3D空間の右隣 (+X) に「みんなの個人ルーム棟（1F+2F）」を配置
+    const personalAnnex = buildPersonalRoomsAnnex({
+      members: currentMembers,
+      platformW,
+      loungeCenterZ: lounge.centerZ,
+      floorTopMat,
+      floorEdgeMat,
+      wallColor: initPreset.wallColor,
+      wallTrimColor: initPreset.wallTrim,
+      tableTopMat,
+      tableFrameMat,
+      lampMetalMat,
+      lampBrassMat,
+      rugTex,
+      unitBoxGeo: sharedVoxelUnitGeo,
+      hitboxMat,
+      isDark: initPreset.isDarkSurface,
+    });
+    roomGroup.add(personalAnnex.annexGroup);
+    hitboxes.push(...personalAnnex.hitboxes);
+    texturesToDispose.push(...personalAnnex.disposables);
+    const personalRooms = personalAnnex.rooms;
 
     // カメラ・回転・ズーム（望遠寄りFOV=30・洗練された建築ジオラマ画角）
     const ISO_AZIMUTH = 0.62;
@@ -2860,7 +3052,7 @@ export default function StudyRoom3D({
     const desiredTarget = new THREE.Vector3();
     const panOffset = new THREE.Vector3();
     const targetPanOffset = new THREE.Vector3();
-    const maxPanX = platformW * 0.55;
+    const maxPanX = Math.max(platformW * 0.55, personalAnnex.annexMaxX + 0.5);
     const maxPanZ = platformD * 0.55;
     const pressedKeys = new Set<string>();
 
@@ -3069,6 +3261,7 @@ export default function StudyRoom3D({
       targetElevation = ISO_ELEVATION;
       targetPanOffset.set(0, 0, 0);
       if (focusedIdRef.current) onSelectStudentRef.current(null);
+      if (focusedPersonalRoomIdRef.current) onSelectPersonalRoomRef.current?.(null);
     };
 
     let lastTapMs = 0;
@@ -3168,10 +3361,27 @@ export default function StudyRoom3D({
         raycaster.setFromCamera(pointerNdc, camera);
         const hits = raycaster.intersectObjects(hitboxes, false);
         if (hits.length > 0) {
-          const hitData = hits[0].object.userData as { studentId?: string; openRaceSheet?: boolean };
+          const hitData = hits[0].object.userData as {
+            studentId?: string;
+            personalRoomStudentId?: string;
+            openRaceSheet?: boolean;
+          };
           if (hitData.openRaceSheet && leftWallOpacity > 0.35) {
             onClickRaceBoardRef.current?.();
+          } else if (hitData.personalRoomStudentId) {
+            const nextId =
+              focusedPersonalRoomIdRef.current === hitData.personalRoomStudentId
+                ? null
+                : hitData.personalRoomStudentId;
+            if (focusedIdRef.current) onSelectStudentRef.current(null);
+            onSelectPersonalRoomRef.current?.(nextId);
+            if (nextId) {
+              targetAzimuth = 0.24;
+              targetElevation = 0.28;
+              targetZoom = 2.35;
+            }
           } else if (hitData.studentId) {
+            if (focusedPersonalRoomIdRef.current) onSelectPersonalRoomRef.current?.(null);
             onSelectStudentRef.current(
               focusedIdRef.current === hitData.studentId ? null : hitData.studentId
             );
@@ -3190,6 +3400,9 @@ export default function StudyRoom3D({
             lastTapY = e.clientY;
             if (focusedIdRef.current) {
               onSelectStudentRef.current(null);
+            }
+            if (focusedPersonalRoomIdRef.current) {
+              onSelectPersonalRoomRef.current?.(null);
             }
           }
         }
@@ -3300,11 +3513,30 @@ export default function StudyRoom3D({
           if (focusedIdRef.current) onSelectStudentRef.current(null);
         } else if (cmd.action === 'preset' && cmd.preset) {
           if (focusedIdRef.current) onSelectStudentRef.current(null);
+          if (focusedPersonalRoomIdRef.current) onSelectPersonalRoomRef.current?.(null);
           if (cmd.preset === 'overview') {
             targetZoom = 1.0;
             targetAzimuth = ISO_AZIMUTH;
             targetElevation = ISO_ELEVATION;
             targetPanOffset.set(0, 0, 0);
+          } else if (cmd.preset === 'personal') {
+            targetZoom = 1.38;
+            targetAzimuth = 0.22;
+            targetElevation = 0.30;
+            targetPanOffset.set(
+              personalAnnex.annexCenter.x - baseTarget.x,
+              personalAnnex.annexCenter.y - baseTarget.y,
+              personalAnnex.annexCenter.z - baseTarget.z
+            );
+          } else if (cmd.preset === 'myroom') {
+            const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
+            if (myRoom) {
+              onSelectPersonalRoomRef.current?.(myRoom.studentId);
+              targetZoom = 2.45;
+              targetAzimuth = 0.22;
+              targetElevation = 0.26;
+              targetPanOffset.set(0, 0, 0);
+            }
           } else if (cmd.preset === 'race') {
             targetZoom = 3.25;
             targetAzimuth = 1.22;
@@ -3448,8 +3680,25 @@ export default function StudyRoom3D({
       elevation += (targetElevation - elevation) * damping;
       panOffset.lerp(targetPanOffset, 1 - Math.exp(-9 * dt));
 
+      const myCustomPersonalRoom = customizingDeskRef.current
+        ? personalRooms.find((r) => r.isMe) ?? personalRooms[0] ?? null
+        : null;
+      const focusedPersonalRoom = focusedPersonalRoomIdRef.current
+        ? personalRooms.find((r) => r.studentId === focusedPersonalRoomIdRef.current) ?? null
+        : null;
       const focusedDesk = currentFocused ? desks.find((d) => d.studentId === currentFocused) : null;
-      if (focusedDesk) {
+      if (myCustomPersonalRoom) {
+        targetPanOffset.set(0, 0, 0);
+        // デスクトップは右パネル、モバイルは下部シートを避けて自分の個人ルームをベストアングルで表示
+        desiredTarget.set(
+          myCustomPersonalRoom.worldCenter.x + (currentWidth >= 768 ? 0.42 : 0),
+          myCustomPersonalRoom.worldCenter.y + (currentWidth >= 768 ? -0.04 : -0.58),
+          myCustomPersonalRoom.worldCenter.z
+        );
+      } else if (focusedPersonalRoom) {
+        targetPanOffset.set(0, 0, 0);
+        desiredTarget.copy(focusedPersonalRoom.worldCenter);
+      } else if (focusedDesk) {
         targetPanOffset.set(0, 0, 0);
         const fMember = memberById.get(focusedDesk.studentId);
         if (fMember?.status === 'paused') {
@@ -3472,7 +3721,12 @@ export default function StudyRoom3D({
       }
       currentTarget.lerp(desiredTarget, 1 - Math.exp(-7 * dt));
 
-      const desiredZoom = clamp(targetZoom + enterZoomBoost, MIN_ZOOM, MAX_ZOOM);
+      const customZoomFloor = myCustomPersonalRoom
+        ? Math.max(targetZoom, 2.35)
+        : focusedPersonalRoom
+          ? Math.max(targetZoom, 2.25)
+          : targetZoom;
+      const desiredZoom = clamp(customZoomFloor + enterZoomBoost, MIN_ZOOM, MAX_ZOOM);
       currentZoom += (desiredZoom - currentZoom) * (1 - Math.exp(-9 * dt));
 
       const camDist = baseCamDist / currentZoom;
@@ -3913,8 +4167,22 @@ export default function StudyRoom3D({
           shadowDirty = true;
         }
 
+        const nextDeskSig = `${serializeDeskPublicConfig(m?.deskConfig)}:${preset.isDarkSurface ? 1 : 0}`;
+        if (nextDeskSig !== d.lastDeskSig) {
+          d.lastDeskSig = nextDeskSig;
+          rebuildSeatCustomization(d, m, preset.isDarkSurface);
+          shadowDirty = true;
+        }
+        if (!prefersReducedMotion && d.animatedDecorNodes.length > 0) {
+          updateDeskAnimatedNodes(d.animatedDecorNodes, tSec + d.seedIndex * 0.7);
+        }
+
         d.accentStripMat.opacity = isRunning ? 0.94 : isPaused ? 0.38 : 0.28;
-        d.deskMatMeshMat.opacity = isRunning ? 0.88 : 0.44;
+        d.deskMatMeshMat.opacity = m?.deskConfig?.equipped?.mat
+          ? 0.96
+          : isRunning
+            ? 0.88
+            : 0.44;
 
         let lampAnimFactor = 1.0;
         if (ea.active && ea.studentId === d.studentId) {
@@ -4377,10 +4645,32 @@ export default function StudyRoom3D({
         if (assignedDeskLights < deskLampLightPool.length && d.lampIntensity > 0.02) {
           const pl = deskLampLightPool[assignedDeskLights];
           pl.position.copy(d.lampWorldPos);
+          pl.color.set(d.lampLightColor);
           pl.intensity = d.lampIntensity * preset.lampBoost;
           assignedDeskLights += 1;
         }
       }
+      // 個人ルーム棟のリアルタイム装飾更新＆アニメーション
+      for (let i = 0; i < personalRooms.length; i += 1) {
+        const pr = personalRooms[i];
+        const pm = memberById.get(pr.studentId);
+        const prevSig = pr.lastSig;
+        rebuildPersonalRoomCustomization(
+          pr,
+          pm,
+          sharedVoxelUnitGeo,
+          lampMetalMat,
+          lampBrassMat,
+          preset.isDarkSurface
+        );
+        if (pr.lastSig !== prevSig) {
+          shadowDirty = true;
+        }
+        if (!prefersReducedMotion && pr.animatedDecorNodes.length > 0) {
+          updateDeskAnimatedNodes(pr.animatedDecorNodes, tSec + i * 0.65);
+        }
+      }
+
       // 玄関ドアの自動開閉アニメーション（いずれかのアバターがドア付近にいる間だけ開く）
       let someoneNearDoor = false;
       for (let i = 0; i < desks.length; i += 1) {

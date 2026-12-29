@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { DeskMatPattern } from '../../lib/study-desk';
 
 /**
  * 繊細な建築アッシュ・プランク床テクスチャ
@@ -779,5 +780,265 @@ export function createContactShadowTexture(): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const deskMatTexCache = new Map<string, THREE.CanvasTexture>();
+
+/**
+ * デスクマット用の高精細パターンテクスチャ（キャッシュ再利用・sharedマーク付き）
+ */
+export function getDeskMatTexture(
+  pattern: DeskMatPattern,
+  baseColor: string,
+  accentColor: string
+): THREE.CanvasTexture {
+  const key = `${pattern}|${baseColor}|${accentColor}`;
+  const cached = deskMatTexCache.get(key);
+  if (cached) return cached;
+
+  const w = 512;
+  const h = 320;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    ctx.fillStyle = baseColor;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = accentColor;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(10, 10, w - 20, h - 20);
+    ctx.globalAlpha = 1;
+
+    switch (pattern) {
+      case 'manuscript': {
+        ctx.strokeStyle = accentColor;
+        ctx.globalAlpha = 0.24;
+        ctx.lineWidth = 1.5;
+        const step = 28;
+        for (let x = 28; x < w - 28; x += step) {
+          ctx.beginPath();
+          ctx.moveTo(x, 26);
+          ctx.lineTo(x, h - 26);
+          ctx.stroke();
+        }
+        for (let y = 26; y < h - 26; y += step) {
+          ctx.beginPath();
+          ctx.moveTo(28, y);
+          ctx.lineTo(w - 28, y);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 2;
+        ctx.strokeRect(28, 26, w - 56, h - 52);
+        ctx.globalAlpha = 1;
+        break;
+      }
+      case 'grid': {
+        ctx.strokeStyle = accentColor;
+        ctx.globalAlpha = 0.16;
+        ctx.lineWidth = 1;
+        for (let x = 0; x <= w; x += 20) {
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, 0);
+          ctx.lineTo(x + 0.5, h);
+          ctx.stroke();
+        }
+        for (let y = 0; y <= h; y += 20) {
+          ctx.beginPath();
+          ctx.moveTo(0, y + 0.5);
+          ctx.lineTo(w, y + 0.5);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 0.34;
+        ctx.lineWidth = 1.5;
+        for (let x = 0; x <= w; x += 80) {
+          ctx.beginPath();
+          ctx.moveTo(x + 0.5, 0);
+          ctx.lineTo(x + 0.5, h);
+          ctx.stroke();
+        }
+        for (let y = 0; y <= h; y += 80) {
+          ctx.beginPath();
+          ctx.moveTo(0, y + 0.5);
+          ctx.lineTo(w, y + 0.5);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        break;
+      }
+      case 'parchment': {
+        ctx.strokeStyle = accentColor;
+        ctx.globalAlpha = 0.18;
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(24, 24, w - 48, h - 48);
+        ctx.beginPath();
+        ctx.arc(w * 0.82, h * 0.72, 42, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(w * 0.82, h * 0.72, 28, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.globalAlpha = 0.25;
+        ctx.beginPath();
+        ctx.moveTo(w * 0.82 - 50, h * 0.72);
+        ctx.lineTo(w * 0.82 + 50, h * 0.72);
+        ctx.moveTo(w * 0.82, h * 0.72 - 50);
+        ctx.lineTo(w * 0.82, h * 0.72 + 50);
+        ctx.stroke();
+        ctx.globalAlpha = 0.11;
+        for (let y = 52; y < h - 40; y += 26) {
+          ctx.beginPath();
+          ctx.moveTo(36, y);
+          ctx.lineTo(w * 0.68, y);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        break;
+      }
+      case 'lined': {
+        ctx.strokeStyle = accentColor;
+        ctx.globalAlpha = 0.22;
+        ctx.lineWidth = 1.5;
+        for (let y = 36; y < h - 24; y += 22) {
+          ctx.beginPath();
+          ctx.moveTo(24, y);
+          ctx.lineTo(w - 24, y);
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 0.36;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(58, 20);
+        ctx.lineTo(58, h - 20);
+        ctx.stroke();
+        ctx.globalAlpha = 0.16;
+        for (let i = 0; i < 3; i += 1) {
+          const cx = w - 70 - i * 38;
+          const cy = 62 + (i % 2) * 20;
+          ctx.beginPath();
+          for (let k = 0; k < 6; k += 1) {
+            const ang = (Math.PI / 3) * k;
+            const px = cx + Math.cos(ang) * 14;
+            const py = cy + Math.sin(ang) * 14;
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+        break;
+      }
+      case 'circuit': {
+        ctx.strokeStyle = accentColor;
+        ctx.fillStyle = accentColor;
+        ctx.lineWidth = 2;
+        ctx.globalAlpha = 0.24;
+        const paths = [
+          [[36, 60], [110, 60], [140, 90], [210, 90]],
+          [[36, 250], [130, 250], [160, 220], [260, 220]],
+          [[w - 36, 80], [w - 120, 80], [w - 150, 120], [w - 220, 120]],
+          [[w - 36, 230], [w - 140, 230], [w - 170, 190], [w - 230, 190]],
+        ];
+        for (const pts of paths) {
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < pts.length; i += 1) {
+            ctx.lineTo(pts[i][0], pts[i][1]);
+          }
+          ctx.stroke();
+          const last = pts[pts.length - 1];
+          ctx.beginPath();
+          ctx.arc(last[0], last[1], 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        break;
+      }
+      case 'dots': {
+        ctx.fillStyle = accentColor;
+        ctx.globalAlpha = 0.26;
+        for (let y = 30; y < h - 20; y += 28) {
+          for (let x = 30; x < w - 20; x += 28) {
+            ctx.beginPath();
+            ctx.arc(x, y, 2.8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1;
+        break;
+      }
+      case 'check': {
+        ctx.fillStyle = accentColor;
+        ctx.globalAlpha = 0.08;
+        const size = 32;
+        for (let x = 0; x < w; x += size * 2) {
+          ctx.fillRect(x, 0, size, h);
+        }
+        for (let y = 0; y < h; y += size * 2) {
+          ctx.fillRect(0, y, w, size);
+        }
+        ctx.globalAlpha = 1;
+        break;
+      }
+      case 'starry': {
+        const grad = ctx.createRadialGradient(w * 0.5, h * 0.45, 20, w * 0.5, h * 0.45, w * 0.65);
+        grad.addColorStop(0, '#2B4066');
+        grad.addColorStop(1, '#18243A');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = accentColor;
+        ctx.globalAlpha = 0.42;
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(12, 12, w - 24, h - 24);
+
+        const stars: Array<[number, number, number]> = [
+          [74, 72, 3], [130, 56, 2], [178, 92, 3.2], [220, 70, 2],
+          [320, 82, 2.5], [368, 52, 3.4], [420, 96, 2.4], [448, 148, 2.6],
+          [92, 212, 2.8], [148, 240, 2], [202, 208, 3], [350, 232, 3],
+          [408, 204, 2.2], [268, 152, 1.8], [304, 182, 1.8], [116, 140, 1.6],
+        ];
+        ctx.strokeStyle = accentColor;
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(stars[0][0], stars[0][1]);
+        ctx.lineTo(stars[1][0], stars[1][1]);
+        ctx.lineTo(stars[2][0], stars[2][1]);
+        ctx.lineTo(stars[3][0], stars[3][1]);
+        ctx.moveTo(stars[4][0], stars[4][1]);
+        ctx.lineTo(stars[5][0], stars[5][1]);
+        ctx.lineTo(stars[6][0], stars[6][1]);
+        ctx.lineTo(stars[7][0], stars[7][1]);
+        ctx.moveTo(stars[8][0], stars[8][1]);
+        ctx.lineTo(stars[9][0], stars[9][1]);
+        ctx.lineTo(stars[10][0], stars[10][1]);
+        ctx.stroke();
+
+        ctx.fillStyle = accentColor;
+        for (const [sx, sy, sr] of stars) {
+          ctx.globalAlpha = 0.72;
+          ctx.beginPath();
+          ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+        break;
+      }
+      case 'solid':
+      default:
+        break;
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.userData.shared = true;
+  deskMatTexCache.set(key, tex);
   return tex;
 }

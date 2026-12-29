@@ -1,4 +1,5 @@
 import type { VoxelAvatarConfig } from '../../lib/avatar-config';
+import type { DeskPublicConfig } from '../../lib/study-desk';
 
 export type StudyRoomTimeMode =
   | 'dawn'     // 早朝 (05:00 - 06:59 / 日の出前後)
@@ -497,6 +498,7 @@ export interface StudyRoomMember {
   icon: string;
   avatarUrl?: string;
   avatarConfig?: VoxelAvatarConfig;
+  deskConfig?: DeskPublicConfig;
   isMe: boolean;
   status: 'idle' | 'running' | 'paused';
   liveElapsedSec: number;
