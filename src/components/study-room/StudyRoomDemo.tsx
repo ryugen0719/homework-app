@@ -43,7 +43,7 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
     icon: '📘',
     isMe: true,
     status: 'running',
-    studySpot: 'personal',
+    studySpot: 'communal',
     liveElapsedSec: 2520,
     studyNote: '数学Ⅰ · 二次関数',
     studyMinutes: 215,
@@ -241,7 +241,7 @@ function buildDemoRaceBoard(members: StudyRoomMember[]): LibraryRaceBoardData {
 
 export default function StudyRoomDemo() {
   const [expanded, setExpanded] = useState(false);
-  const [demoTimeMode, setDemoTimeMode] = useState<StudyRoomTimeMode>('evening');
+  const [demoTimeMode, setDemoTimeMode] = useState<StudyRoomTimeMode>('day');
   const [demoRaceOpen, setDemoRaceOpen] = useState(false);
   const [demoCustomizeOpen, setDemoCustomizeOpen] = useState(false);
   const [demoEquipped, setDemoEquipped] = useState<DeskEquipped>({
@@ -277,7 +277,7 @@ export default function StudyRoomDemo() {
     special: 1,
   });
   const [myStatus, setMyStatus] = useState<'idle' | 'running' | 'paused'>('running');
-  const [mySpot, setMySpot] = useState<StudySpot>('personal');
+  const [mySpot, setMySpot] = useState<StudySpot>('communal');
   const [myRoomStatus, setMyRoomStatus] = useState<DeskRoomStatus | null>(null);
   const [myNote, setMyNote] = useState('数学Ⅰ · 二次関数');
   const [elapsedTick, setElapsedTick] = useState(0);

@@ -101,20 +101,20 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     fillColor: '#D2E2F8',
     fillIntensity: 0.54,
     floorTop: '#F3ECE0',
-    floorEdge: '#D2C8B6',
-    wallColor: '#F2EAE0',
-    wallTrim: '#E3DACB',
-    studyRug: '#D9E4EC',
-    loungeRug: '#D2DCD5',
+    floorEdge: '#DFD0B7',
+    wallColor: '#E4E2DE',
+    wallTrim: '#D2CFCB',
+    studyRug: '#EAE1D4',
+    loungeRug: '#C9D3C7',
     gridColor: '#CCC2B2',
     gridOpacity: 0.24,
-    tableTop: '#E4D5BB',
-    tableEdge: '#F0E7D7',
-    tableFrame: '#536C80',
+    tableTop: '#E5CFAF',
+    tableEdge: '#F0E4D0',
+    tableFrame: '#627586',
     divider: '#D8CEBC',
-    sofa: '#7D988C',
-    cushion: '#DCE8EF',
-    coffeeTable: '#E4D5BB',
+    sofa: '#8FA893',
+    cushion: '#A8BDA9',
+    coffeeTable: '#E5CFAF',
     lampBoost: 0.40,
     lampBulbBoost: 0.68,
     lampPoolBoost: 0.13,
@@ -140,30 +140,30 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '朝',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 86% 74% at 50% 44%, #E9EFF5 0%, #D5DFE9 56%, #BFCCDB 100%)',
-    sceneBg: '#D5DFE9',
+      'radial-gradient(ellipse 88% 76% at 50% 44%, #E6ECF1 0%, #D4DEE7 56%, #C3CFD9 100%)',
+    sceneBg: '#D4DEE7',
     hemiSky: '#FFFFFF',
-    hemiGround: '#C5D8EE',
-    hemiIntensity: 1.22,
+    hemiGround: '#D0DCE6',
+    hemiIntensity: 1.24,
     dirColor: '#FFF9EC',
-    dirIntensity: 1.06,
-    fillColor: '#CFE0F2',
-    fillIntensity: 0.48,
-    floorTop: '#EAE2D2',
-    floorEdge: '#C7BDA8',
-    wallColor: '#F0EBDD',
-    wallTrim: '#E2DAC6',
-    studyRug: '#DCE8EF',
-    loungeRug: '#D4E0DA',
+    dirIntensity: 1.08,
+    fillColor: '#D2E0EE',
+    fillIntensity: 0.50,
+    floorTop: '#F1E9DC',
+    floorEdge: '#DFD0B7',
+    wallColor: '#DEE4DD',
+    wallTrim: '#CCD4CB',
+    studyRug: '#E9E1D3',
+    loungeRug: '#C4D0C2',
     gridColor: '#C9C0AF',
-    gridOpacity: 0.24,
-    tableTop: '#E1D3B9',
-    tableEdge: '#EFE6D5',
-    tableFrame: '#536C80',
+    gridOpacity: 0.20,
+    tableTop: '#E2CCA9',
+    tableEdge: '#EFE2CB',
+    tableFrame: '#627586',
     divider: '#D6CCBA',
-    sofa: '#829E91',
-    cushion: '#DCE8EF',
-    coffeeTable: '#E1D3B9',
+    sofa: '#8FA893',
+    cushion: '#A4B9A7',
+    coffeeTable: '#E2CCA9',
     lampBoost: 0.22,
     lampBulbBoost: 0.48,
     lampPoolBoost: 0.08,
@@ -189,30 +189,30 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '昼',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 86% 74% at 50% 44%, #E8EEF3 0%, #D3DCE6 56%, #BCC9D6 100%)',
-    sceneBg: '#D3DCE6',
+      'radial-gradient(ellipse 88% 76% at 50% 44%, #E4EAEF 0%, #D2DCE6 56%, #C2CEDB 100%)',
+    sceneBg: '#D2DCE6',
     hemiSky: '#FFFFFF',
-    hemiGround: '#CBD8E6',
-    hemiIntensity: 1.22,
+    hemiGround: '#D2DDE6',
+    hemiIntensity: 1.24,
     dirColor: '#FFFDF7',
-    dirIntensity: 1.06,
-    fillColor: '#D2E2F2',
-    fillIntensity: 0.48,
-    floorTop: '#EAE2D2',
-    floorEdge: '#C7BDA8',
-    wallColor: '#F0EBDD',
-    wallTrim: '#E2DAC6',
-    studyRug: '#DCE8EF',
-    loungeRug: '#D4E0DA',
+    dirIntensity: 1.08,
+    fillColor: '#D4E1EE',
+    fillIntensity: 0.50,
+    floorTop: '#F0E8DA',
+    floorEdge: '#DFD0B7',
+    wallColor: '#DDE3DC',
+    wallTrim: '#CBD3CA',
+    studyRug: '#E9E1D3',
+    loungeRug: '#C4D0C2',
     gridColor: '#C9C0AF',
-    gridOpacity: 0.24,
-    tableTop: '#E1D3B9',
-    tableEdge: '#EFE6D5',
-    tableFrame: '#536C80',
+    gridOpacity: 0.20,
+    tableTop: '#E2CCA9',
+    tableEdge: '#EFE2CB',
+    tableFrame: '#627586',
     divider: '#D6CCBA',
-    sofa: '#829E91',
-    cushion: '#DCE8EF',
-    coffeeTable: '#E1D3B9',
+    sofa: '#8FA893',
+    cushion: '#A4B9A7',
+    coffeeTable: '#E2CCA9',
     lampBoost: 0.18,
     lampBulbBoost: 0.44,
     lampPoolBoost: 0.07,
@@ -248,20 +248,20 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     fillColor: '#C8D4EC',
     fillIntensity: 0.52,
     floorTop: '#EDE3D3',
-    floorEdge: '#CEC1AC',
-    wallColor: '#F3E8D8',
-    wallTrim: '#E2D5C1',
-    studyRug: '#D8E0E6',
-    loungeRug: '#D2DCD5',
+    floorEdge: '#D8C6AB',
+    wallColor: '#E3DED6',
+    wallTrim: '#D0C8BC',
+    studyRug: '#E4DACB',
+    loungeRug: '#C4D0C2',
     gridColor: '#CBBFA9',
     gridOpacity: 0.22,
-    tableTop: '#E5D2B5',
+    tableTop: '#E5CFAF',
     tableEdge: '#F0E4CE',
-    tableFrame: '#536C80',
+    tableFrame: '#627586',
     divider: '#D9CBB3',
-    sofa: '#7D9488',
-    cushion: '#DCE8EF',
-    coffeeTable: '#E5D2B5',
+    sofa: '#869E8A',
+    cushion: '#9EB3A1',
+    coffeeTable: '#E5CFAF',
     lampBoost: 0.54,
     lampBulbBoost: 0.78,
     lampPoolBoost: 0.15,
@@ -297,20 +297,20 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     fillColor: '#C8D7EC',
     fillIntensity: 0.50,
     floorTop: '#DDD3C0',
-    floorEdge: '#536C80',
-    wallColor: '#E5DEC9',
-    wallTrim: '#D7CEB8',
-    studyRug: '#C7D6E0',
-    loungeRug: '#C2D1C9',
+    floorEdge: '#627586',
+    wallColor: '#CDD4CE',
+    wallTrim: '#B8C1B9',
+    studyRug: '#D4CBB9',
+    loungeRug: '#AEC0AC',
     gridColor: '#C0B7A4',
     gridOpacity: 0.22,
-    tableTop: '#E4D4B8',
-    tableEdge: '#EFE6D5',
-    tableFrame: '#4B6376',
+    tableTop: '#DEC8A6',
+    tableEdge: '#EFE2CB',
+    tableFrame: '#556B7E',
     divider: '#CFC4AF',
-    sofa: '#749184',
-    cushion: '#CFDDE6',
-    coffeeTable: '#E2D2B6',
+    sofa: '#7B9680',
+    cushion: '#95AE99',
+    coffeeTable: '#DEC8A6',
     lampBoost: 0.92,
     lampBulbBoost: 0.96,
     lampPoolBoost: 0.22,
@@ -346,20 +346,20 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     fillColor: '#B8CAE6',
     fillIntensity: 0.46,
     floorTop: '#D1C7B4',
-    floorEdge: '#465D70',
-    wallColor: '#DAD2BF',
-    wallTrim: '#CCC3AE',
-    studyRug: '#BACAD6',
-    loungeRug: '#B5C5BD',
+    floorEdge: '#4F6375',
+    wallColor: '#C1C9C3',
+    wallTrim: '#AEB7B0',
+    studyRug: '#C7BEA9',
+    loungeRug: '#A1B3A0',
     gridColor: '#B6AD9B',
     gridOpacity: 0.20,
-    tableTop: '#DECDA8',
-    tableEdge: '#EAE1D0',
-    tableFrame: '#465D70',
+    tableTop: '#D5BE9A',
+    tableEdge: '#E8DAC2',
+    tableFrame: '#4C6173',
     divider: '#C4B9A5',
-    sofa: '#6D8A7D',
-    cushion: '#C4D3DD',
-    coffeeTable: '#D8C8AC',
+    sofa: '#728C77',
+    cushion: '#8BA490',
+    coffeeTable: '#D5BE9A',
     lampBoost: 1.00,
     lampBulbBoost: 1.00,
     lampPoolBoost: 0.24,
@@ -533,6 +533,12 @@ export interface LoungeSlot {
 export interface RoomLayout {
   platformW: number;
   platformD: number;
+  mainBounds: {
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  };
   table: {
     centerX: number;
     centerZ: number;
@@ -564,7 +570,7 @@ export function computeBookStackCount(studyMinutes: number): number {
 }
 
 /**
- * 1枚の大きな共有テーブル（左〜中央）＋ 休憩スペース（右）の建築模型風レイアウトを算出する。
+ * L字2層建築模型ディオラマ（左：1F本館大机＆小上がりラウンジ）のレイアウト座標を算出する。
  */
 export function computeRoomLayout(memberCount: number): RoomLayout {
   const count = Math.max(1, memberCount);
@@ -595,30 +601,32 @@ export function computeRoomLayout(memberCount: number): RoomLayout {
   }
 
   const maxPerSide = Math.max(backCount, frontCount, 2);
-  const seatSpacing = 1.98;
-  const tableWidth = Math.max(4.75, maxPerSide * seatSpacing + 0.96);
-  const tableDepth = 2.28;
-  const tableTopY = 0.76;
+  const extraLeft = Math.max(0, Math.ceil(count / 2) - 3) * 1.06;
+  const mainMinX = -5.60 - extraLeft;
+  const mainMaxX = 0.85;
+  const mainMinZ = -1.60;
+  const mainMaxZ = 3.90;
+  const platformW = mainMaxX - mainMinX;
+  const platformD = mainMaxZ - mainMinZ;
 
-  // 休憩スペースを右側に小上がり (+0.36m) として配置し、手前壁ブース用に奥行きを拡張
-  const LOUNGE_ELEVATION = 0.36;
-  const FRONT_EXTRA = 1.40;
-  const ROOM_SHIFT_Z = -0.58;
-  const loungeWidth = 2.82;
-  const loungeDepth = 4.05;
-  const gapBetween = 1.28;
-  const totalContentW = tableWidth + gapBetween + loungeWidth;
-  const tableCenterX = -totalContentW / 2 + tableWidth / 2;
-  const loungeCenterX = totalContentW / 2 - loungeWidth / 2;
+  const seatSpacing = 1.06;
+  const tableWidth = Math.max(2.90, maxPerSide * seatSpacing + 0.34);
+  const tableDepth = 1.52;
+  const tableTopY = 0.74;
+  const tableCenterX = mainMinX + 2.25 + extraLeft * 0.5;
+  const tableCenterZ = 2.15;
 
-  const platformW = totalContentW + 2.25;
-  const platformD = Math.max(tableDepth + 3.05, loungeDepth + 1.85) + FRONT_EXTRA;
+  const LOUNGE_ELEVATION = 0.26;
+  const loungeWidth = 2.65;
+  const loungeDepth = 1.78;
+  const loungeCenterX = -2.18;
+  const loungeCenterZ = -0.52;
 
   const seats: CommunalSeatPosition[] = [];
-  const frontZ = ROOM_SHIFT_Z + tableDepth / 2 + 0.44;
-  const backZ = ROOM_SHIFT_Z - tableDepth / 2 - 0.44;
+  const frontZ = tableCenterZ + tableDepth / 2 + 0.36;
+  const backZ = tableCenterZ - tableDepth / 2 - 0.36;
 
-  // 奥側（z < ROOM_SHIFT_Z, rotationY = Math.PI）
+  // 奥側（z < tableCenterZ, rotationY = Math.PI）
   for (let i = 0; i < backCount; i += 1) {
     const x =
       count === 2
@@ -630,12 +638,12 @@ export function computeRoomLayout(memberCount: number): RoomLayout {
       rotationY: Math.PI,
       side: 'back',
       tableFocusX: x,
-      tableFocusZ: ROOM_SHIFT_Z - 0.68,
-      enterOffsetZ: 0.76,
+      tableFocusZ: tableCenterZ - 0.44,
+      enterOffsetZ: 0.62,
     });
   }
 
-  // 手前側（z > ROOM_SHIFT_Z, rotationY = 0）
+  // 手前側（z > tableCenterZ, rotationY = 0）
   for (let i = 0; i < frontCount; i += 1) {
     const x =
       count === 2
@@ -647,29 +655,33 @@ export function computeRoomLayout(memberCount: number): RoomLayout {
       rotationY: 0,
       side: 'front',
       tableFocusX: x,
-      tableFocusZ: ROOM_SHIFT_Z + 0.68,
-      enterOffsetZ: 0.76,
+      tableFocusZ: tableCenterZ + 0.44,
+      enterOffsetZ: 0.62,
     });
   }
 
-  // 休憩スペースの着席スロット（小上がり +0.36m 加算・ROOM_SHIFT_Z 連動）
-  const coffeeX = loungeCenterX - 0.22;
-  const sofaX = loungeCenterX + 0.72;
+  // 休憩スペースの着席スロット（小上がり +0.26m・L字ソファ奥翼＋左翼＋手前クッション）
   const slots: LoungeSlot[] = [
-    { x: sofaX, z: ROOM_SHIFT_Z + 0.12, rotationY: Math.PI / 2, seatY: 0.42 + LOUNGE_ELEVATION },
-    { x: coffeeX - 0.04, z: ROOM_SHIFT_Z - 1.24, rotationY: Math.PI, seatY: 0.42 + LOUNGE_ELEVATION },
-    { x: sofaX, z: ROOM_SHIFT_Z - 0.74, rotationY: Math.PI / 2, seatY: 0.42 + LOUNGE_ELEVATION },
-    { x: sofaX, z: ROOM_SHIFT_Z + 0.78, rotationY: Math.PI / 2, seatY: 0.42 + LOUNGE_ELEVATION },
-    { x: coffeeX - 0.06, z: ROOM_SHIFT_Z + 1.32, rotationY: 0, seatY: 0.33 + LOUNGE_ELEVATION },
-    { x: coffeeX - 0.74, z: ROOM_SHIFT_Z - 0.68, rotationY: Math.PI * 0.65, seatY: 0.36 + LOUNGE_ELEVATION },
+    { x: -2.55, z: -1.02, rotationY: Math.PI, seatY: 0.40 + LOUNGE_ELEVATION },
+    { x: -1.90, z: -1.02, rotationY: Math.PI, seatY: 0.40 + LOUNGE_ELEVATION },
+    { x: -1.25, z: -1.02, rotationY: Math.PI, seatY: 0.40 + LOUNGE_ELEVATION },
+    { x: -3.08, z: -0.35, rotationY: -Math.PI / 2, seatY: 0.40 + LOUNGE_ELEVATION },
+    { x: -3.08, z: 0.12, rotationY: -Math.PI / 2, seatY: 0.40 + LOUNGE_ELEVATION },
+    { x: -1.40, z: 0.18, rotationY: 0, seatY: 0.32 + LOUNGE_ELEVATION },
   ];
 
   return {
     platformW,
     platformD,
+    mainBounds: {
+      minX: mainMinX,
+      maxX: mainMaxX,
+      minZ: mainMinZ,
+      maxZ: mainMaxZ,
+    },
     table: {
       centerX: tableCenterX,
-      centerZ: ROOM_SHIFT_Z,
+      centerZ: tableCenterZ,
       width: tableWidth,
       depth: tableDepth,
       topY: tableTopY,
@@ -677,7 +689,7 @@ export function computeRoomLayout(memberCount: number): RoomLayout {
     seats,
     lounge: {
       centerX: loungeCenterX,
-      centerZ: ROOM_SHIFT_Z,
+      centerZ: loungeCenterZ,
       width: loungeWidth,
       depth: loungeDepth,
       elevation: LOUNGE_ELEVATION,

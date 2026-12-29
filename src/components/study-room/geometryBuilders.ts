@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import {
   getOutfitAccentColor,
   getSkinToneHex,
@@ -35,8 +36,8 @@ function disposeObjectTreeLocal(root: THREE.Object3D): void {
 
 /**
  * 角に適度な丸み（面取り）を持つ軽量ソフトローポリ直方体ジオメトリ。
- * - 中心原点 (0,0,0) 揃え
- * - 薄い板でも反転しないようベベル半径を自動クランプ
+ * - RoundedBoxGeometry を使用して常に外向き解析法線＆正常UVを保証（黒い折れ・法線不整合を根絶）
+ * - 薄い板（r < 0.002）は BoxGeometry を返して退化三角形を完全防止
  */
 export function createSoftBoxGeometry(
   w: number,
@@ -44,37 +45,60 @@ export function createSoftBoxGeometry(
   d: number,
   radius = 0.018
 ): THREE.BufferGeometry {
-  const safeW = Math.max(0.01, w);
-  const safeH = Math.max(0.01, h);
-  const safeD = Math.max(0.01, d);
-  const bevel = Math.min(radius, safeW * 0.22, safeH * 0.22, safeD * 0.22);
-  const innerW = Math.max(0.002, safeW - bevel * 2);
-  const innerH = Math.max(0.002, safeH - bevel * 2);
-  const innerD = Math.max(0.002, safeD - bevel * 2);
-  const hw = innerW / 2;
-  const hh = innerH / 2;
-  const r = Math.min(bevel * 0.9, hw * 0.5, hh * 0.5);
+  const safeW = Math.max(0.006, w);
+  const safeH = Math.max(0.006, h);
+  const safeD = Math.max(0.006, d);
+  const maxR = Math.min(safeW, safeH, safeD) * 0.42;
+  const r = Math.min(radius, maxR);
+  if (r < 0.002) {
+    return new THREE.BoxGeometry(safeW, safeH, safeD);
+  }
+  return new RoundedBoxGeometry(safeW, safeH, safeD, 2, r);
+}
 
-  const shape = new THREE.Shape();
-  shape.moveTo(-hw + r, -hh);
-  shape.lineTo(hw - r, -hh);
-  shape.quadraticCurveTo(hw, -hh, hw, -hh + r);
-  shape.lineTo(hw, hh - r);
-  shape.quadraticCurveTo(hw, hh, hw - r, hh);
-  shape.lineTo(-hw + r, hh);
-  shape.quadraticCurveTo(-hw, hh, -hw, hh - r);
-  shape.lineTo(-hw, -hh + r);
-  shape.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+/**
+ * LatheGeometry による陶器マグカップ（高台・胴膨らみ・厚みのある口縁）
+ * - 原点 y = 0 が接地底面、高さ約 0.088m
+ */
+export function createLatheMugGeometry(scale = 1): THREE.LatheGeometry {
+  const s = Math.max(0.2, scale);
+  const pts = [
+    new THREE.Vector2(0.002 * s, 0),
+    new THREE.Vector2(0.028 * s, 0),
+    new THREE.Vector2(0.031 * s, 0.008 * s),
+    new THREE.Vector2(0.036 * s, 0.022 * s),
+    new THREE.Vector2(0.039 * s, 0.056 * s),
+    new THREE.Vector2(0.041 * s, 0.082 * s),
+    new THREE.Vector2(0.038 * s, 0.088 * s),
+    new THREE.Vector2(0.033 * s, 0.086 * s),
+    new THREE.Vector2(0.031 * s, 0.072 * s),
+    new THREE.Vector2(0.029 * s, 0.016 * s),
+    new THREE.Vector2(0.002 * s, 0.014 * s),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 14);
+  geo.computeVertexNormals();
+  return geo;
+}
 
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: innerD,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelSegments: 2,
-    curveSegments: 2,
-  });
-  geo.center();
+/**
+ * LatheGeometry による柔らかなリネン製テーパーシェード（建築照明）
+ * - 中心 y = 0、高さ約 0.29m
+ */
+export function createLatheLampShadeGeometry(): THREE.LatheGeometry {
+  const pts = [
+    new THREE.Vector2(0.228, -0.145),
+    new THREE.Vector2(0.220, -0.090),
+    new THREE.Vector2(0.198, 0.010),
+    new THREE.Vector2(0.175, 0.095),
+    new THREE.Vector2(0.160, 0.145),
+    new THREE.Vector2(0.152, 0.145),
+    new THREE.Vector2(0.167, 0.095),
+    new THREE.Vector2(0.190, 0.010),
+    new THREE.Vector2(0.212, -0.090),
+    new THREE.Vector2(0.220, -0.145),
+    new THREE.Vector2(0.228, -0.145),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 18);
   geo.computeVertexNormals();
   return geo;
 }
@@ -299,7 +323,7 @@ export function buildFloorLamp(
   group.add(neck);
 
   const shade = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.16, 0.225, 0.29, 12, 1, false),
+    createLatheLampShadeGeometry(),
     shadeMat
   );
   shade.position.y = 1.52;
@@ -307,14 +331,14 @@ export function buildFloorLamp(
   group.add(shade);
 
   const topRing = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.162, 0.166, 0.014, 12),
+    new THREE.CylinderGeometry(0.168, 0.172, 0.014, 12),
     accentMat
   );
   topRing.position.y = 1.665;
   group.add(topRing);
 
   const botRing = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.224, 0.228, 0.014, 12),
+    new THREE.CylinderGeometry(0.232, 0.236, 0.014, 12),
     accentMat
   );
   botRing.position.y = 1.375;
@@ -347,13 +371,13 @@ export function buildVoxelPlant(
   pot.receiveShadow = true;
   g.add(pot);
 
-  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.20, 0.055, 10), potMat);
-  rim.position.y = 0.30;
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(0.215, 0.205, 0.045, 10), potMat);
+  rim.position.y = 0.305;
   rim.castShadow = true;
   g.add(rim);
 
-  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.165, 0.024, 10), stemMat);
-  soil.position.y = 0.315;
+  const soil = new THREE.Mesh(new THREE.CylinderGeometry(0.172, 0.168, 0.018, 10), stemMat);
+  soil.position.y = 0.295;
   g.add(soil);
 
   const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.036, 0.42, 7), stemMat);
@@ -891,18 +915,18 @@ export function rebuildBookStack(
     if (!isPaperBundle) {
       const pageMat4 = new THREE.Matrix4();
       dummy.position.set(
-        pile.x + ox + Math.cos(rotY) * 0.01,
+        pile.x + ox + Math.cos(rotY) * 0.012,
         py,
-        pile.z + oz - Math.sin(rotY) * 0.01
+        pile.z + oz - Math.sin(rotY) * 0.012
       );
       dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(w - 0.016, h * 0.72, d - 0.02);
+      dummy.scale.set(w - 0.012, h * 0.72, d - 0.02);
       dummy.updateMatrix();
       pageMat4.copy(dummy.matrix);
       pageMatrices.push(pageMat4);
     }
 
-    pile.h += h;
+    pile.h += h + 0.002;
   }
 
   coversMesh.instanceMatrix.needsUpdate = true;
@@ -1491,16 +1515,17 @@ export function buildSelfCafeCounter(
   carafe.position.set(-0.02, height + 0.10, -0.26);
   group.add(carafe);
 
-  // 重ねたマグカップ＆トレー
+  // 重ねたマグカップ＆トレー（LatheGeometry陶器プロファイル）
   const tray = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.016, 0.36), accentMat);
   tray.position.set(-0.02, height + 0.008, 0.22);
   group.add(tray);
+  const mugGeo = createLatheMugGeometry(1.0);
   for (const [mz, my] of [
-    [0.14, height + 0.058],
-    [0.26, height + 0.058],
-    [0.20, height + 0.138],
+    [0.14, height + 0.016],
+    [0.26, height + 0.016],
+    [0.20, height + 0.104],
   ]) {
-    const mug = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.040, 0.082, 12), mugMat);
+    const mug = new THREE.Mesh(mugGeo, mugMat);
     mug.position.set(-0.02, my, mz);
     mug.castShadow = true;
     group.add(mug);
@@ -1511,8 +1536,9 @@ export function buildSelfCafeCounter(
   menuFrame.position.set(depthX / 2 - 0.015, 1.50, -0.02);
   group.add(menuFrame);
   const menuMat = registerMat(new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.9 }));
-  const menuFace = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.36, 0.56), menuMat);
-  menuFace.position.set(depthX / 2 - 0.018, 1.50, -0.02);
+  const menuFace = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.36), menuMat);
+  menuFace.rotation.y = -Math.PI / 2;
+  menuFace.position.set(depthX / 2 - 0.036, 1.50, -0.02);
   group.add(menuFace);
 
   const rail = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.022, widthZ - 0.14), accentMat);

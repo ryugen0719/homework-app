@@ -97,6 +97,174 @@ export function createBirchWoodTexture(): THREE.CanvasTexture {
 }
 
 /**
+ * ピロティ中庭用の明るい北欧バーチ・ウッドデッキ（すのこ板張り）テクスチャ
+ */
+export function createWoodDeckTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#E8D8BC';
+    ctx.fillRect(0, 0, 512, 512);
+
+    const slats = 16;
+    const slatH = 512 / slats;
+    for (let i = 0; i < slats; i += 1) {
+      const y = i * slatH;
+      const baseR = 226 + ((i * 7) % 14);
+      const baseG = 208 + ((i * 5) % 12);
+      const baseB = 180 + ((i * 11) % 10);
+      ctx.fillStyle = `rgb(${baseR}, ${baseG}, ${baseB})`;
+      ctx.fillRect(0, y, 512, slatH - 3);
+
+      // 繊細な木目ライン
+      for (let g = 0; g < 4; g += 1) {
+        const gy = y + 4 + g * ((slatH - 9) / 4);
+        ctx.strokeStyle = `rgba(120, 92, 62, ${(0.06 + ((g + i) % 3) * 0.025).toFixed(3)})`;
+        ctx.lineWidth = g === 1 ? 1.2 : 0.7;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        for (let x = 32; x <= 512; x += 32) {
+          ctx.lineTo(x, gy + Math.sin(x * 0.014 + i * 1.4 + g) * 1.1);
+        }
+        ctx.stroke();
+      }
+
+      // 目地（ダークトープのすのこ溝）
+      ctx.fillStyle = 'rgba(90, 72, 54, 0.34)';
+      ctx.fillRect(0, y + slatH - 3, 512, 3);
+
+      // 板の端ジョイント
+      const jointX = (((i * 137) + 84) % 412) + 48;
+      ctx.fillStyle = 'rgba(90, 72, 54, 0.22)';
+      ctx.fillRect(jointX, y, 2, slatH - 3);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * PBR木目バンプマップ（テーブル・デスク・階段・ベンチの自然な導管・板目凹凸）
+ */
+export function createWoodBumpTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+
+    const strips = 8;
+    const stripH = 256 / strips;
+    for (let i = 0; i < strips; i += 1) {
+      const y = i * stripH;
+      for (let g = 0; g < 6; g += 1) {
+        const gy = y + ((g + 0.5) / 6) * stripH;
+        const val = 112 + ((i * 11 + g * 19) % 38);
+        ctx.strokeStyle = `rgb(${val},${val},${val})`;
+        ctx.lineWidth = g % 2 === 0 ? 1.6 : 0.9;
+        ctx.beginPath();
+        ctx.moveTo(0, gy);
+        for (let x = 24; x <= 256; x += 24) {
+          ctx.lineTo(x, gy + Math.sin(x * 0.03 + i * 1.7 + g * 0.9) * 1.4);
+        }
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#4A4A4A';
+      ctx.fillRect(0, y + stripH - 1.5, 256, 1.5);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+/**
+ * PBR漆喰・コンクリート・石材バンプマップ（壁・台座・プランターのマット微細粒子感）
+ */
+export function createPlasterBumpTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 4200; i += 1) {
+      const x = rand() * 256;
+      const y = rand() * 256;
+      const sz = 1 + rand() * 2.4;
+      const v = Math.floor(104 + rand() * 52);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x, y, sz, sz);
+    }
+    // ごく淡いコテむらの大粒トーン
+    for (let i = 0; i < 45; i += 1) {
+      const x = rand() * 256;
+      const y = rand() * 256;
+      const r = 10 + rand() * 24;
+      const v = rand() > 0.5 ? 142 : 114;
+      ctx.fillStyle = `rgba(${v},${v},${v},0.16)`;
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+/**
+ * PBRファブリック（リネン・ブークレ織柄）バンプマップ（L字ソファ・クッション・ラグ）
+ */
+export function createFabricBumpTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#707070';
+    ctx.fillRect(0, 0, 128, 128);
+
+    for (let y = 0; y < 128; y += 4) {
+      for (let x = 0; x < 128; x += 4) {
+        const checker = ((x + y) / 4) % 2 === 0;
+        ctx.fillStyle = checker ? '#A6A6A6' : '#5E5E5E';
+        ctx.fillRect(x, y, 3, 2);
+        ctx.fillStyle = checker ? '#626262' : '#9C9C9C';
+        ctx.fillRect(x + 1, y + 2, 2, 2);
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(6, 6);
+  tex.colorSpace = THREE.NoColorSpace;
+  return tex;
+}
+
+/**
  * 柔らかな織柄のラグテクスチャ
  */
 export function createRugTexture(): THREE.CanvasTexture {

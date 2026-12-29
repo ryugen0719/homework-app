@@ -101,7 +101,7 @@ const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; shortLabel: str
   { id: 'table', label: '大机', shortLabel: '大机' },
   { id: 'lounge', label: 'ラウンジ', shortLabel: '休憩' },
   { id: 'window', label: '窓辺', shortLabel: '窓辺' },
-  { id: 'booths', label: 'ブース', shortLabel: 'ブース' },
+  { id: 'piloti', label: '中庭', shortLabel: '中庭' },
 ];
 
 const STORAGE_KEY_DOF = 'homework_study_room_dof';
