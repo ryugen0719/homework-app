@@ -20,6 +20,7 @@ import {
   buildPersonalRoomsAnnex,
   rebuildPersonalRoomCustomization,
   updatePersonalRoomEditMarkers,
+  updatePersonalRoomPopIns,
   STAIR_X,
   STAIR_Z_END,
   STAIR_Z_START,
@@ -86,6 +87,8 @@ import {
 
 export type EditorCameraAngle = 'front' | 'iso' | 'top';
 
+export type FpvAnchorId = 'here' | 'myroom' | 'table' | 'lounge' | 'courtyard';
+
 export type CameraPresetId =
   | 'overview'
   | 'personal'
@@ -122,6 +125,8 @@ interface StudyRoom3DProps {
   selectedEditSlot?: DeskSlotId | null;
   onSelectEditSlot?: (slot: DeskSlotId) => void;
   editorAngleCommand?: { seq: number; angle: EditorCameraAngle } | null;
+  firstPersonMode?: boolean;
+  fpvAnchorCommand?: { seq: number; anchor: FpvAnchorId } | null;
   onCameraStateChange?: (state: { isModified: boolean }) => void;
   weather?: StudyRoomWeatherData | null;
   boardSummary?: LibraryBulletinData;
@@ -583,6 +588,8 @@ export default function StudyRoom3D({
   selectedEditSlot = null,
   onSelectEditSlot,
   editorAngleCommand = null,
+  firstPersonMode = false,
+  fpvAnchorCommand = null,
   onCameraStateChange,
   weather = null,
   boardSummary,
@@ -631,6 +638,7 @@ export default function StudyRoom3D({
   const dofLiteRef = useRef<boolean>(dofLite);
   const pausedRef = useRef<boolean>(paused);
   const customizingDeskRef = useRef<boolean>(customizingDesk);
+  const firstPersonModeRef = useRef<boolean>(firstPersonMode);
   const selectedEditSlotRef = useRef<DeskSlotId | null>(selectedEditSlot);
   const onSelectEditSlotRef = useRef(onSelectEditSlot);
   const onCameraStateChangeRef = useRef(onCameraStateChange);
@@ -656,6 +664,21 @@ export default function StudyRoom3D({
     customizingDeskRef.current = customizingDesk;
     syncLoopRef.current?.();
   }, [customizingDesk]);
+
+  useEffect(() => {
+    firstPersonModeRef.current = firstPersonMode;
+    syncLoopRef.current?.();
+  }, [firstPersonMode]);
+
+  const fpvAnchorQueueRef = useRef<{ seq: number; anchor: FpvAnchorId } | null>(null);
+  const lastFpvAnchorSeqRef = useRef<number>(fpvAnchorCommand?.seq ?? 0);
+  useEffect(() => {
+    if (fpvAnchorCommand && fpvAnchorCommand.seq !== lastFpvAnchorSeqRef.current) {
+      lastFpvAnchorSeqRef.current = fpvAnchorCommand.seq;
+      fpvAnchorQueueRef.current = fpvAnchorCommand;
+      syncLoopRef.current?.();
+    }
+  }, [fpvAnchorCommand]);
 
   useEffect(() => {
     selectedEditSlotRef.current = selectedEditSlot;
@@ -917,7 +940,10 @@ export default function StudyRoom3D({
     const { mainBounds, table, lounge } = layout;
     const { minX: mainMinX, maxX: mainMaxX, minZ: mainMinZ, maxZ: mainMaxZ } = mainBounds;
     const CAMERA_FOV = 30;
-    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, 0.2, 200);
+    const FPV_FOV = 62;
+    const ORBIT_NEAR = 0.2;
+    const FPV_NEAR = 0.08;
+    const camera = new THREE.PerspectiveCamera(CAMERA_FOV, 1, ORBIT_NEAR, 200);
 
     // 3点ライティング（環境光は澄んだ陰影を保ち、夜は多灯ウォーム照明で明るく演出）
     const hemiLight = new THREE.HemisphereLight(
@@ -3246,6 +3272,7 @@ export default function StudyRoom3D({
     let targetZoom = 1.0;
     let isFollowingStudent = false;
     let wasCustomizingDesk = customizingDeskRef.current;
+    let wasFirstPerson = firstPersonModeRef.current;
     let lastFocusedPersonalRoomId: string | null = null;
     let lastCameraModified = false;
     let savedCameraBeforeEdit: {
@@ -3254,6 +3281,19 @@ export default function StudyRoom3D({
       zoom: number;
       pan: THREE.Vector3;
     } | null = null;
+    let savedCameraBeforeFpv: {
+      azimuth: number;
+      elevation: number;
+      zoom: number;
+      pan: THREE.Vector3;
+    } | null = null;
+    const fpPos = new THREE.Vector3(0, FLOOR_2_Y + 1.25, 0);
+    let fpFloorY = FLOOR_2_Y;
+    let fpYaw = 0;
+    let fpPitch = -0.10;
+    let dragStartFpYaw = 0;
+    let dragStartFpPitch = 0;
+    const fpLookTarget = new THREE.Vector3();
 
     let baseFrustumHalfH = 4.2;
     let baseCamDist = 14;
@@ -3462,38 +3502,79 @@ export default function StudyRoom3D({
       if (!myRoom) return;
       const deskCenter = myRoom.deskCenterWorld ?? myRoom.worldCenter;
       const isDesktop = currentWidth >= 768;
-      let az = 0.14;
-      let el = 0.42;
-      let targetHalfH = 2.95;
-      let zm = 3.15;
+      let az = 0.08;
+      let el = 0.34;
+      let targetHalfH = isDesktop ? 1.62 : 2.20;
       if (angle === 'iso') {
-        // 左斜め前（Room 1 の右仕切り壁で右奥・右手前が隠れないように）
-        az = -0.38;
-        el = 0.48;
-        targetHalfH = 3.15;
-        zm = 2.9;
+        // 穏やかで遮蔽物のない3D斜め角度（左右の壁でスロットが隠れない）
+        az = 0.26;
+        el = 0.40;
+        targetHalfH = isDesktop ? 1.74 : 2.32;
       } else if (angle === 'top') {
         az = 0.04;
         el = 1.02;
-        targetHalfH = 3.05;
-        zm = 3.0;
+        targetHalfH = isDesktop ? 1.58 : 2.15;
       }
-      if (!isDesktop) {
-        zm = clamp(baseFrustumHalfH / targetHalfH, 2.4, MAX_ZOOM);
-      }
+      const zm = clamp(baseFrustumHalfH / targetHalfH, MIN_ZOOM, MAX_ZOOM);
       targetAzimuth = az;
       targetElevation = el;
-      targetZoom = clamp(zm, MIN_ZOOM, MAX_ZOOM);
+      targetZoom = zm;
       const visibleHalfH = baseFrustumHalfH / targetZoom;
-      const tx = deskCenter.x + (isDesktop ? 0.34 * Math.cos(az) : 0);
-      const ty = deskCenter.y + (isDesktop ? 0 : -visibleHalfH * 0.42);
-      const tz = deskCenter.z + (isDesktop ? -0.34 * Math.sin(az) : 0);
+      const rightOffset = isDesktop ? visibleHalfH * 0.32 : 0;
+      const tx = deskCenter.x + rightOffset * Math.cos(az);
+      const ty = deskCenter.y + (isDesktop ? 0 : -visibleHalfH * 0.40);
+      const tz = deskCenter.z - rightOffset * Math.sin(az);
       targetPanOffset.set(
         clamp(tx - baseTarget.x, -maxPanX, maxPanX),
         clamp(ty - baseTarget.y, MIN_PAN_Y, MAX_PAN_Y),
         clamp(tz - baseTarget.z, -maxPanZ, maxPanZ)
       );
     };
+
+    const applyFpvAnchor = (anchor: FpvAnchorId) => {
+      let resolved: Exclude<FpvAnchorId, 'here'> = anchor === 'here' ? 'myroom' : anchor;
+      if (anchor === 'here') {
+        const me = membersRef.current.find((m) => m.isMe);
+        if (me && me.status !== 'idle') {
+          if (me.studySpot === 'communal') resolved = 'table';
+          else if (me.studySpot === 'lounge') resolved = 'lounge';
+          else if (me.studySpot === 'courtyard') resolved = 'courtyard';
+          else resolved = 'myroom';
+        }
+      }
+      if (resolved === 'myroom') {
+        const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
+        if (myRoom) {
+          fpPos.set(myRoom.seatWorldPos.x, FLOOR_2_Y + 1.25, myRoom.seatWorldPos.z + 0.35);
+          fpFloorY = FLOOR_2_Y;
+          fpYaw = 0;
+          fpPitch = -0.10;
+        }
+      } else if (resolved === 'table') {
+        fpPos.set(table.centerX, 1.28, table.centerZ + 1.65);
+        fpFloorY = 0;
+        fpYaw = 0.25;
+        fpPitch = -0.16;
+      } else if (resolved === 'lounge') {
+        fpPos.set(lounge.centerX + 0.4, 1.15, lounge.centerZ + 0.5);
+        fpFloorY = 0;
+        fpYaw = 0.45;
+        fpPitch = -0.06;
+      } else if (resolved === 'courtyard') {
+        fpPos.set(
+          personalAnnex.pilotiCenter.x,
+          personalAnnex.courtyardDeckY + 1.38,
+          personalAnnex.pilotiCenter.z + 0.6
+        );
+        fpFloorY = personalAnnex.courtyardDeckY;
+        fpYaw = 0.32;
+        fpPitch = -0.08;
+      }
+    };
+
+    if (firstPersonModeRef.current) {
+      applyFpvAnchor(fpvAnchorQueueRef.current?.anchor ?? 'here');
+    }
 
     const applyPanDelta = (screenDx: number, screenDy: number, baseX: number, baseZ: number) => {
       releaseStudentFollow();
@@ -3552,6 +3633,8 @@ export default function StudyRoom3D({
         dragStartY = e.clientY;
         dragStartAz = targetAzimuth;
         dragStartEl = targetElevation;
+        dragStartFpYaw = fpYaw;
+        dragStartFpPitch = fpPitch;
         dragStartPanX = targetPanOffset.x;
         dragStartPanZ = targetPanOffset.z;
         dragMode =
@@ -3756,7 +3839,10 @@ export default function StudyRoom3D({
           }
 
           hoveredEditSlot = null;
-          const allowMat = currentZoom >= 1.35 || Boolean(focusedPersonalRoomIdRef.current);
+          const allowMat =
+            firstPersonModeRef.current ||
+            currentZoom >= 1.35 ||
+            Boolean(focusedPersonalRoomIdRef.current);
           const itemHit = pickDeskItemData(getAllPersonalItemHitboxes(), allowMat);
           if (itemHit) {
             hoveredSpot = null;
@@ -3800,7 +3886,11 @@ export default function StudyRoom3D({
         const dy = e.clientY - dragStartY;
         const tapSlop = e.pointerType === 'touch' ? 10 : 6;
         if (Math.hypot(dx, dy) > tapSlop) pointerDownMoved = true;
-        if (dragMode === 'pan') {
+        if (firstPersonModeRef.current) {
+          const lookSpeed = e.pointerType === 'touch' ? 0.0062 : 0.0052;
+          fpYaw = dragStartFpYaw - dx * lookSpeed;
+          fpPitch = clamp(dragStartFpPitch - dy * lookSpeed * 0.85, -0.95, 0.90);
+        } else if (dragMode === 'pan') {
           applyPanDelta(dx, dy, dragStartPanX, dragStartPanZ);
         } else {
           const orbitSpeed = e.pointerType === 'touch' ? 0.008 : 0.007;
@@ -3927,6 +4017,10 @@ export default function StudyRoom3D({
 
     const onWheel = (e: WheelEvent) => {
       if (isModalOpen()) return;
+      if (firstPersonModeRef.current) {
+        e.preventDefault();
+        return;
+      }
       e.preventDefault();
       // deltaMode (0: pixel, 1: line, 2: page) を正規化してマウス・トラックパッド間でズーム感を統一
       const modeScale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
@@ -3953,6 +4047,7 @@ export default function StudyRoom3D({
         pressedKeys.add(k);
         return;
       }
+      if (firstPersonModeRef.current) return;
       if (k === 'r' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         resetCameraView();
       } else if ((k === '+' || k === '=') && !e.ctrlKey && !e.metaKey) {
@@ -4222,6 +4317,49 @@ export default function StudyRoom3D({
         }
       }
 
+      const isFpvNow = firstPersonModeRef.current;
+      if (isFpvNow !== wasFirstPerson) {
+        wasFirstPerson = isFpvNow;
+        if (isFpvNow) {
+          savedCameraBeforeFpv = {
+            azimuth: targetAzimuth,
+            elevation: targetElevation,
+            zoom: targetZoom,
+            pan: targetPanOffset.clone(),
+          };
+          isFollowingStudent = false;
+          const pendingAnchor = fpvAnchorQueueRef.current;
+          fpvAnchorQueueRef.current = null;
+          applyFpvAnchor(pendingAnchor?.anchor ?? 'here');
+        } else {
+          hideHoverTooltip();
+          if (savedCameraBeforeFpv) {
+            targetAzimuth = savedCameraBeforeFpv.azimuth;
+            targetElevation = savedCameraBeforeFpv.elevation;
+            targetZoom = clamp(savedCameraBeforeFpv.zoom, MIN_ZOOM, MAX_ZOOM);
+            targetPanOffset.copy(savedCameraBeforeFpv.pan);
+            savedCameraBeforeFpv = null;
+          }
+        }
+      }
+
+      if (fpvAnchorQueueRef.current) {
+        const anchorCmd = fpvAnchorQueueRef.current;
+        fpvAnchorQueueRef.current = null;
+        if (isFpvNow) {
+          applyFpvAnchor(anchorCmd.anchor);
+        }
+      }
+
+      const targetFov = isFpvNow ? FPV_FOV : CAMERA_FOV;
+      const targetNear = isFpvNow ? FPV_NEAR : ORBIT_NEAR;
+      const fovDiff = targetFov - camera.fov;
+      if (Math.abs(fovDiff) > 0.02 || camera.near !== targetNear) {
+        camera.fov = Math.abs(fovDiff) <= 0.02 ? targetFov : camera.fov + fovDiff * (1 - Math.exp(-8 * dt));
+        camera.near = targetNear;
+        camera.updateProjectionMatrix();
+      }
+
       // 入室アニメーション
       let enterZoomBoost = 0;
       let enterLookBlend = 0;
@@ -4262,23 +4400,58 @@ export default function StudyRoom3D({
         if (pressedKeys.has('w') || pressedKeys.has('arrowup')) kz += 1;
         if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) kz -= 1;
         if (kx !== 0 || kz !== 0) {
-          releaseStudentFollow();
-          const moveSpeed = (4.2 / Math.max(0.75, currentZoom)) * dt;
-          const rightX = Math.cos(azimuth);
-          const rightZ = -Math.sin(azimuth);
-          const forwardX = -Math.sin(azimuth);
-          const forwardZ = -Math.cos(azimuth);
-          targetPanOffset.x = clamp(
-            targetPanOffset.x + (kx * rightX + kz * forwardX) * moveSpeed,
-            -maxPanX,
-            maxPanX
-          );
-          targetPanOffset.y = clamp(targetPanOffset.y, MIN_PAN_Y, MAX_PAN_Y);
-          targetPanOffset.z = clamp(
-            targetPanOffset.z + (kx * rightZ + kz * forwardZ) * moveSpeed,
-            -maxPanZ,
-            maxPanZ
-          );
+          if (isFpvNow) {
+            const len = Math.hypot(kx, kz) || 1;
+            const nx = kx / len;
+            const nz = kz / len;
+            const walkSpeed = 2.4 * dt;
+            const fwdX = -Math.sin(fpYaw);
+            const fwdZ = -Math.cos(fpYaw);
+            const rightX = Math.cos(fpYaw);
+            const rightZ = -Math.sin(fpYaw);
+            fpPos.x = clamp(
+              fpPos.x + (nx * rightX + nz * fwdX) * walkSpeed,
+              mainMinX + 0.45,
+              wingMaxX - 0.45
+            );
+            fpPos.z = clamp(
+              fpPos.z + (nx * rightZ + nz * fwdZ) * walkSpeed,
+              wingMinZ + 0.45,
+              mainMaxZ - 0.45
+            );
+            if (
+              Math.abs(fpPos.x - STAIR_X) < 0.72 &&
+              fpPos.z >= STAIR_Z_END - 0.3 &&
+              fpPos.z <= STAIR_Z_START + 0.3
+            ) {
+              const stairT = clamp(
+                (STAIR_Z_START - fpPos.z) / Math.max(0.1, STAIR_Z_START - STAIR_Z_END),
+                0,
+                1
+              );
+              const targetFloorY = stairT * FLOOR_2_Y;
+              fpFloorY += (targetFloorY - fpFloorY) * (1 - Math.exp(-10 * dt));
+              fpPos.y = fpFloorY + 1.48;
+            }
+          } else {
+            releaseStudentFollow();
+            const moveSpeed = (4.2 / Math.max(0.75, currentZoom)) * dt;
+            const rightX = Math.cos(azimuth);
+            const rightZ = -Math.sin(azimuth);
+            const forwardX = -Math.sin(azimuth);
+            const forwardZ = -Math.cos(azimuth);
+            targetPanOffset.x = clamp(
+              targetPanOffset.x + (kx * rightX + kz * forwardX) * moveSpeed,
+              -maxPanX,
+              maxPanX
+            );
+            targetPanOffset.y = clamp(targetPanOffset.y, MIN_PAN_Y, MAX_PAN_Y);
+            targetPanOffset.z = clamp(
+              targetPanOffset.z + (kx * rightZ + kz * forwardZ) * moveSpeed,
+              -maxPanZ,
+              maxPanZ
+            );
+          }
         }
       }
 
@@ -4330,16 +4503,27 @@ export default function StudyRoom3D({
 
       const camDist = baseCamDist / currentZoom;
       const cosEl = Math.cos(elevation);
-      camera.position.set(
-        currentTarget.x + camDist * cosEl * Math.sin(azimuth),
-        currentTarget.y + camDist * Math.sin(elevation),
-        currentTarget.z + camDist * cosEl * Math.cos(azimuth)
-      );
-      camera.lookAt(currentTarget);
+      if (isFpvNow) {
+        const cosP = Math.cos(fpPitch);
+        camera.position.copy(fpPos);
+        fpLookTarget.set(
+          fpPos.x - Math.sin(fpYaw) * cosP,
+          fpPos.y + Math.sin(fpPitch),
+          fpPos.z - Math.cos(fpYaw) * cosP
+        );
+        camera.lookAt(fpLookTarget);
+      } else {
+        camera.position.set(
+          currentTarget.x + camDist * cosEl * Math.sin(azimuth),
+          currentTarget.y + camDist * Math.sin(elevation),
+          currentTarget.z + camDist * cosEl * Math.cos(azimuth)
+        );
+        camera.lookAt(currentTarget);
+      }
 
-      // 2面スマート・カットアウェイ透過（背面壁・左パノラマ壁の裏側へ回り込んだ時だけ自然フェード）
-      const backTargetOp = camera.position.z < mainMinZ + 0.35 ? 0.0 : 1.0;
-      const leftTargetOp = camera.position.x < mainMinX + 0.35 ? 0.0 : 1.0;
+      // 2面スマート・カットアウェイ透過（一人称モード時は全壁・窓・本棚を100%ソリッド維持）
+      const backTargetOp = isFpvNow ? 1.0 : camera.position.z < mainMinZ + 0.35 ? 0.0 : 1.0;
+      const leftTargetOp = isFpvNow ? 1.0 : camera.position.x < mainMinX + 0.35 ? 0.0 : 1.0;
       const wallFadeAlpha = 1 - Math.exp(-10.5 * dt);
       backWallOpacity += (backTargetOp - backWallOpacity) * wallFadeAlpha;
       leftWallOpacity += (leftTargetOp - leftWallOpacity) * wallFadeAlpha;
@@ -4871,7 +5055,8 @@ export default function StudyRoom3D({
         }
 
         const hideMyAvatarForEdit =
-          customizingDeskRef.current && d.isMe && d.currentZone === 'personal';
+          (customizingDeskRef.current && d.isMe && d.currentZone === 'personal') ||
+          (firstPersonModeRef.current && d.isMe);
         d.avatarGroup.visible = (isOccupied || d.leaving) && !hideMyAvatarForEdit;
         if (isOccupied || d.leaving) {
           const deskSeatPos = getDeskSeatWorldPos(d.seat);
@@ -5429,6 +5614,7 @@ export default function StudyRoom3D({
         if (!prefersReducedMotion && pr.animatedDecorNodes.length > 0) {
           updateDeskAnimatedNodes(pr.animatedDecorNodes, tSec + i * 0.65);
         }
+        updatePersonalRoomPopIns(pr, dt);
       }
       const myEditRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
       if (myEditRoom) {
@@ -5514,7 +5700,7 @@ export default function StudyRoom3D({
         const m = memberById.get(d.studentId);
         const isOccupied = m?.status === 'running' || m?.status === 'paused';
         if (!isOccupied) continue;
-        if (customizingDeskRef.current && d.isMe && d.currentZone === 'personal') {
+        if (customizingDeskRef.current || (firstPersonModeRef.current && d.isMe)) {
           if (d.lastOpacity !== '0') {
             d.lastOpacity = '0';
             el.style.opacity = '0';
@@ -5593,6 +5779,7 @@ export default function StudyRoom3D({
           Math.abs(targetAzimuth - azimuth) > 0.003 ||
           Math.abs(targetElevation - elevation) > 0.003 ||
           Math.abs(targetZoom - currentZoom) > 0.003 ||
+          Math.abs((firstPersonModeRef.current ? FPV_FOV : CAMERA_FOV) - camera.fov) > 0.05 ||
           targetPanOffset.distanceToSquared(panOffset) > 0.0001;
         if (!isInteracting && nowMs - lastRenderMs < 32) {
           rafId = window.requestAnimationFrame(tick);

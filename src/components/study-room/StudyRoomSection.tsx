@@ -17,6 +17,7 @@ import {
   CloudSnow,
   Coffee,
   Droplets,
+  Eye,
   Flag,
   Footprints,
   HelpCircle,
@@ -62,7 +63,7 @@ import {
   formatTimerClock,
   type LiveTimerState,
 } from '../../hooks/useLiveTimer';
-import type { CameraPresetId, EditorCameraAngle, ZoomCommand } from './StudyRoom3D';
+import type { CameraPresetId, EditorCameraAngle, FpvAnchorId, ZoomCommand } from './StudyRoom3D';
 import type { LibraryRaceBoardData } from './textures';
 import {
   computeBookStackCount,
@@ -370,6 +371,12 @@ function StudyRoomSection({
     angle: EditorCameraAngle;
   } | null>(null);
   const [activeEditorAngle, setActiveEditorAngle] = useState<EditorCameraAngle>('front');
+  const [firstPersonMode, setFirstPersonMode] = useState(false);
+  const [activeFpvAnchor, setActiveFpvAnchor] = useState<FpvAnchorId>('myroom');
+  const [fpvAnchorCommand, setFpvAnchorCommand] = useState<{
+    seq: number;
+    anchor: FpvAnchorId;
+  } | null>(null);
   const [cameraModified, setCameraModified] = useState(false);
   const [cameraHelpOpen, setCameraHelpOpen] = useState(false);
   const [entryNoteDraft, setEntryNoteDraft] = useState('');
@@ -393,12 +400,38 @@ function StudyRoomSection({
     setPrevCustomizingDesk(customizingDesk);
     if (customizingDesk) {
       setActiveEditorAngle('front');
+      setFirstPersonMode(false);
     }
   }
 
   const selectEditorAngle = (angle: EditorCameraAngle) => {
     setActiveEditorAngle(angle);
     setEditorAngleCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, angle }));
+  };
+
+  const enterFirstPerson = (anchor: FpvAnchorId = 'here') => {
+    setPresetMenuOpen(false);
+    setCameraHelpOpen(false);
+    setActivityOpen(false);
+    setTopMoreOpen(false);
+    setDockMoreOpen(false);
+    setMovePopoverOpen(false);
+    setStatusPopoverOpen(false);
+    setNotePopoverOpen(false);
+    setFocusedStudentId(null);
+    setFocusedPersonalRoomId(null);
+    setActiveFpvAnchor(anchor === 'here' ? 'myroom' : anchor);
+    setFirstPersonMode(true);
+    setFpvAnchorCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, anchor }));
+  };
+
+  const jumpFpvAnchor = (anchor: FpvAnchorId) => {
+    setActiveFpvAnchor(anchor);
+    setFpvAnchorCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, anchor }));
+  };
+
+  const exitFirstPerson = () => {
+    setFirstPersonMode(false);
   };
   const bubblePresets: Array<{ text: string; bg: string; border: string; textColor: string; tilt: string }> = [
     { text: '集中中', bg: '#FFF3B0', border: '#E8CC58', textColor: '#4A3908', tilt: '-1.2deg' },
@@ -431,6 +464,7 @@ function StudyRoomSection({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         setActivityOpen(false);
         setTopMoreOpen(false);
         setDockMoreOpen(false);
@@ -439,10 +473,10 @@ function StudyRoomSection({
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [activityOpen, topMoreOpen, dockMoreOpen, movePopoverOpen, statusPopoverOpen]);
 
@@ -458,15 +492,16 @@ function StudyRoomSection({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         setPresetMenuOpen(false);
         setCameraHelpOpen(false);
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [presetMenuOpen, cameraHelpOpen]);
 
@@ -479,16 +514,29 @@ function StudyRoomSection({
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation();
         setNotePopoverOpen(false);
       }
     };
     document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown, true);
     };
   }, [notePopoverOpen]);
+
+  useEffect(() => {
+    if (!firstPersonMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setFirstPersonMode(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [firstPersonMode]);
 
   // 没入モード：Fullscreen API / Escape / Wake Lock
   useEffect(() => {
@@ -909,6 +957,8 @@ function StudyRoomSection({
           selectedEditSlot={selectedEditSlot}
           onSelectEditSlot={onSelectEditSlot}
           editorAngleCommand={editorAngleCommand}
+          firstPersonMode={firstPersonMode}
+          fpvAnchorCommand={fpvAnchorCommand}
           onCameraStateChange={({ isModified }) => setCameraModified(isModified)}
           weather={isDemo ? null : weather}
           boardSummary={boardSummary}
@@ -939,7 +989,7 @@ function StudyRoomSection({
       )}
 
       {/* 上部フローティング HUD */}
-      {!customizingDesk && (
+      {!customizingDesk && !firstPersonMode && (
       <div
         className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 ${
           compact ? 'p-2' : 'p-3 sm:p-4'
@@ -1266,10 +1316,80 @@ function StudyRoomSection({
         </div>
       )}
 
+      {/* 一人称モード用ミニマルHUD */}
+      {effective3D && firstPersonMode && !customizingDesk && (
+        <>
+          <div className="pointer-events-none absolute inset-x-0 top-3 sm:top-4 z-30 flex justify-center px-3">
+            <div
+              className={`pointer-events-auto inline-flex flex-wrap items-center justify-center gap-1 rounded-full px-2 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}
+            >
+              <span className="inline-flex items-center gap-1 pl-1.5 pr-1 text-[11px] font-extrabold whitespace-nowrap">
+                <Eye size={12} className="text-sky-500 shrink-0" />
+                <span>一人称</span>
+              </span>
+              <div
+                role="group"
+                aria-label="一人称の視点スポット"
+                className={`inline-flex items-center gap-0.5 rounded-full p-0.5 ${
+                  isDark ? 'bg-white/10' : 'bg-slate-900/6'
+                }`}
+              >
+                {(
+                  [
+                    { id: 'myroom', label: '自室' },
+                    { id: 'table', label: '大机' },
+                    { id: 'lounge', label: '休憩' },
+                    { id: 'courtyard', label: '中庭' },
+                  ] as const
+                ).map((spot) => {
+                  const active = activeFpvAnchor === spot.id;
+                  return (
+                    <button
+                      key={spot.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => jumpFpvAnchor(spot.id)}
+                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-[#3E5870] text-white shadow-xs'
+                          : `${mutedTextClass} hover:bg-current/5`
+                      }`}
+                    >
+                      {spot.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <button
+                type="button"
+                onClick={exitFirstPerson}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900/80 dark:bg-white/18 text-white text-[11px] font-bold hover:opacity-90 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+              >
+                <X size={12} />
+                <span>俯瞰に戻る</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-20 flex justify-center px-3">
+            <p
+              className={`m-0 rounded-full px-3 py-1 text-[10.5px] font-semibold sm:backdrop-blur-md ${
+                isDark
+                  ? 'bg-[#1E293B]/72 text-slate-200'
+                  : 'bg-white/75 text-slate-700'
+              }`}
+            >
+              ドラッグで見回し · WASD / 矢印キーで歩行 · Escで終了
+            </p>
+          </div>
+        </>
+      )}
+
       {/* 個人ルーム棟閲覧時のメンバー切替ピル */}
       {effective3D &&
         !compact &&
         !customizingDesk &&
+        !firstPersonMode &&
         (CAMERA_PRESETS[activePresetIdx]?.id === 'personal' ||
           CAMERA_PRESETS[activePresetIdx]?.id === 'myroom' ||
           Boolean(focusedPersonalRoomId)) && (
@@ -1348,7 +1468,7 @@ function StudyRoomSection({
         )}
 
       {/* 席フォーカス時の詳細ガラスカード */}
-      {!customizingDesk && focusedMember && (() => {
+      {!customizingDesk && !firstPersonMode && focusedMember && (() => {
         const spotLabel = getStudySpotLabel(focusedMember.studySpot);
         const roomLv = focusedMember.deskConfig?.level ?? 1;
         const postItStyle = getStickyNotePalette(focusedMember.studentId);
@@ -1515,7 +1635,7 @@ function StudyRoomSection({
       })()}
 
       {/* 右中央：ズーム・視点コントロール（模様替え時はPCはドロワー左、モバイルは上側へシフト） */}
-      {effective3D && (
+      {effective3D && !firstPersonMode && (
         <div
           className={`absolute right-3 sm:right-4 z-20 flex flex-col transition-all duration-300 ${
             customizingDesk
@@ -1583,6 +1703,20 @@ function StudyRoomSection({
                     </button>
                   );
                 })}
+                <div className={`my-1 border-t ${isDark ? 'border-white/12' : 'border-slate-900/10'}`} />
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => enterFirstPerson('here')}
+                  className={`w-full inline-flex items-center gap-1.5 text-left px-2.5 py-1.5 rounded-xl text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                    isDark
+                      ? 'text-sky-200 hover:bg-white/12'
+                      : 'text-[#3E5870] hover:bg-slate-900/8'
+                  }`}
+                >
+                  <Eye size={12} className="shrink-0" />
+                  <span>一人称で見る</span>
+                </button>
               </div>
             )}
           </div>
@@ -1657,7 +1791,7 @@ function StudyRoomSection({
       {/* 左下の常時表示「最近の活動」カードは撤去し、左上ピルクリック時のドロップダウンへ集約 */}
 
       {/* 下部中央：スリム固定高の操作ドック ＋ 分離された付箋ポップオーバー（模様替え中は非表示） */}
-      {!customizingDesk && (
+      {!customizingDesk && !firstPersonMode && (
       <div
         className={`pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-20 flex justify-center px-3 transition-opacity duration-500 ${
           hudQuiet ? 'opacity-45 hover:opacity-100' : 'opacity-100'
