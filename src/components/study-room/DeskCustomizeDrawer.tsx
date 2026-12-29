@@ -146,7 +146,10 @@ export default function DeskCustomizeDrawer({
       DESK_ITEMS.some((item) => unlockedSet.has(item.id) && canPlaceItemInSlot(item, slot))
     );
     if (fallbackSlot && fallbackSlot !== selectedSlot) {
-      handleSelectSlot(fallbackSlot);
+      const timerId = window.setTimeout(() => {
+        handleSelectSlot(fallbackSlot);
+      }, 0);
+      return () => window.clearTimeout(timerId);
     }
   }, [open, progress, unlockedSet, selectedSlot, handleSelectSlot]);
 
