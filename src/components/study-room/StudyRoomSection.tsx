@@ -30,6 +30,7 @@ import {
   MoreHorizontal,
   Palette,
   RotateCcw,
+  Shirt,
   SlidersHorizontal,
   Sparkles,
   Sun,
@@ -38,6 +39,7 @@ import {
   Tag,
   Trees,
   Trophy,
+  Users,
   Utensils,
   X,
   ZoomIn,
@@ -213,6 +215,11 @@ interface StudyRoomSectionProps {
   pendingChestCount?: number;
   myRoomStatus?: DeskRoomStatus | null;
   onToggleCustomizeDesk?: () => void;
+  onOpenAvatarCustomize?: () => void;
+  onOpenGroupManage?: () => void;
+  rankingOptOut?: boolean;
+  onToggleRankingOptOut?: () => void;
+  togglingRankingOptOut?: boolean;
   onSetRoomStatus?: (status: { preset?: RoomStatusPresetId; text?: string } | null) => void;
   myTimer: LiveTimerState | null;
   myElapsedSec: number;
@@ -242,6 +249,11 @@ function StudyRoomSection({
   pendingChestCount = 0,
   myRoomStatus = null,
   onToggleCustomizeDesk,
+  onOpenAvatarCustomize,
+  onOpenGroupManage,
+  rankingOptOut = false,
+  onToggleRankingOptOut,
+  togglingRankingOptOut = false,
   onSetRoomStatus,
   myTimer,
   myElapsedSec,
@@ -1047,7 +1059,7 @@ function StudyRoomSection({
 
           {topMoreOpen && (
             <div
-              className={`absolute right-0 top-full mt-2 w-[200px] rounded-2xl p-2 space-y-1 sm:backdrop-blur-md z-30 ${surfaceClass}`}
+              className={`absolute right-0 top-full mt-2 w-[228px] rounded-2xl p-2 space-y-1 sm:backdrop-blur-md z-30 ${surfaceClass}`}
             >
               <div className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${isDark ? 'bg-white/8' : 'bg-slate-900/5'}`}>
                 <span className="inline-flex items-center gap-1.5">
@@ -1103,6 +1115,58 @@ function StudyRoomSection({
                   {immersiveMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
                   <span>{immersiveMode ? '没入モードを終了' : '全画面（没入）'}</span>
                 </button>
+              )}
+
+              {!isDemo && (onOpenAvatarCustomize || onOpenGroupManage || onToggleRankingOptOut) && (
+                <div className={`mt-1.5 space-y-1 border-t pt-1.5 ${isDark ? 'border-white/10' : 'border-slate-900/10'}`}>
+                  <p className={`m-0 px-2.5 py-0.5 text-[10px] font-bold ${mutedTextClass}`}>
+                    自習室設定
+                  </p>
+                  {onOpenAvatarCustomize && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreOpen(false);
+                        onOpenAvatarCustomize();
+                      }}
+                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                    >
+                      <Shirt size={13} />
+                      <span>キャラクター設定</span>
+                    </button>
+                  )}
+                  {onOpenGroupManage && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTopMoreOpen(false);
+                        onOpenGroupManage();
+                      }}
+                      className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                    >
+                      <Users size={13} />
+                      <span>メンバー・友達招待</span>
+                    </button>
+                  )}
+                  {onToggleRankingOptOut && (
+                    <button
+                      type="button"
+                      disabled={togglingRankingOptOut}
+                      onClick={() => {
+                        onToggleRankingOptOut();
+                      }}
+                      className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass}`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Trophy size={13} />
+                        <span>レース表示</span>
+                      </span>
+                      <span className={rankingOptOut ? mutedTextClass : 'text-emerald-500'}>
+                        {rankingOptOut ? '非表示' : '参加中'}
+                      </span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -1728,7 +1792,20 @@ function StudyRoomSection({
               aria-label="自習室ツール"
               className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 w-[min(calc(100vw-1.5rem),19rem)] rounded-2xl p-2.5 sm:backdrop-blur-md z-30 ${surfaceClass}`}
             >
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className={`grid gap-1.5 ${onOpenAvatarCustomize ? 'grid-cols-4' : 'grid-cols-3'}`}>
+                {onOpenAvatarCustomize && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDockMoreOpen(false);
+                      onOpenAvatarCustomize();
+                    }}
+                    className={`flex flex-col items-center justify-center gap-1 py-2.5 px-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                  >
+                    <Shirt size={15} />
+                    <span>キャラ</span>
+                  </button>
+                )}
                 {onToggleCustomizeDesk && (
                   <button
                     type="button"

@@ -1,18 +1,19 @@
 'use client';
 /* eslint-disable @next/next/no-img-element */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import dynamic from 'next/dynamic';
+import { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
 import {
   ArrowLeft,
   ArrowRightLeft,
+  AtSign,
   CheckCircle2,
-  ChevronDown,
   Eye,
   EyeOff,
   LoaderCircle,
   Mail,
   Moon,
+  QrCode,
   RefreshCw,
   Sun,
   Users,
@@ -28,19 +29,8 @@ import {
   signInWithGoogle,
   signUpWithEmail,
 } from '../lib/firebase-client';
+import { APP_VERSION } from '../lib/release-notes';
 import QrCodeSvg from '../components/QrCodeSvg';
-import StudyRoomLoader from '../components/study-room/StudyRoomLoader';
-import type { StudyRoomMember } from '../components/study-room/types';
-
-const StudyRoom3D = dynamic(() => import('../components/study-room/StudyRoom3D'), {
-  ssr: false,
-  loading: () => (
-    <StudyRoomLoader
-      variant="preview"
-      label="3D自習室を読み込んでいます"
-    />
-  ),
-});
 
 export interface InvitePreview {
   valid: boolean;
@@ -98,122 +88,13 @@ interface DeviceChallenge {
   deviceLabel: string;
 }
 
-const INVITE_SESSION_KEY = 'homework_pending_invite_code';
+type AuthScreen = 'main' | 'signup' | 'id' | 'device' | 'verify' | 'reset';
 
-const PREVIEW_MEMBERS: StudyRoomMember[] = [
-  {
-    studentId: 'preview-aoi',
-    displayName: 'あおい',
-    color: '#0F6F65',
-    icon: 'book',
-    isMe: false,
-    status: 'running',
-    studySpot: 'communal',
-    liveElapsedSec: 2520,
-    studyNote: '数学',
-    studyMinutes: 215,
-    studyPoints: 235,
-    rank: 1,
-    isTied: false,
-    hasScore: true,
-    goalReached: true,
-    avatarConfig: {
-      hairStyle: 1,
-      hairColor: '#3E3028',
-      outfitStyle: 1,
-      outfitColor: '#2563EB',
-      skinTone: 'light',
-      glasses: false,
-    },
-    deskConfig: {
-      level: 4,
-      totalMinutes: 640,
-      equipped: {
-        mat: 'sp_mat_starry',
-        lamp: 'ma_lamp_drafter',
-        leftProp: 'jp_left_fountain_pen',
-        rightProp: 'ma_right_calc',
-        symbol: 'sp_armillary',
-      },
-    },
-  },
-  {
-    studentId: 'preview-haru',
-    displayName: 'はる',
-    color: '#2563EB',
-    icon: 'star',
-    isMe: false,
-    status: 'running',
-    studySpot: 'personal',
-    liveElapsedSec: 1860,
-    studyNote: '英語',
-    studyMinutes: 170,
-    studyPoints: 185,
-    rank: 2,
-    isTied: false,
-    hasScore: true,
-    goalReached: true,
-    avatarConfig: {
-      hairStyle: 0,
-      hairColor: '#2A303C',
-      outfitStyle: 0,
-      outfitColor: '#059669',
-      skinTone: 'medium',
-      glasses: true,
-    },
-    deskConfig: {
-      level: 3,
-      totalMinutes: 360,
-      equipped: {
-        mat: 'en_mat_parchment',
-        lamp: 'en_lamp_bankers',
-        leftProp: 'en_left_dictionary',
-        rightProp: 'en_rare_owl',
-        symbol: 'jp_sym_sakura_bonsai',
-      },
-    },
-  },
-  {
-    studentId: 'preview-minato',
-    displayName: 'みなと',
-    color: '#D97706',
-    icon: 'sparkles',
-    isMe: false,
-    status: 'paused',
-    studySpot: 'courtyard',
-    liveElapsedSec: 940,
-    studyNote: '休憩中',
-    studyMinutes: 120,
-    studyPoints: 132,
-    rank: 3,
-    isTied: false,
-    hasScore: true,
-    goalReached: false,
-    avatarConfig: {
-      hairStyle: 2,
-      hairColor: '#4A3728',
-      outfitStyle: 0,
-      outfitColor: '#D97706',
-      skinTone: 'light',
-      glasses: false,
-    },
-    deskConfig: {
-      level: 2,
-      totalMinutes: 180,
-      equipped: {
-        mat: 'sc_mat_grid',
-        lamp: 'ma_lamp_drafter',
-        leftProp: 'sc_left_notebook',
-        rightProp: null,
-        symbol: null,
-      },
-    },
-  },
-];
+const INVITE_SESSION_KEY = 'homework_pending_invite_code';
 
 function GoogleMark() {
   return (
-    <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
       <path
         fill="#4285F4"
         d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
@@ -242,10 +123,7 @@ function formatCountdown(expiresAt: string, nowMs: number): string {
 }
 
 export default function LoginView({ inviteCode, invitePreview, onAuthenticated }: LoginViewProps) {
-  const [methodTab, setMethodTab] = useState<'email' | 'id' | 'device'>('email');
-  const [emailMode, setEmailMode] = useState<'login' | 'signup'>('login');
-  const [view, setView] = useState<'form' | 'verify' | 'reset'>('form');
-
+  const [screen, setScreen] = useState<AuthScreen>('main');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loginId, setLoginId] = useState('');
@@ -254,7 +132,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
 
   const [verifyTargetEmail, setVerifyTargetEmail] = useState('');
   const [resetSent, setResetSent] = useState(false);
-  const [legacyOpen, setLegacyOpen] = useState(false);
+  const [showLegacyHint, setShowLegacyHint] = useState(false);
 
   const [deviceChallenge, setDeviceChallenge] = useState<DeviceChallenge | null>(null);
   const [deviceLoading, setDeviceLoading] = useState(false);
@@ -265,15 +143,9 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [webglFailed, setWebglFailed] = useState(false);
   const [isDark, setIsDark] = useState(false);
-  const [zoomCommand] = useState<{ seq: number; action: 'in' | 'out' | 'reset' | 'preset' }>({
-    seq: 0,
-    action: 'reset',
-  });
 
   const firebaseReady = isFirebaseClientConfigured();
-  const effectiveMembers = useMemo(() => PREVIEW_MEMBERS, []);
 
   useEffect(() => {
     const syncTheme = () => {
@@ -296,6 +168,13 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
     setIsDark(next === 'dark');
   }
 
+  function goTo(next: AuthScreen) {
+    setScreen(next);
+    setError('');
+    setNotice('');
+    if (next !== 'reset') setResetSent(false);
+  }
+
   const exchangeTokenForSession = useCallback(
     async (idToken: string, pendingInvite?: string) => {
       const code = pendingInvite || inviteCode || '';
@@ -311,7 +190,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
       if (!res.ok) {
         if (data.code === 'EMAIL_NOT_VERIFIED') {
           setVerifyTargetEmail(email.trim());
-          setView('verify');
+          setScreen('verify');
           return;
         }
         throw new Error(data.error || 'ログイン処理に失敗しました。');
@@ -347,7 +226,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
         }
       })
       .catch(() => {
-        // ignore redirect read error on fresh load
+        // ignore
       });
     return () => {
       active = false;
@@ -366,7 +245,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
       });
       const data = (await res.json().catch(() => ({}))) as Partial<DeviceChallenge> & { error?: string };
       if (!res.ok || !data.requestId || !data.code || !data.secret || !data.expiresAt) {
-        setError(data.error || 'ログインコードを発行できませんでした。');
+        setError(data.error || 'コードを発行できませんでした。');
         return;
       }
       setDeviceChallenge({
@@ -383,26 +262,19 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
     }
   }, []);
 
-  // Automatically create code when switching to device tab
   useEffect(() => {
-    if (methodTab === 'device' && !deviceChallenge && !deviceLoading && !deviceExpired) {
-      const t = window.setTimeout(() => {
-        void createDeviceChallenge();
-      }, 0);
+    if (screen === 'device' && !deviceChallenge && !deviceLoading && !deviceExpired) {
+      const t = window.setTimeout(() => void createDeviceChallenge(), 0);
       return () => window.clearTimeout(t);
     }
     return undefined;
-  }, [methodTab, deviceChallenge, deviceLoading, deviceExpired, createDeviceChallenge]);
+  }, [screen, deviceChallenge, deviceLoading, deviceExpired, createDeviceChallenge]);
 
-  // Countdown tick + poll for device approval
   useEffect(() => {
-    if (methodTab !== 'device' || !deviceChallenge) return;
+    if (screen !== 'device' || !deviceChallenge) return;
     let active = true;
 
-    const tickId = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-
+    const tickId = window.setInterval(() => setNowMs(Date.now()), 1000);
     const pollId = window.setInterval(() => {
       fetch('/api/auth/device-login', {
         method: 'POST',
@@ -431,7 +303,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
       window.clearInterval(tickId);
       window.clearInterval(pollId);
     };
-  }, [methodTab, deviceChallenge, onAuthenticated]);
+  }, [screen, deviceChallenge, onAuthenticated]);
 
   async function handleGoogleLogin() {
     setError('');
@@ -464,21 +336,21 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
       setError('メールアドレスとパスワードを入力してください。');
       return;
     }
-    if (emailMode === 'signup' && password.length < 6) {
+    if (screen === 'signup' && password.length < 6) {
       setError('パスワードは6文字以上で入力してください。');
       return;
     }
     setLoading(true);
     try {
-      if (emailMode === 'signup') {
+      if (screen === 'signup') {
         const created = await signUpWithEmail(trimmedEmail, password);
         setVerifyTargetEmail(created.email);
-        setView('verify');
+        setScreen('verify');
       } else {
         const signed = await signInWithEmail(trimmedEmail, password);
         if (signed.needsEmailVerification) {
           setVerifyTargetEmail(signed.email);
-          setView('verify');
+          setScreen('verify');
           return;
         }
         await exchangeTokenForSession(signed.idToken);
@@ -503,14 +375,9 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
       const res = await fetch('/api/auth/login-id', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          loginId: loginId.trim(),
-          password: idPassword,
-        }),
+        body: JSON.stringify({ loginId: loginId.trim(), password: idPassword }),
       });
-      const data = (await res.json().catch(() => ({}))) as SessionPayloadResponse & {
-        error?: string;
-      };
+      const data = (await res.json().catch(() => ({}))) as SessionPayloadResponse & { error?: string };
       if (!res.ok) {
         setError(data.error || 'IDまたはパスワードが正しくありません。');
         return;
@@ -530,7 +397,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
     try {
       const token = await checkEmailVerifiedAndGetToken();
       if (!token) {
-        setError('まだメール認証が完了していません。届いたメールのリンクをクリックしてからもう一度お試しください。');
+        setError('まだ認証が完了していません。メール内のリンクをクリックしてから再度お試しください。');
         return;
       }
       await exchangeTokenForSession(token);
@@ -547,7 +414,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
     setLoading(true);
     try {
       await resendVerificationEmail();
-      setNotice('確認メールを再送しました。受信トレイや迷惑メールフォルダをご確認ください。');
+      setNotice('確認メールを再送しました。');
     } catch (err) {
       setError(mapFirebaseAuthError(err));
     } finally {
@@ -584,286 +451,113 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
     : '';
 
   return (
-    <div className="min-h-screen bg-canvas text-ink">
-      {/* Apple HIG Liquid Glass top navigation bar */}
-      <header className="glass-bar sticky top-0 z-30 w-full">
-        <div className="mx-auto flex h-14 w-full max-w-[1200px] items-center justify-between px-4 sm:px-6">
-          <div className="flex items-center gap-2.5 select-none">
-            <span className="grid size-8 shrink-0 place-items-center rounded-[10px] border border-black/[0.06] bg-white shadow-[0_1px_4px_rgba(15,23,42,0.08)] dark:border-white/15">
-              <img src="/logo.png" alt="" width={22} height={22} className="object-contain" />
-            </span>
-            <span className="text-[16px] font-extrabold tracking-[-0.02em] text-ink">
-              宿題ノート
-            </span>
-          </div>
+    <div className="relative flex min-h-screen flex-col bg-canvas text-ink">
+      {/* Minimal corner theme toggle */}
+      <button
+        type="button"
+        onClick={toggleTheme}
+        aria-label={isDark ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
+        className="fixed right-4 top-4 z-20 grid size-9 place-items-center rounded-full text-muted transition hover:bg-card-subtle hover:text-ink cursor-pointer"
+      >
+        {isDark ? <Sun size={17} /> : <Moon size={17} />}
+      </button>
 
-          <button
-            type="button"
-            onClick={toggleTheme}
-            aria-label={isDark ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
-            className="grid size-9 place-items-center rounded-xl text-muted transition hover:bg-card-subtle hover:text-ink cursor-pointer"
-          >
-            {isDark ? <Sun size={16} /> : <Moon size={16} />}
-          </button>
-        </div>
-      </header>
-
-      <main className="mx-auto grid w-full max-w-[1200px] items-center gap-7 px-4 py-7 sm:px-6 lg:min-h-[calc(100vh-56px)] lg:grid-cols-[1.2fr_420px] lg:gap-10 lg:py-8">
-        {/* Left: Calm editorial headline + large clean 3D Study Room preview */}
-        <section className="flex flex-col gap-5">
-          <div className="max-w-xl">
-            <h1 className="m-0 text-[26px] font-extrabold leading-[1.22] tracking-[-0.025em] text-ink sm:text-[34px]">
-              友達と集まる、自分だけの3D自習室
+      {/* Centered major-service sign-in layout */}
+      <main className="flex flex-1 flex-col items-center justify-center px-4 py-12">
+        <div className="w-full max-w-[400px]">
+          {/* Brand icon & clear title */}
+          <div className="mb-7 flex flex-col items-center text-center">
+            <span className="mb-4 grid size-14 place-items-center rounded-[16px] border border-black/[0.06] bg-white shadow-[0_4px_16px_rgba(15,23,42,0.08)] dark:border-white/15">
+              <img src="/logo.png" alt="宿題ノート" width={36} height={36} className="object-contain" />
+            </span>
+            <h1 className="m-0 text-[22px] font-bold tracking-[-0.02em] text-ink sm:text-[24px]">
+              {screen === 'signup'
+                ? 'アカウントを作成'
+                : screen === 'id'
+                  ? 'ユーザーIDでログイン'
+                  : screen === 'device'
+                    ? '別の端末からログイン'
+                    : screen === 'verify'
+                      ? 'メールを確認してください'
+                      : screen === 'reset'
+                        ? 'パスワードを再設定'
+                        : '宿題ノートにログイン'}
             </h1>
-            <p className="m-0 mt-2.5 text-sm leading-relaxed text-muted sm:text-[15px]">
-              勉強するほど2Fの個室が少しずつ育つ。招待リンクをシェアすれば、最大4人まで同じ空間に集まれます。
-            </p>
-          </div>
-
-          <div className="relative h-[290px] w-full overflow-hidden rounded-[24px] border border-line bg-[#E9EFF4] shadow-[0_18px_46px_-28px_rgba(15,23,42,0.28)] dark:bg-[#141C27] sm:h-[390px] lg:h-[470px]">
-            {!webglFailed ? (
-              <StudyRoom3D
-                members={effectiveMembers}
-                timeMode={isDark ? 'evening' : 'day'}
-                autoRotate
-                enterTrigger={0}
-                focusedStudentId={null}
-                onSelectStudent={() => undefined}
-                zoomCommand={zoomCommand}
-                canControl={false}
-                onWebGLUnsupported={() => setWebglFailed(true)}
-              />
-            ) : (
-              <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted">
-                <Users size={28} className="text-primary" />
-                <p className="m-0">最大4人で集まる 3D 自習室</p>
-              </div>
+            {screen === 'main' && (
+              <p className="m-0 mt-1.5 text-sm text-muted">
+                毎日の学習記録と、友達と集まる3D自習室
+              </p>
             )}
           </div>
-        </section>
 
-        {/* Right: Crisp opaque Auth Card */}
-        <section className="w-full rounded-[24px] border border-line bg-card-elevated p-6 shadow-[0_20px_50px_-30px_rgba(15,23,42,0.26)] sm:p-7">
           {invitePreview?.valid && (
-            <div className="mb-5 flex items-start gap-3 rounded-2xl border border-primary/25 bg-primary-soft px-3.5 py-3">
-              <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl bg-primary-fill/15 text-primary">
-                <Users size={15} />
-              </span>
-              <div className="min-w-0">
-                <p className="m-0 truncate text-sm font-bold text-ink">
+            <div className="mb-5 flex items-center gap-3 rounded-2xl border border-primary/25 bg-primary-soft px-4 py-3">
+              <Users size={16} className="shrink-0 text-primary" />
+              <div className="min-w-0 text-xs">
+                <p className="m-0 truncate font-bold text-ink">
                   「{invitePreview.groupName}」に招待されています
                 </p>
-                <p className="m-0 mt-0.5 text-xs text-muted">
+                <p className="m-0 text-muted">
                   現在 {invitePreview.memberCount} / {invitePreview.maxMembers} 人
                 </p>
               </div>
             </div>
           )}
 
-          {!firebaseReady && (
-            <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
-              Firebase のクライアント環境変数が未設定です。
-            </div>
-          )}
+          {/* Clean card container */}
+          <div className="rounded-[20px] border border-line bg-card-elevated p-6 shadow-[0_12px_40px_-24px_rgba(15,23,42,0.18)] sm:p-7">
+            {!firebaseReady && (
+              <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+                Firebase の環境変数が未設定です。
+              </div>
+            )}
 
-          {error && (
-            <div className="mb-4 rounded-xl border border-error/30 bg-error-soft px-3.5 py-2.5 text-xs leading-relaxed text-error-ink">
-              {error}
-            </div>
-          )}
+            {error && (
+              <div
+                role="alert"
+                className="mb-4 rounded-xl border border-error/30 bg-error-soft px-3.5 py-2.5 text-xs leading-relaxed text-error-ink"
+              >
+                {error}
+              </div>
+            )}
 
-          {notice && (
-            <div className="mb-4 rounded-xl border border-reward-line/60 bg-reward-soft px-3.5 py-2.5 text-xs leading-relaxed text-reward-ink">
-              {notice}
-            </div>
-          )}
+            {notice && (
+              <div className="mb-4 rounded-xl border border-reward-line/60 bg-reward-soft px-3.5 py-2.5 text-xs leading-relaxed text-reward-ink">
+                {notice}
+              </div>
+            )}
 
-          {view === 'verify' ? (
-            <div className="space-y-4">
-              <div className="flex items-center gap-2.5">
-                <span className="grid size-10 place-items-center rounded-2xl bg-primary-soft text-primary">
-                  <Mail size={19} />
-                </span>
-                <div>
-                  <h2 className="m-0 text-lg font-bold text-ink">確認メールを送信しました</h2>
-                  <p className="m-0 text-xs text-muted">{verifyTargetEmail || email}</p>
+            {/* Main Sign-in & Sign-up */}
+            {(screen === 'main' || screen === 'signup') && (
+              <div className="space-y-4">
+                <button
+                  type="button"
+                  onClick={() => void handleGoogleLogin()}
+                  disabled={googleLoading || loading || !firebaseReady}
+                  className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-line bg-white px-4 text-sm font-semibold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+                >
+                  {googleLoading ? <LoaderCircle size={16} className="animate-spin" /> : <GoogleMark />}
+                  Google で続ける
+                </button>
+
+                <div className="flex items-center gap-3">
+                  <div className="h-px flex-1 bg-line" />
+                  <span className="text-[11px] font-medium text-muted">または</span>
+                  <div className="h-px flex-1 bg-line" />
                 </div>
-              </div>
-              <p className="m-0 text-sm leading-relaxed text-muted">
-                届いたメール内の認証リンクをクリックしたあと、下のボタンを押して自習室に進んでください。
-              </p>
-              <button
-                type="button"
-                onClick={() => void handleCheckVerified()}
-                disabled={loading}
-                className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
-              >
-                {loading ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
-                認証完了を確認して進む
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleResendEmail()}
-                disabled={loading}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-line bg-card px-4 text-xs font-semibold text-ink transition hover:bg-card-subtle cursor-pointer"
-              >
-                <RefreshCw size={14} />
-                確認メールを再送する
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setView('form');
-                  setEmailMode('login');
-                  setError('');
-                  setNotice('');
-                }}
-                className="flex w-full items-center justify-center gap-1 pt-1 text-xs text-muted transition hover:text-ink cursor-pointer"
-              >
-                <ArrowLeft size={13} />
-                ログイン画面に戻る
-              </button>
-            </div>
-          ) : view === 'reset' ? (
-            <form onSubmit={handleResetSubmit} className="space-y-4">
-              <div>
-                <h2 className="m-0 text-lg font-bold text-ink">パスワードを再設定</h2>
-                <p className="m-0 mt-1 text-xs text-muted">
-                  登録済みのメールアドレス宛に再設定リンクをお送りします。
-                </p>
-              </div>
-              {resetSent ? (
-                <div className="rounded-xl border border-reward-line/60 bg-reward-soft px-3.5 py-3 text-xs leading-relaxed text-reward-ink">
-                  再設定メールを送信しました。メールの案内に従ってパスワードを更新してください。
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <label className="mb-1.5 block text-xs font-semibold text-ink">メールアドレス</label>
-                    <input
-                      type="email"
-                      autoComplete="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
-                      className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink outline-none transition focus:border-primary"
-                      required
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
-                  >
-                    {loading && <LoaderCircle size={16} className="animate-spin" />}
-                    再設定メールを送る
-                  </button>
-                </>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setView('form');
-                  setResetSent(false);
-                  setError('');
-                }}
-                className="flex w-full items-center justify-center gap-1 pt-1 text-xs text-muted transition hover:text-ink cursor-pointer"
-              >
-                <ArrowLeft size={13} />
-                ログイン画面に戻る
-              </button>
-            </form>
-          ) : (
-            <div className="space-y-4">
-              <div>
-                <h2 className="m-0 text-xl font-bold tracking-tight text-ink">はじめる</h2>
-                <p className="m-0 mt-1 text-xs text-muted">
-                  どの端末からでも同じ自習室へシームレスにログインできます
-                </p>
-              </div>
 
-              <button
-                type="button"
-                onClick={() => void handleGoogleLogin()}
-                disabled={googleLoading || loading || !firebaseReady}
-                className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-line bg-white px-4 text-sm font-semibold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.06)] transition hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 cursor-pointer"
-              >
-                {googleLoading ? <LoaderCircle size={16} className="animate-spin" /> : <GoogleMark />}
-                Google で続ける
-              </button>
-
-              <div className="flex items-center gap-3">
-                <div className="h-px flex-1 bg-line" />
-                <span className="text-[11px] font-medium text-muted">その他の方法</span>
-                <div className="h-px flex-1 bg-line" />
-              </div>
-
-              {/* Apple-style 3-way segmented control */}
-              <div className="grid grid-cols-3 rounded-xl bg-canvas p-1 border border-line/70">
-                {(
-                  [
-                    { id: 'email', label: 'メール' },
-                    { id: 'id', label: 'ID・PW' },
-                    { id: 'device', label: '別端末' },
-                  ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      setMethodTab(item.id);
-                      setError('');
-                      setNotice('');
-                    }}
-                    className={`rounded-lg py-1.5 text-xs font-semibold transition cursor-pointer ${
-                      methodTab === item.id
-                        ? 'bg-card-elevated text-ink shadow-xs'
-                        : 'text-muted hover:text-ink'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-
-              {methodTab === 'email' && (
                 <form onSubmit={handleEmailSubmit} className="space-y-3">
-                  <div className="flex items-center justify-end gap-3 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmailMode('login');
-                        setError('');
-                      }}
-                      className={`font-semibold transition cursor-pointer ${
-                        emailMode === 'login' ? 'text-primary' : 'text-muted hover:text-ink'
-                      }`}
-                    >
-                      ログイン
-                    </button>
-                    <span className="text-line-strong">/</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEmailMode('signup');
-                        setError('');
-                      }}
-                      className={`font-semibold transition cursor-pointer ${
-                        emailMode === 'signup' ? 'text-primary' : 'text-muted hover:text-ink'
-                      }`}
-                    >
-                      新規登録
-                    </button>
-                  </div>
-
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink">メールアドレス</label>
+                    <label htmlFor="auth-email" className="mb-1 block text-xs font-semibold text-ink">
+                      メールアドレス
+                    </label>
                     <input
+                      id="auth-email"
                       type="email"
                       autoComplete="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="you@example.com"
+                      placeholder="name@example.com"
                       className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink outline-none transition focus:border-primary"
                       required
                     />
@@ -871,37 +565,36 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
 
                   <div>
                     <div className="mb-1 flex items-center justify-between">
-                      <label className="text-xs font-semibold text-ink">パスワード</label>
-                      {emailMode === 'login' && (
+                      <label htmlFor="auth-password" className="text-xs font-semibold text-ink">
+                        パスワード
+                      </label>
+                      {screen === 'main' && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setView('reset');
-                            setError('');
-                            setResetSent(false);
-                          }}
-                          className="text-[11px] text-muted transition hover:text-primary cursor-pointer"
+                          onClick={() => goTo('reset')}
+                          className="text-[11px] text-primary hover:underline cursor-pointer"
                         >
-                          お忘れですか？
+                          忘れた場合
                         </button>
                       )}
                     </div>
                     <div className="relative">
                       <input
+                        id="auth-password"
                         type={showPassword ? 'text' : 'password'}
-                        autoComplete={emailMode === 'login' ? 'current-password' : 'new-password'}
+                        autoComplete={screen === 'signup' ? 'new-password' : 'current-password'}
                         minLength={6}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder={emailMode === 'signup' ? '6文字以上' : 'パスワード'}
+                        placeholder={screen === 'signup' ? '6文字以上' : 'パスワード'}
                         className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 pr-10 text-sm text-ink outline-none transition focus:border-primary"
                         required
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((v) => !v)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted transition hover:text-ink cursor-pointer"
                         aria-label={showPassword ? 'パスワードを隠す' : 'パスワードを表示'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted transition hover:text-ink cursor-pointer"
                       >
                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                       </button>
@@ -914,145 +607,304 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                     className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover active:scale-[0.99] disabled:opacity-60 cursor-pointer"
                   >
                     {loading && <LoaderCircle size={16} className="animate-spin" />}
-                    {emailMode === 'login' ? 'メールでログイン' : '確認メールを送って登録'}
+                    {screen === 'signup' ? 'アカウントを作成' : 'ログイン'}
                   </button>
                 </form>
-              )}
 
-              {methodTab === 'id' && (
-                <form onSubmit={handleIdLoginSubmit} className="space-y-3">
-                  <p className="m-0 pb-1 text-[11px] leading-relaxed text-muted">
-                    プロフィール設定で登録したIDとパスワードで、Google未ログインの端末からも入れます。
-                  </p>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink">ユーザーID</label>
-                    <div className="relative">
-                      <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted">
-                        @
+                {/* Alternative methods (calm secondary links) */}
+                {screen === 'main' && (
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => goTo('id')}
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-line bg-card text-xs font-medium text-muted transition hover:bg-card-subtle hover:text-ink cursor-pointer"
+                    >
+                      <AtSign size={13} />
+                      IDでログイン
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => goTo('device')}
+                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-line bg-card text-xs font-medium text-muted transition hover:bg-card-subtle hover:text-ink cursor-pointer"
+                    >
+                      <QrCode size={13} />
+                      別端末コード
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* User ID + Password */}
+            {screen === 'id' && (
+              <form onSubmit={handleIdLoginSubmit} className="space-y-3.5">
+                <p className="m-0 text-xs leading-relaxed text-muted">
+                  設定画面で登録したユーザーIDとパスワードでログインできます。
+                </p>
+                <div>
+                  <label htmlFor="auth-login-id" className="mb-1 block text-xs font-semibold text-ink">
+                    ユーザーID
+                  </label>
+                  <div className="relative">
+                    <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted">
+                      @
+                    </span>
+                    <input
+                      id="auth-login-id"
+                      type="text"
+                      autoCapitalize="none"
+                      autoCorrect="off"
+                      value={loginId}
+                      onChange={(e) => setLoginId(e.target.value.replace(/^@+/, ''))}
+                      placeholder="your_id"
+                      className="h-11 w-full rounded-xl border border-line bg-canvas pl-8 pr-3.5 text-sm text-ink outline-none transition focus:border-primary"
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="auth-id-password" className="mb-1 block text-xs font-semibold text-ink">
+                    パスワード
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="auth-id-password"
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={idPassword}
+                      onChange={(e) => setIdPassword(e.target.value)}
+                      placeholder="8文字以上・英数混在"
+                      className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 pr-10 text-sm text-ink outline-none transition focus:border-primary"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? 'パスワードを隠す' : 'パスワードを表示'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted transition hover:text-ink cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                >
+                  {loading && <LoaderCircle size={16} className="animate-spin" />}
+                  ログイン
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => goTo('main')}
+                  className="flex w-full items-center justify-center gap-1 pt-1 text-xs font-medium text-muted transition hover:text-ink cursor-pointer"
+                >
+                  <ArrowLeft size={13} />
+                  戻る
+                </button>
+              </form>
+            )}
+
+            {/* One-Time Device QR / 6-digit Code */}
+            {screen === 'device' && (
+              <div className="space-y-4 text-center">
+                {deviceLoading ? (
+                  <div className="flex flex-col items-center justify-center gap-2 py-8 text-xs text-muted">
+                    <LoaderCircle size={20} className="animate-spin text-primary" />
+                    コードを発行しています...
+                  </div>
+                ) : deviceExpired ? (
+                  <div className="space-y-3 py-4">
+                    <p className="m-0 text-xs text-muted">コードの有効期限が切れました。</p>
+                    <button
+                      type="button"
+                      onClick={() => void createDeviceChallenge()}
+                      className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-primary-fill px-4 text-xs font-semibold text-white transition hover:bg-primary-hover cursor-pointer"
+                    >
+                      <RefreshCw size={14} />
+                      再発行する
+                    </button>
+                  </div>
+                ) : deviceChallenge ? (
+                  <>
+                    <QrCodeSvg value={deviceApproveUrl} size={156} />
+                    <div>
+                      <p className="m-0 text-xs text-muted">
+                        ログイン済みのスマホでQRを読み取るか、6桁コードを入力してください
+                      </p>
+                      <p className="m-0 mt-1.5 font-mono text-2xl font-extrabold tracking-[0.2em] text-ink">
+                        {formattedCode}
+                      </p>
+                    </div>
+                    <div className="flex items-center justify-center gap-3 text-[11px] text-muted">
+                      <span className="tabular-nums">
+                        残り {formatCountdown(deviceChallenge.expiresAt, nowMs)}
                       </span>
-                      <input
-                        type="text"
-                        autoCapitalize="none"
-                        autoCorrect="off"
-                        value={loginId}
-                        onChange={(e) => setLoginId(e.target.value.replace(/^@+/, ''))}
-                        placeholder="your_id"
-                        className="h-11 w-full rounded-xl border border-line bg-canvas pl-8 pr-3.5 text-sm text-ink outline-none transition focus:border-primary"
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-ink">パスワード</label>
-                    <div className="relative">
-                      <input
-                        type={showPassword ? 'text' : 'password'}
-                        autoComplete="current-password"
-                        value={idPassword}
-                        onChange={(e) => setIdPassword(e.target.value)}
-                        placeholder="8文字以上・英数混在"
-                        className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 pr-10 text-sm text-ink outline-none transition focus:border-primary"
-                        required
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((v) => !v)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-muted transition hover:text-ink cursor-pointer"
-                        aria-label={showPassword ? 'パスワードを隠す' : 'パスワードを表示'}
-                      >
-                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={loading}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover active:scale-[0.99] disabled:opacity-60 cursor-pointer"
-                  >
-                    {loading && <LoaderCircle size={16} className="animate-spin" />}
-                    IDでログイン
-                  </button>
-                </form>
-              )}
-
-              {methodTab === 'device' && (
-                <div className="space-y-3 text-center">
-                  {deviceLoading ? (
-                    <div className="flex flex-col items-center justify-center gap-2 py-8 text-xs text-muted">
-                      <LoaderCircle size={20} className="animate-spin text-primary" />
-                      ワンタイムコードを発行しています...
-                    </div>
-                  ) : deviceExpired ? (
-                    <div className="space-y-3 py-4">
-                      <p className="m-0 text-xs text-muted">コードの有効期限が切れました。</p>
+                      <span>·</span>
                       <button
                         type="button"
                         onClick={() => void createDeviceChallenge()}
-                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-primary-fill px-4 text-xs font-semibold text-white transition hover:bg-primary-hover cursor-pointer"
+                        className="inline-flex items-center gap-1 font-semibold text-primary hover:underline cursor-pointer"
                       >
-                        <RefreshCw size={14} />
-                        コードを再発行
+                        <RefreshCw size={11} />
+                        再発行
                       </button>
                     </div>
-                  ) : deviceChallenge ? (
-                    <>
-                      <QrCodeSvg value={deviceApproveUrl} size={148} />
-                      <div>
-                        <p className="m-0 text-[11px] text-muted">
-                          ログイン済みスマホでQRを読み取るか、6桁コードを入力
-                        </p>
-                        <p className="m-0 mt-1 font-mono text-2xl font-extrabold tracking-[0.2em] text-ink">
-                          {formattedCode}
-                        </p>
-                      </div>
-                      <div className="flex items-center justify-center gap-3 text-[11px] text-muted">
-                        <span className="tabular-nums">
-                          有効期限 {formatCountdown(deviceChallenge.expiresAt, nowMs)}
-                        </span>
-                        <span className="text-line-strong">·</span>
-                        <button
-                          type="button"
-                          onClick={() => void createDeviceChallenge()}
-                          className="inline-flex items-center gap-1 font-semibold text-primary hover:underline cursor-pointer"
-                        >
-                          <RefreshCw size={11} />
-                          再発行
-                        </button>
-                      </div>
-                    </>
-                  ) : null}
-                </div>
-              )}
+                  </>
+                ) : null}
 
-              {/* Discreet collapsible note for existing legacy accounts */}
-              <div className="border-t border-line pt-3">
                 <button
                   type="button"
-                  aria-expanded={legacyOpen}
-                  onClick={() => setLegacyOpen((v) => !v)}
-                  className="flex w-full items-center justify-between gap-2 text-left text-xs font-semibold text-muted transition hover:text-ink cursor-pointer"
+                  onClick={() => goTo('main')}
+                  className="flex w-full items-center justify-center gap-1 pt-1 text-xs font-medium text-muted transition hover:text-ink cursor-pointer"
                 >
-                  <span className="inline-flex items-center gap-1.5">
-                    <ArrowRightLeft size={13} className="text-primary" />
-                    以前のアカウントをお使いの方へ
-                  </span>
-                  <ChevronDown
-                    size={14}
-                    className={`transition-transform ${legacyOpen ? 'rotate-180' : ''}`}
-                  />
+                  <ArrowLeft size={13} />
+                  戻る
                 </button>
-                {legacyOpen && (
-                  <p className="m-0 mt-2 rounded-xl bg-canvas px-3 py-2.5 text-[11px] leading-relaxed text-muted">
-                    上の Google またはメールでログインしたあと、表示される「以前のアカウント」タブで旧名前・パスワードを入力すると、これまでの勉強記録・アイテム・2F個室がそのまま引き継がれます。
-                  </p>
-                )}
               </div>
-            </div>
+            )}
+
+            {/* Email Verification */}
+            {screen === 'verify' && (
+              <div className="space-y-4">
+                <div className="flex items-center gap-2.5">
+                  <Mail size={20} className="shrink-0 text-primary" />
+                  <p className="m-0 truncate text-xs font-semibold text-ink">{verifyTargetEmail || email}</p>
+                </div>
+                <p className="m-0 text-xs leading-relaxed text-muted">
+                  届いた確認メールのリンクをクリックしてから、下のボタンを押してください。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleCheckVerified()}
+                  disabled={loading}
+                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                >
+                  {loading ? <LoaderCircle size={16} className="animate-spin" /> : <CheckCircle2 size={16} />}
+                  認証完了を確認
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleResendEmail()}
+                  disabled={loading}
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-line bg-card px-4 text-xs font-semibold text-ink transition hover:bg-card-subtle cursor-pointer"
+                >
+                  <RefreshCw size={14} />
+                  確認メールを再送
+                </button>
+                <button
+                  type="button"
+                  onClick={() => goTo('main')}
+                  className="flex w-full items-center justify-center gap-1 pt-1 text-xs text-muted hover:text-ink cursor-pointer"
+                >
+                  <ArrowLeft size={13} />
+                  戻る
+                </button>
+              </div>
+            )}
+
+            {/* Password Reset */}
+            {screen === 'reset' && (
+              <form onSubmit={handleResetSubmit} className="space-y-4">
+                {resetSent ? (
+                  <div className="rounded-xl border border-reward-line/60 bg-reward-soft px-3.5 py-3 text-xs leading-relaxed text-reward-ink">
+                    再設定メールを送信しました。メールの案内に従ってパスワードを更新してください。
+                  </div>
+                ) : (
+                  <>
+                    <p className="m-0 text-xs leading-relaxed text-muted">
+                      登録済みのメールアドレス宛に再設定リンクをお送りします。
+                    </p>
+                    <input
+                      type="email"
+                      autoComplete="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="name@example.com"
+                      className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink outline-none transition focus:border-primary"
+                      required
+                    />
+                    <button
+                      type="submit"
+                      disabled={loading}
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                    >
+                      {loading && <LoaderCircle size={16} className="animate-spin" />}
+                      再設定メールを送る
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => goTo('main')}
+                  className="flex w-full items-center justify-center gap-1 pt-1 text-xs text-muted hover:text-ink cursor-pointer"
+                >
+                  <ArrowLeft size={13} />
+                  戻る
+                </button>
+              </form>
+            )}
+          </div>
+
+          {/* Switch between Login / Sign up below card (standard major-service pattern) */}
+          {(screen === 'main' || screen === 'signup') && (
+            <p className="m-0 mt-5 text-center text-xs text-muted">
+              {screen === 'main' ? (
+                <>
+                  アカウントをお持ちでない方は{' '}
+                  <button
+                    type="button"
+                    onClick={() => goTo('signup')}
+                    className="font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    新規登録
+                  </button>
+                </>
+              ) : (
+                <>
+                  すでにアカウントをお持ちの方は{' '}
+                  <button
+                    type="button"
+                    onClick={() => goTo('main')}
+                    className="font-semibold text-primary hover:underline cursor-pointer"
+                  >
+                    ログイン
+                  </button>
+                </>
+              )}
+            </p>
           )}
-        </section>
+
+          {/* Discreet legacy migration hint */}
+          <div className="mt-4 text-center">
+            <button
+              type="button"
+              aria-expanded={showLegacyHint}
+              onClick={() => setShowLegacyHint((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted transition hover:text-ink cursor-pointer"
+            >
+              <ArrowRightLeft size={12} />
+              以前のアカウントをお使いの方へ
+            </button>
+            {showLegacyHint && (
+              <p className="m-0 mt-2 rounded-xl border border-line bg-card px-3.5 py-2.5 text-left text-[11px] leading-relaxed text-muted">
+                Google またはメールでログインしたあと、表示される「以前のアカウント」から旧名前とパスワードを入力すると、これまでの記録・部屋・アイテムがそのまま引き継がれます。
+              </p>
+            )}
+          </div>
+        </div>
       </main>
+
+      {/* Calm footer with Version & Changelog link */}
+      <footer className="pb-6 pt-2 text-center text-[11px] text-muted">
+        <Link href="/changelog" className="hover:text-ink hover:underline">
+          宿題ノート v{APP_VERSION} · 更新情報
+        </Link>
+      </footer>
     </div>
   );
 }

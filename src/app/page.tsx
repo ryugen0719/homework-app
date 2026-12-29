@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import dynamic from 'next/dynamic';
 import { upload } from '@vercel/blob/client';
+import Link from 'next/link';
 import { toast } from 'sonner';
 import {
   BarChart3,
@@ -17,14 +18,17 @@ import {
   LampDesk,
   LoaderCircle,
   Lock,
+  LogOut,
   MessageCircle,
   Moon,
   PencilLine,
   Play,
   Plus,
   RotateCcw,
+  Settings,
   Sun,
   Trash2,
+  User,
   UserPlus,
   X,
 } from 'lucide-react';
@@ -63,6 +67,7 @@ import {
   saveStudentsCache,
 } from '../lib/offline-queue';
 import { formatDuration, formatDurationCompact } from '../lib/format-duration';
+import { APP_VERSION } from '../lib/release-notes';
 import type { DeskRewardDelta, StudySpot } from '../lib/study-desk';
 import { calculateSavePointsBreakdown, PHOTO_DAILY_BONUS } from '../lib/points';
 import {
@@ -374,7 +379,27 @@ export default function Home() {
   // 生徒一覧と選択中の生徒
   const [students, setStudents] = useState<StudentInfo[]>([]);
   const [selectedStudentId, setSelectedStudentId] = useState<string>('default-student');
-  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [profileModalMode, setProfileModalMode] = useState<'profile' | 'settings' | null>(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [accountMenuOpen]);
   const [profileRefreshKey, setProfileRefreshKey] = useState(0);
   const [boardRefreshKey, setBoardRefreshKey] = useState(0);
   const [focusBoardPostId, setFocusBoardPostId] = useState<string | null>(null);
@@ -1786,16 +1811,16 @@ export default function Home() {
 
         {/* アカウント表示 */}
         <div className="flex items-center gap-1.5 sm:gap-2 ml-auto">
-          <div className="flex items-center gap-1.5 sm:gap-2">
+          <div ref={accountMenuRef} className="relative flex items-center gap-1.5 sm:gap-2">
             {currentStudent && (
               <button
                 type="button"
-                onClick={() => {
-                  setProfileModalOpen(true);
-                }}
+                aria-haspopup="menu"
+                aria-expanded={accountMenuOpen}
+                onClick={() => setAccountMenuOpen((v) => !v)}
                 className="inline-flex items-center gap-2 p-1 sm:pr-3 rounded-full bg-card hover:bg-card-subtle text-xs font-bold text-ink shadow-subtle transition-all cursor-pointer active:scale-95 max-w-[160px] sm:max-w-[200px]"
-                title="プロフィール・設定・切り替えを開く"
-                aria-label="プロフィールを開く"
+                title="アカウントメニューを開く"
+                aria-label="アカウントメニューを開く"
               >
                 <StudentAvatar
                   avatarUrl={currentStudent.avatarUrl}
@@ -1807,6 +1832,88 @@ export default function Home() {
                 />
                 <span className="hidden sm:inline truncate">{currentStudent.displayName}</span>
               </button>
+            )}
+
+            {accountMenuOpen && currentStudent && (
+              <div
+                role="menu"
+                aria-label="アカウントメニュー"
+                className="absolute right-0 top-full z-40 mt-2 w-56 overflow-hidden rounded-2xl border border-line bg-card-elevated p-1.5 shadow-xl"
+              >
+                <div className="border-b border-line/70 px-3 py-2">
+                  <p className="m-0 truncate text-xs font-bold text-ink">{currentStudent.displayName}</p>
+                  <p className="m-0 truncate text-[11px] text-muted">
+                    {sessionUser?.loginId ? `@${sessionUser.loginId}` : sessionUser?.email || ''}
+                  </p>
+                </div>
+
+                <div className="py-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setProfileModalMode('profile');
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-card-subtle cursor-pointer"
+                  >
+                    <User size={15} className="text-muted" />
+                    <span>プロフィール</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      setProfileModalMode('settings');
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-card-subtle cursor-pointer"
+                  >
+                    <Settings size={15} className="text-muted" />
+                    <span>設定</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      toggleTheme();
+                    }}
+                    className="flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-ink transition hover:bg-card-subtle cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-2.5">
+                      {theme === 'dark' ? <Moon size={15} className="text-muted" /> : <Sun size={15} className="text-muted" />}
+                      <span>外観テーマ</span>
+                    </span>
+                    <span className="text-[11px] text-muted">
+                      {theme === 'dark' ? 'ダーク' : 'ライト'}
+                    </span>
+                  </button>
+                </div>
+
+                <div className="border-t border-line/70 pt-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setAccountMenuOpen(false);
+                      handleLogout();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-xs font-semibold text-rose-600 transition hover:bg-rose-500/10 cursor-pointer"
+                  >
+                    <LogOut size={15} />
+                    <span>ログアウト</span>
+                  </button>
+                </div>
+                <div className="border-t border-line/60 px-3 py-1.5 text-center">
+                  <Link
+                    href="/changelog"
+                    onClick={() => setAccountMenuOpen(false)}
+                    className="text-[11px] font-medium text-muted transition hover:text-ink hover:underline"
+                  >
+                    v{APP_VERSION} · 更新情報
+                  </Link>
+                </div>
+              </div>
             )}
           </div>
 
@@ -2333,6 +2440,16 @@ export default function Home() {
             liveSignature={live.rankingLiveSignature}
             liveLoaded={live.loaded}
             myAvatarConfig={currentStudent?.avatarConfig}
+            onAvatarUpdated={(nextConfig, message) => {
+              if (currentStudent) {
+                setStudents((prev) =>
+                  prev.map((s) => (s.id === currentStudent.id ? { ...s, avatarConfig: nextConfig } : s))
+                );
+              }
+              setProfileRefreshKey((k) => k + 1);
+              notify(message || 'キャラクターを更新しました');
+            }}
+            onOpenGroupManage={() => setGroupModalOpen(true)}
             myTimer={live.myTimer}
             myElapsedSec={live.myElapsedSec}
             serverOffsetMs={live.serverOffsetMs}
@@ -2457,9 +2574,11 @@ export default function Home() {
         />
       )}
 
-      {/* 生徒用: プロフィール・設定・ログアウトモーダル */}
-      {profileModalOpen && currentStudent && (
+      {/* プロフィール・設定モーダル（アカウントドロップダウンから起動） */}
+      {profileModalMode && currentStudent && (
         <ProfileModal
+          key={profileModalMode}
+          initialMode={profileModalMode}
           student={currentStudent}
           token={token}
           theme={theme}
@@ -2490,10 +2609,10 @@ export default function Home() {
           onToggleTheme={toggleTheme}
           onToggleSound={toggleSound}
           onSwitchAccount={() => {
-            setProfileModalOpen(false);
+            setProfileModalMode(null);
             handleLogout();
           }}
-          onClose={() => setProfileModalOpen(false)}
+          onClose={() => setProfileModalMode(null)}
           onUpdated={(updated, message) => {
             setStudents((prev) =>
               prev.map((s) => (s.id === currentStudent.id ? { ...s, ...updated } : s))

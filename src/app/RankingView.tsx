@@ -36,6 +36,10 @@ const DeskCustomizeDrawer = dynamic(
   () => import('../components/study-room/DeskCustomizeDrawer'),
   { ssr: false }
 );
+const AvatarCustomizeModal = dynamic(
+  () => import('../components/study-room/AvatarCustomizeModal'),
+  { ssr: false }
+);
 const DateRangePicker = dynamic(() => import('../components/DateRangePicker'), { ssr: false });
 const RaceFullscreenOverlay = dynamic(() => import('../components/RaceFullscreenOverlay'), {
   ssr: false,
@@ -174,6 +178,8 @@ interface RankingViewProps {
   liveSignature?: string;
   liveLoaded?: boolean;
   myAvatarConfig?: VoxelAvatarConfig;
+  onAvatarUpdated?: (nextConfig?: VoxelAvatarConfig, message?: string) => void;
+  onOpenGroupManage?: () => void;
   myTimer?: LiveTimerState | null;
   myElapsedSec?: number;
   serverOffsetMs?: number;
@@ -401,6 +407,8 @@ function RankingView({
   liveSignature = '',
   liveLoaded = false,
   myAvatarConfig,
+  onAvatarUpdated,
+  onOpenGroupManage,
   myTimer = null,
   myElapsedSec: propMyElapsedSec = 0,
   serverOffsetMs: propServerOffsetMs = 0,
@@ -586,6 +594,8 @@ function RankingView({
     [token]
   );
   const [rankDelta, setRankDelta] = useState<number>(0);
+  const [avatarModalOpen, setAvatarModalOpen] = useState(false);
+  const [togglingOptOut, setTogglingOptOut] = useState(false);
   const prevRankRef = useRef<{ key: string; rank: number } | null>(null);
   const requestSeqRef = useRef<number>(0);
   const lastFetchedAtRef = useRef<number>(0);
@@ -1236,6 +1246,30 @@ function RankingView({
             : undefined
         }
         onSetRoomStatus={isStudent ? handleSetRoomStatus : undefined}
+        onOpenAvatarCustomize={isStudent ? () => setAvatarModalOpen(true) : undefined}
+        onOpenGroupManage={onOpenGroupManage}
+        rankingOptOut={Boolean(weeklySourceData?.currentUser?.rankingOptOut)}
+        togglingRankingOptOut={togglingOptOut}
+        onToggleRankingOptOut={
+          isStudent
+            ? () => {
+                if (togglingOptOut) return;
+                const nextOptOut = !Boolean(weeklySourceData?.currentUser?.rankingOptOut);
+                setTogglingOptOut(true);
+                fetch('/api/ranking', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ action: 'toggle-opt-out', optOut: nextOptOut }),
+                })
+                  .then((res) => {
+                    if (res.ok) {
+                      void fetchRanking();
+                    }
+                  })
+                  .finally(() => setTogglingOptOut(false));
+              }
+            : undefined
+        }
         myTimer={myTimer}
         myElapsedSec={myElapsedSec}
         liveBusy={liveBusy}
@@ -1247,6 +1281,18 @@ function RankingView({
         onUpdateLiveSpot={onUpdateLiveSpot}
         onOpenRaceSheet={() => setRaceSheetOpen(true)}
       />
+
+      {isStudent && (
+        <AvatarCustomizeModal
+          open={avatarModalOpen}
+          initialConfig={myAvatarConfig}
+          onClose={() => setAvatarModalOpen(false)}
+          onSaved={(nextConfig, message) => {
+            onAvatarUpdated?.(nextConfig, message);
+            void fetchRanking();
+          }}
+        />
+      )}
 
       {isStudent && (
         <DeskCustomizeDrawer

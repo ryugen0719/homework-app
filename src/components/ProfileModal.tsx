@@ -32,6 +32,8 @@ import dynamic from 'next/dynamic';
 import StudentAvatar, { STUDENT_COLOR_OPTIONS } from './StudentAvatar';
 const ImageCropModal = dynamic(() => import('./ImageCropModal'), { ssr: false });
 import { formatDuration } from '../lib/format-duration';
+import { APP_VERSION } from '../lib/release-notes';
+import Link from 'next/link';
 import { playAppSound } from './sounds';
 import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
 import type { SchoolLevel } from '../lib/subject-classifier';
@@ -63,6 +65,7 @@ interface StudentProfile {
 interface ProfileModalProps {
   student: StudentProfile;
   token: string;
+  initialMode?: 'profile' | 'settings';
   theme: 'light' | 'dark';
   soundMuted: boolean;
   monthRecordedDays?: number;
@@ -99,6 +102,7 @@ function formatJoinedDate(isoString?: string) {
 export default function ProfileModal({
   student,
   token,
+  initialMode = 'profile',
   theme,
   soundMuted,
   monthRecordedDays = 0,
@@ -830,44 +834,12 @@ export default function ProfileModal({
               </p>
             )}
 
-            {/* グループ1：自習室・学習 */}
+            {/* グループ1：学習設定（自習室キャラ・レース設定は自習室画面内へ移動） */}
             <div className="space-y-1.5">
               <p className="m-0 px-1.5 text-[11px] font-bold tracking-wide text-muted">
-                自習室・学習
+                {initialMode === 'settings' ? '設定' : '学習・表示'}
               </p>
               <div className="rounded-2xl bg-card-subtle/45 border border-line/60 divide-y divide-line/60 overflow-hidden">
-                {/* 自習室キャラクターデザイン（ミニプレビュー付き） */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setError('');
-                    setAvatarDraft(resolveAvatarConfig(student.avatarConfig, true, 0));
-                    setMode('avatar');
-                  }}
-                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
-                      <Shirt size={15} />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="m-0 text-xs font-bold text-ink">自習室キャラクター</p>
-                      <p className="m-0 text-[11px] text-muted truncate">
-                        {describeAvatarConfig(student.avatarConfig)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <span className="size-9 rounded-xl bg-card border border-line/80 grid place-items-center overflow-hidden">
-                      <VoxelAvatarPreview
-                        config={resolveAvatarConfig(student.avatarConfig, true, 0)}
-                        size={32}
-                      />
-                    </span>
-                    <ChevronRight size={15} className="text-muted" />
-                  </div>
-                </button>
-
                 {/* 学校区分（中学 / 高校） */}
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -903,38 +875,6 @@ export default function ProfileModal({
                       高校
                     </button>
                   </div>
-                </div>
-
-                {/* レースランキング表示 */}
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-primary shrink-0">
-                      <Trophy size={15} />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="m-0 text-xs font-bold text-ink">レースランキング表示</p>
-                      <p className="m-0 text-[11px] text-muted">
-                        {rankingOptOut ? 'ランキングに表示しない' : 'ランキングに参加する'}
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={!rankingOptOut}
-                    disabled={togglingRanking}
-                    onClick={() => void handleToggleRankingQuick()}
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors cursor-pointer disabled:opacity-50 ${
-                      !rankingOptOut ? 'bg-primary' : 'bg-line-strong'
-                    }`}
-                    aria-label="レースランキング表示を切り替え"
-                  >
-                    <span
-                      className={`inline-block size-4 transform rounded-full bg-white shadow transition-transform ${
-                        !rankingOptOut ? 'translate-x-6' : 'translate-x-1'
-                      }`}
-                    />
-                  </button>
                 </div>
               </div>
             </div>
@@ -1343,28 +1283,47 @@ export default function ProfileModal({
                 )}
 
                 {/* ログアウト */}
-                <button
-                  type="button"
-                  disabled={isLiveActive}
-                  onClick={onSwitchAccount}
-                  title={isLiveActive ? 'タイマー計測中はログアウトできません' : 'ログアウト'}
-                  className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-rose-500/8 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-rose-600 shrink-0">
-                      <LogOut size={15} />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="m-0 text-xs font-bold text-rose-600">ログアウト</p>
-                      <p className="m-0 text-[11px] text-muted truncate">
-                        {isLiveActive
-                          ? '計測終了後にログアウトできます'
-                          : '別のアカウントでログインし直す'}
-                      </p>
+                  <button
+                    type="button"
+                    disabled={isLiveActive}
+                    onClick={onSwitchAccount}
+                    title={isLiveActive ? 'タイマー計測中はログアウトできません' : 'ログアウト'}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-rose-500/8 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-rose-600 shrink-0">
+                        <LogOut size={15} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="m-0 text-xs font-bold text-rose-600">ログアウト</p>
+                        <p className="m-0 text-[11px] text-muted truncate">
+                          {isLiveActive
+                            ? '計測終了後にログアウトできます'
+                            : '別のアカウントでログインし直す'}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <ChevronRight size={15} className="text-muted shrink-0" />
-                </button>
+                    <ChevronRight size={15} className="text-muted shrink-0" />
+                  </button>
+
+                  <Link
+                    href="/changelog"
+                    onClick={onClose}
+                    className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="size-8 rounded-xl bg-card border border-line grid place-items-center text-muted shrink-0">
+                        <BookOpen size={15} />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="m-0 text-xs font-bold text-ink">バージョン・更新情報</p>
+                        <p className="m-0 text-[11px] text-muted font-mono">
+                          v{APP_VERSION}（正式リリース）
+                        </p>
+                      </div>
+                    </div>
+                    <ChevronRight size={15} className="text-muted shrink-0" />
+                  </Link>
               </div>
             </div>
           </div>
