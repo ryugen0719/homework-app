@@ -115,65 +115,84 @@ export default function VoxelAvatarPreview({
       {/* 首 */}
       <rect x="54" y="45" width="12" height="8" fill={skinShade} />
 
-      {/* 頭部・耳 */}
-      <rect x="34" y="31" width="4.5" height="9" rx="1.5" fill={skinShade} />
-      <rect x="81.5" y="31" width="4.5" height="9" rx="1.5" fill={skinShade} />
-      <rect x="38" y="16" width="44" height="31" rx="4" fill={skin} />
+      {/* 頭部・耳（MagicaVoxel 8×7 ボクセル比率） */}
+      <rect x="31" y="31" width="5" height="10" fill={skinShade} />
+      <rect x="84" y="31" width="5" height="10" fill={skinShade} />
+      <rect x="36" y="15" width="48" height="33" fill={skin} />
 
-      {/* 目と頬 */}
-      <rect x="48.5" y="31" width="4.5" height="5.5" rx="1.5" fill="#1E2430" />
-      <rect x="67" y="31" width="4.5" height="5.5" rx="1.5" fill="#1E2430" />
-      <rect x="43" y="37" width="6" height="3.2" rx="1.5" fill="#F4A29E" opacity="0.65" />
-      <rect x="71" y="37" width="6" height="3.2" rx="1.5" fill="#F4A29E" opacity="0.65" />
+      {/* 2ボクセル縦長・2トーン目元と角丸なしの頬チーク */}
+      <g>
+        <rect x="46" y="29" width="6" height="6" fill="#1D222B" />
+        <rect x="46" y="35" width="6" height="5" fill="#9C5424" />
+        <rect x="68" y="29" width="6" height="6" fill="#1D222B" />
+        <rect x="68" y="35" width="6" height="5" fill="#9C5424" />
+        <rect x="40" y="39" width="7" height="5" fill="#F2A794" opacity="0.72" />
+        <rect x="73" y="39" width="7" height="5" fill="#F2A794" opacity="0.72" />
+      </g>
 
-      {/* メガネ */}
+      {/* ボクセル眼鏡 */}
       {config.glasses && (
-        <g stroke="#334155" strokeWidth="2.2" fill="rgba(255,255,255,0.22)">
-          <rect x="44.5" y="28.5" width="12" height="10" rx="2" />
-          <rect x="63.5" y="28.5" width="12" height="10" rx="2" />
-          <line x1="56.5" y1="33" x2="63.5" y2="33" />
+        <g stroke="#334155" strokeWidth="2.4" fill="rgba(255,255,255,0.18)">
+          <rect x="43" y="27" width="13" height="14" />
+          <rect x="64" y="27" width="13" height="14" />
+          <line x1="56" y1="33" x2="64" y2="33" />
         </g>
       )}
 
-      {/* 髪型（前面） */}
+      {/* 髪型（前面：段差ボクセル＆2トーンハイライト） */}
       {config.hairStyle === 0 && (
         /* パート分けショート */
         <g>
-          <rect x="36" y="12" width="48" height="12" rx="3" fill={hair} />
-          <rect x="36" y="21" width="29" height="7" rx="1.5" fill={hair} />
-          <rect x="68" y="21" width="16" height="5.5" rx="1.5" fill={hair} />
-          <rect x="36" y="21" width="5" height="12" rx="1" fill={hair} />
-          <rect x="79" y="21" width="5" height="12" rx="1" fill={hair} />
+          <rect x="33" y="10" width="54" height="12" fill={hair} />
+          <rect x="42" y="5" width="32" height="6" fill={hair} />
+          <rect x="44" y="5" width="22" height="5" fill="rgba(255,255,255,0.14)" />
+          <rect x="33" y="20" width="26" height="8" fill={hair} />
+          <rect x="38" y="20" width="12" height="5" fill="rgba(255,255,255,0.12)" />
+          <rect x="64" y="20" width="23" height="8" fill={hair} />
+          <rect x="59" y="20" width="6" height="4" fill={hair} />
+          <rect x="33" y="22" width="5" height="13" fill={hair} />
+          <rect x="82" y="22" width="5" height="13" fill={hair} />
         </g>
       )}
       {config.hairStyle === 1 && (
         /* ボブ */
         <g>
-          <rect x="35" y="12" width="50" height="12" rx="3" fill={hair} />
-          <rect x="36" y="21" width="48" height="6.5" rx="1.5" fill={hair} />
-          <rect x="34" y="21" width="7" height="27" rx="2" fill={hair} />
-          <rect x="79" y="21" width="7" height="27" rx="2" fill={hair} />
+          <rect x="33" y="10" width="54" height="12" fill={hair} />
+          <rect x="39" y="6" width="24" height="5" fill={hair} />
+          <rect x="39" y="6" width="24" height="5" fill="rgba(255,255,255,0.14)" />
+          <rect x="33" y="20" width="21" height="10" fill={hair} />
+          <rect x="54" y="20" width="10" height="6" fill={hair} />
+          <rect x="54" y="20" width="10" height="6" fill="rgba(255,255,255,0.12)" />
+          <rect x="66" y="20" width="21" height="9" fill={hair} />
+          <rect x="31" y="22" width="7" height="27" fill={hair} />
+          <rect x="82" y="22" width="7" height="27" fill={hair} />
         </g>
       )}
       {config.hairStyle === 2 && (
         /* レイヤードショート */
         <g>
-          <rect x="36" y="12" width="48" height="12" rx="3" fill={hair} />
-          <rect x="44" y="8" width="26" height="7" rx="2" fill={hair} />
-          <rect x="62" y="9" width="18" height="6" rx="2" fill={hair} />
-          <rect x="37" y="21" width="19" height="7" rx="1.5" fill={hair} />
-          <rect x="64" y="21" width="19" height="7" rx="1.5" fill={hair} />
-          <rect x="36" y="21" width="4.5" height="14" rx="1" fill={hair} />
-          <rect x="79.5" y="21" width="4.5" height="14" rx="1" fill={hair} />
+          <rect x="33" y="10" width="54" height="12" fill={hair} />
+          <rect x="44" y="5" width="30" height="6" fill={hair} />
+          <rect x="60" y="3" width="16" height="5" fill={hair} />
+          <rect x="60" y="3" width="16" height="5" fill="rgba(255,255,255,0.15)" />
+          <rect x="33" y="20" width="20" height="7" fill={hair} />
+          <rect x="67" y="20" width="20" height="7" fill={hair} />
+          <rect x="53" y="20" width="14" height="4" fill={hair} />
+          <rect x="53" y="20" width="14" height="4" fill="rgba(255,255,255,0.12)" />
+          <rect x="33" y="22" width="5" height="15" fill={hair} />
+          <rect x="82" y="22" width="5" height="15" fill={hair} />
         </g>
       )}
       {config.hairStyle === 3 && (
-        /* ポニーテール（前髪） */
+        /* ポニーテール（センター分け前髪） */
         <g>
-          <rect x="36" y="12" width="48" height="12" rx="3" fill={hair} />
-          <rect x="37" y="21" width="46" height="6.5" rx="1.5" fill={hair} />
-          <rect x="36" y="21" width="5" height="16" rx="1.5" fill={hair} />
-          <rect x="79" y="21" width="5" height="16" rx="1.5" fill={hair} />
+          <rect x="33" y="10" width="54" height="12" fill={hair} />
+          <rect x="39" y="7" width="19" height="4" fill="rgba(255,255,255,0.14)" />
+          <rect x="62" y="7" width="19" height="4" fill="rgba(255,255,255,0.14)" />
+          <rect x="33" y="20" width="21" height="9" fill={hair} />
+          <rect x="66" y="20" width="21" height="9" fill={hair} />
+          <rect x="33" y="22" width="5" height="22" fill={hair} />
+          <rect x="82" y="22" width="5" height="22" fill={hair} />
         </g>
       )}
     </svg>

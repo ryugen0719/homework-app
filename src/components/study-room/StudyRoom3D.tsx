@@ -3288,7 +3288,9 @@ export default function StudyRoom3D({
       pan: THREE.Vector3;
     } | null = null;
     const fpPos = new THREE.Vector3(0, FLOOR_2_Y + 1.25, 0);
-    let fpFloorY = FLOOR_2_Y;
+    const tmpFpvEye = new THREE.Vector3();
+    let fpPosInitialized = false;
+    let lastFpvAvatarRotY: number | null = null;
     let fpYaw = 0;
     let fpPitch = -0.10;
     let dragStartFpYaw = 0;
@@ -3546,18 +3548,15 @@ export default function StudyRoom3D({
         const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
         if (myRoom) {
           fpPos.set(myRoom.seatWorldPos.x, FLOOR_2_Y + 1.25, myRoom.seatWorldPos.z + 0.35);
-          fpFloorY = FLOOR_2_Y;
           fpYaw = 0;
           fpPitch = -0.10;
         }
       } else if (resolved === 'table') {
         fpPos.set(table.centerX, 1.28, table.centerZ + 1.65);
-        fpFloorY = 0;
         fpYaw = 0.25;
         fpPitch = -0.16;
       } else if (resolved === 'lounge') {
         fpPos.set(lounge.centerX + 0.4, 1.15, lounge.centerZ + 0.5);
-        fpFloorY = 0;
         fpYaw = 0.45;
         fpPitch = -0.06;
       } else if (resolved === 'courtyard') {
@@ -3566,7 +3565,6 @@ export default function StudyRoom3D({
           personalAnnex.courtyardDeckY + 1.38,
           personalAnnex.pilotiCenter.z + 0.6
         );
-        fpFloorY = personalAnnex.courtyardDeckY;
         fpYaw = 0.32;
         fpPitch = -0.08;
       }
@@ -3644,6 +3642,10 @@ export default function StudyRoom3D({
         pointerDownMoved = false;
         canvas.style.cursor = dragMode === 'pan' ? 'move' : 'grabbing';
       } else if (activePointers.size === 2) {
+        if (firstPersonModeRef.current) {
+          pointerDownMoved = true;
+          return;
+        }
         const m = getPinchMetrics();
         lastPinchDist = m.dist;
         lastMidX = m.midX;
@@ -3898,6 +3900,10 @@ export default function StudyRoom3D({
           targetElevation = clamp(dragStartEl + dy * 0.0052, MIN_ELEVATION, 1.06);
         }
       } else if (activePointers.size === 2) {
+        if (firstPersonModeRef.current) {
+          pointerDownMoved = true;
+          return;
+        }
         const m = getPinchMetrics();
         if (lastPinchDist > 10 && m.dist > 10) {
           targetZoom = clamp(targetZoom * (m.dist / lastPinchDist), MIN_ZOOM, MAX_ZOOM);
@@ -4391,8 +4397,8 @@ export default function StudyRoom3D({
         }
       }
 
-      // WASD / 矢印キーによるカメラ自由移動（入力欄フォーカス中は無効）
-      if (pressedKeys.size > 0) {
+      // WASD / 矢印キーによるカメラ自由移動（一人称モード中は無効・目線のみ操作）
+      if (!isFpvNow && pressedKeys.size > 0) {
         let kx = 0;
         let kz = 0;
         if (pressedKeys.has('a') || pressedKeys.has('arrowleft')) kx -= 1;
@@ -4400,58 +4406,23 @@ export default function StudyRoom3D({
         if (pressedKeys.has('w') || pressedKeys.has('arrowup')) kz += 1;
         if (pressedKeys.has('s') || pressedKeys.has('arrowdown')) kz -= 1;
         if (kx !== 0 || kz !== 0) {
-          if (isFpvNow) {
-            const len = Math.hypot(kx, kz) || 1;
-            const nx = kx / len;
-            const nz = kz / len;
-            const walkSpeed = 2.4 * dt;
-            const fwdX = -Math.sin(fpYaw);
-            const fwdZ = -Math.cos(fpYaw);
-            const rightX = Math.cos(fpYaw);
-            const rightZ = -Math.sin(fpYaw);
-            fpPos.x = clamp(
-              fpPos.x + (nx * rightX + nz * fwdX) * walkSpeed,
-              mainMinX + 0.45,
-              wingMaxX - 0.45
-            );
-            fpPos.z = clamp(
-              fpPos.z + (nx * rightZ + nz * fwdZ) * walkSpeed,
-              wingMinZ + 0.45,
-              mainMaxZ - 0.45
-            );
-            if (
-              Math.abs(fpPos.x - STAIR_X) < 0.72 &&
-              fpPos.z >= STAIR_Z_END - 0.3 &&
-              fpPos.z <= STAIR_Z_START + 0.3
-            ) {
-              const stairT = clamp(
-                (STAIR_Z_START - fpPos.z) / Math.max(0.1, STAIR_Z_START - STAIR_Z_END),
-                0,
-                1
-              );
-              const targetFloorY = stairT * FLOOR_2_Y;
-              fpFloorY += (targetFloorY - fpFloorY) * (1 - Math.exp(-10 * dt));
-              fpPos.y = fpFloorY + 1.48;
-            }
-          } else {
-            releaseStudentFollow();
-            const moveSpeed = (4.2 / Math.max(0.75, currentZoom)) * dt;
-            const rightX = Math.cos(azimuth);
-            const rightZ = -Math.sin(azimuth);
-            const forwardX = -Math.sin(azimuth);
-            const forwardZ = -Math.cos(azimuth);
-            targetPanOffset.x = clamp(
-              targetPanOffset.x + (kx * rightX + kz * forwardX) * moveSpeed,
-              -maxPanX,
-              maxPanX
-            );
-            targetPanOffset.y = clamp(targetPanOffset.y, MIN_PAN_Y, MAX_PAN_Y);
-            targetPanOffset.z = clamp(
-              targetPanOffset.z + (kx * rightZ + kz * forwardZ) * moveSpeed,
-              -maxPanZ,
-              maxPanZ
-            );
-          }
+          releaseStudentFollow();
+          const moveSpeed = (4.2 / Math.max(0.75, currentZoom)) * dt;
+          const rightX = Math.cos(azimuth);
+          const rightZ = -Math.sin(azimuth);
+          const forwardX = -Math.sin(azimuth);
+          const forwardZ = -Math.cos(azimuth);
+          targetPanOffset.x = clamp(
+            targetPanOffset.x + (kx * rightX + kz * forwardX) * moveSpeed,
+            -maxPanX,
+            maxPanX
+          );
+          targetPanOffset.y = clamp(targetPanOffset.y, MIN_PAN_Y, MAX_PAN_Y);
+          targetPanOffset.z = clamp(
+            targetPanOffset.z + (kx * rightZ + kz * forwardZ) * moveSpeed,
+            -maxPanZ,
+            maxPanZ
+          );
         }
       }
 
@@ -5651,6 +5622,60 @@ export default function StudyRoom3D({
         renderer.shadowMap.needsUpdate = true;
         shadowDirty = false;
         lastShadowUpdateMs = nowMs;
+      }
+
+      // 一人称モード：自分のアバターの目線にカメラを滑らかに追従（移動・階段昇降・着席/起立・旋回）
+      if (isFpvNow) {
+        const myDesk = desks.find((d) => d.isMe) ?? desks[0];
+        const myMember = myDesk ? memberById.get(myDesk.studentId) : undefined;
+        const myActive =
+          myDesk &&
+          (myMember?.status === 'running' ||
+            myMember?.status === 'paused' ||
+            myDesk.leaving);
+
+        if (myDesk && myActive) {
+          myDesk.avatarGroup.updateMatrixWorld(true);
+          myDesk.rig.headPivot.getWorldPosition(tmpFpvEye);
+          tmpFpvEye.y += 0.14;
+
+          if (lastFpvAvatarRotY !== null && activePointers.size === 0) {
+            let dRot = myDesk.currentAvatarRotY - lastFpvAvatarRotY;
+            while (dRot > Math.PI) dRot -= Math.PI * 2;
+            while (dRot < -Math.PI) dRot += Math.PI * 2;
+            fpYaw += dRot;
+          }
+          lastFpvAvatarRotY = myDesk.currentAvatarRotY;
+        } else {
+          const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
+          if (myRoom) {
+            tmpFpvEye.set(myRoom.seatWorldPos.x, FLOOR_2_Y + 1.24, myRoom.seatWorldPos.z);
+          } else {
+            tmpFpvEye.set(table.centerX, 1.28, table.centerZ + 1.4);
+          }
+          lastFpvAvatarRotY = null;
+        }
+
+        if (!fpPosInitialized) {
+          fpPos.copy(tmpFpvEye);
+          fpYaw = myDesk && myActive ? myDesk.currentAvatarRotY : 0;
+          fpPitch = -0.10;
+          fpPosInitialized = true;
+        } else {
+          fpPos.lerp(tmpFpvEye, 1 - Math.exp(-12 * dt));
+        }
+
+        const cosP = Math.cos(fpPitch);
+        camera.position.copy(fpPos);
+        fpLookTarget.set(
+          fpPos.x - Math.sin(fpYaw) * cosP,
+          fpPos.y + Math.sin(fpPitch),
+          fpPos.z - Math.cos(fpYaw) * cosP
+        );
+        camera.lookAt(fpLookTarget);
+      } else {
+        fpPosInitialized = false;
+        lastFpvAvatarRotY = null;
       }
 
       if (enableDofRef.current && renderer.capabilities.isWebGL2) {

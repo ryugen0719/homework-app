@@ -3,6 +3,7 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import {
   getOutfitAccentColor,
   getSkinToneHex,
+  getSkinToneShade,
   resolveAvatarConfig,
   type VoxelAvatarConfig,
 } from '../../lib/avatar-config';
@@ -435,6 +436,7 @@ export interface SharedAvatarAssets {
   sockMat: THREE.MeshStandardMaterial;
   soleMat: THREE.MeshStandardMaterial;
   eyeMat: THREE.MeshStandardMaterial;
+  eyeIrisMat: THREE.MeshStandardMaterial;
   blushMat: THREE.MeshStandardMaterial;
   glassesMat: THREE.MeshStandardMaterial;
   mugMat: THREE.MeshStandardMaterial;
@@ -448,12 +450,13 @@ export function createSharedAvatarAssets(): SharedAvatarAssets {
     collarMat: new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.86 }),
     sockMat: new THREE.MeshStandardMaterial({ color: '#E2E8F0', roughness: 0.88 }),
     soleMat: new THREE.MeshStandardMaterial({ color: '#F1F5F9', roughness: 0.72 }),
-    eyeMat: new THREE.MeshStandardMaterial({ color: '#1E2430', roughness: 0.45 }),
+    eyeMat: new THREE.MeshStandardMaterial({ color: '#1D222B', roughness: 0.75 }),
+    eyeIrisMat: new THREE.MeshStandardMaterial({ color: '#9C5424', roughness: 0.72 }),
     blushMat: new THREE.MeshStandardMaterial({
-      color: '#F4A29E',
-      roughness: 0.88,
+      color: '#F2A794',
+      roughness: 0.90,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.72,
     }),
     glassesMat: new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.4, metalness: 0.25 }),
     mugMat: new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.38, metalness: 0.04 }),
@@ -506,9 +509,14 @@ export function buildMiniatureAvatar(
       ? defaultSkinMat
       : new THREE.MeshStandardMaterial({
           color: getSkinToneHex(resolved.skinTone),
-          roughness: 0.80,
-          metalness: 0.02,
+          roughness: 0.88,
+          metalness: 0.0,
         });
+  const skinShadeMat = new THREE.MeshStandardMaterial({
+    color: getSkinToneShade(resolved.skinTone),
+    roughness: 0.90,
+    metalness: 0.0,
+  });
 
   const torsoMat = new THREE.MeshStandardMaterial({ color: resolved.outfitColor, roughness: 0.72 });
   const accentMat = new THREE.MeshStandardMaterial({
@@ -523,9 +531,18 @@ export function buildMiniatureAvatar(
     color: SHOE_COLORS[Math.abs(seedIndex) % SHOE_COLORS.length],
     roughness: 0.66,
   });
+  const hairBaseColor = new THREE.Color(resolved.hairColor);
   const hairMat = new THREE.MeshStandardMaterial({
     color: resolved.hairColor,
-    roughness: 0.78,
+    roughness: 0.86,
+  });
+  const hairHighlightMat = new THREE.MeshStandardMaterial({
+    color: hairBaseColor.clone().lerp(new THREE.Color('#FFFFFF'), 0.14),
+    roughness: 0.84,
+  });
+  const hairShadeMat = new THREE.MeshStandardMaterial({
+    color: hairBaseColor.clone().lerp(new THREE.Color('#000000'), 0.16),
+    roughness: 0.88,
   });
 
   // 1. 骨盤ピボット（立位で y = 0.72m → 足裏が正確に y = 0.000m）
@@ -597,70 +614,129 @@ export function buildMiniatureAvatar(
   // 首
   addVoxelBox(torsoPivot, geo, skinMat, 0.105, 0.075, 0.105, 0, 0.44, 0, false);
 
-  // 4. 頭部ピボット（耳・控えめな目元と頬・眼鏡・4種のボクセル髪型）
+  // 4. 頭部ピボット（MagicaVoxel 厳密グリッド造形: v=0.038, 8×7×7 顔・2トーン縦長目・段差ヘア）
   const headPivot = new THREE.Group();
   headPivot.position.set(0, 0.465, 0);
   torsoPivot.add(headPivot);
 
-  addVoxelBox(headPivot, geo, skinMat, 0.275, 0.265, 0.265, 0, 0.135, 0, true);
-  addVoxelBox(headPivot, geo, skinMat, 0.028, 0.065, 0.045, -0.146, 0.125, 0.01, false);
-  addVoxelBox(headPivot, geo, skinMat, 0.028, 0.065, 0.045, 0.146, 0.125, 0.01, false);
+  const v = 0.038;
+  const hv = (
+    gx: number,
+    gy: number,
+    gz: number,
+    gw: number,
+    gh: number,
+    gd: number,
+    mat: THREE.Material,
+    cast = false
+  ) => addVoxelBox(headPivot, geo, mat, gw * v, gh * v, gd * v, gx * v, gy * v, gz * v, cast);
 
-  // 目元（-Zが正面）＆淡い頬
-  addVoxelBox(headPivot, geo, assets.eyeMat, 0.030, 0.036, 0.010, -0.058, 0.125, -0.135, false);
-  addVoxelBox(headPivot, geo, assets.eyeMat, 0.030, 0.036, 0.010, 0.058, 0.125, -0.135, false);
-  addVoxelBox(headPivot, geo, assets.blushMat, 0.038, 0.020, 0.008, -0.084, 0.092, -0.134, false);
-  addVoxelBox(headPivot, geo, assets.blushMat, 0.038, 0.020, 0.008, 0.084, 0.092, -0.134, false);
+  // 頭ブロック（8v × 7v × 7v）
+  hv(0, 3.5, 0, 8, 7, 7, skinMat, true);
+  // ボクセル耳（1v × 2v × 1v）
+  hv(-4.5, 2.5, 0.5, 1, 2, 1, skinShadeMat);
+  hv(4.5, 2.5, 0.5, 1, 2, 1, skinShadeMat);
 
-  // ボクセル眼鏡（髪型・服装と独立して ON/OFF 可能）
+  // 特徴的な2ボクセル縦長・2トーン目元（上：チャコール瞳、下：温かなアンバー虹彩）
+  hv(-1.5, 3.5, -3.55, 1, 1, 0.28, assets.eyeMat);
+  hv(-1.5, 2.5, -3.55, 1, 1, 0.28, assets.eyeIrisMat);
+  hv(1.5, 3.5, -3.55, 1, 1, 0.28, assets.eyeMat);
+  hv(1.5, 2.5, -3.55, 1, 1, 0.28, assets.eyeIrisMat);
+
+  // ボクセル頬チーク
+  hv(-2.5, 1.55, -3.52, 1, 0.85, 0.22, assets.blushMat);
+  hv(2.5, 1.55, -3.52, 1, 0.85, 0.22, assets.blushMat);
+
+  // グリッド整列ボクセル眼鏡（髪型・服装と独立して ON/OFF 可能）
   if (resolved.glasses) {
     for (const side of [-1, 1]) {
-      const cx = side * 0.058;
-      addVoxelBox(headPivot, geo, assets.glassesMat, 0.072, 0.012, 0.012, cx, 0.156, -0.142, false);
-      addVoxelBox(headPivot, geo, assets.glassesMat, 0.072, 0.012, 0.012, cx, 0.096, -0.142, false);
-      addVoxelBox(headPivot, geo, assets.glassesMat, 0.012, 0.072, 0.012, cx - 0.03, 0.126, -0.142, false);
-      addVoxelBox(headPivot, geo, assets.glassesMat, 0.012, 0.072, 0.012, cx + 0.03, 0.126, -0.142, false);
+      const cx = side * 1.5;
+      hv(cx, 4.3, -3.82, 2.4, 0.32, 0.32, assets.glassesMat);
+      hv(cx, 1.7, -3.82, 2.4, 0.32, 0.32, assets.glassesMat);
+      hv(cx - 1.04, 3.0, -3.82, 0.32, 2.6, 0.32, assets.glassesMat);
+      hv(cx + 1.04, 3.0, -3.82, 0.32, 2.6, 0.32, assets.glassesMat);
+      // テンプル（つる）
+      hv(side * 4.15, 3.2, -1.6, 0.3, 0.32, 4.2, assets.glassesMat);
     }
-    addVoxelBox(headPivot, geo, assets.glassesMat, 0.044, 0.012, 0.012, 0, 0.136, -0.142, false);
+    hv(0, 3.2, -3.82, 1.0, 0.32, 0.32, assets.glassesMat);
   }
 
   let ponytailPivot: THREE.Group | null = null;
   if (hairStyle === 0) {
-    // パート分けショート
-    addVoxelBox(headPivot, geo, hairMat, 0.295, 0.075, 0.285, 0, 0.258, 0.008, true);
-    addVoxelBox(headPivot, geo, hairMat, 0.175, 0.052, 0.036, -0.055, 0.222, -0.136, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.115, 0.038, 0.032, 0.088, 0.232, -0.136, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.292, 0.20, 0.075, 0, 0.148, 0.112, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.034, 0.12, 0.08, -0.138, 0.165, -0.055, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.034, 0.12, 0.08, 0.138, 0.165, -0.055, false);
+    // パート分けショート（段差ボクセルキャップ＋ハイライト束＋非対称前髪）
+    hv(0, 7.0, 0.25, 9, 2, 8, hairMat, true);
+    hv(-0.5, 8.5, 0.0, 6, 1, 5, hairMat, true);
+    hv(-1.0, 9.0, -0.5, 4, 1, 3, hairHighlightMat);
+    // 非対称前髪
+    hv(-2.0, 5.5, -4.0, 4, 2, 1, hairMat);
+    hv(-2.5, 6.0, -4.12, 2, 1, 0.5, hairHighlightMat);
+    hv(0.5, 6.0, -4.0, 1, 1, 1, hairMat);
+    hv(2.5, 5.5, -4.0, 3, 2, 1, hairMat);
+    hv(3.0, 4.5, -4.0, 1, 1, 1, hairShadeMat);
+    // もみあげ（段差）
+    hv(-4.25, 4.5, -2.0, 1, 3, 2, hairMat);
+    hv(4.25, 4.5, -2.0, 1, 3, 2, hairMat);
+    // 後ろ髪
+    hv(0, 4.5, 3.8, 9, 5, 1.2, hairMat);
+    hv(0, 1.5, 3.7, 8, 1.6, 1.1, hairShadeMat);
   } else if (hairStyle === 1) {
-    // ボブ／ミディアム
-    addVoxelBox(headPivot, geo, hairMat, 0.302, 0.082, 0.295, 0, 0.256, 0.008, true);
-    addVoxelBox(headPivot, geo, hairMat, 0.268, 0.048, 0.034, 0, 0.214, -0.136, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.296, 0.25, 0.085, 0, 0.125, 0.114, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.048, 0.23, 0.15, -0.142, 0.118, 0.015, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.048, 0.23, 0.15, 0.142, 0.118, 0.015, false);
+    // ボブ／ミディアム（斜め流し前髪＋厚みのあるサイドカーテン）
+    hv(0, 7.0, 0.25, 9.2, 2, 8.2, hairMat, true);
+    hv(-1.5, 8.3, 0.0, 4, 1, 5, hairHighlightMat, true);
+    hv(2.0, 8.2, 0.2, 3, 1, 4, hairMat);
+    // 斜め前髪（右中央にちょこんとおでこ抜け）
+    hv(-2.5, 5.3, -4.0, 3, 2.5, 1, hairMat);
+    hv(-0.2, 5.8, -4.0, 2, 1.5, 1, hairHighlightMat);
+    hv(2.5, 5.4, -4.0, 3, 2.2, 1, hairMat);
+    // ボブの厚いサイドカーテン
+    hv(-4.3, 3.2, -0.6, 1.2, 6, 4.5, hairMat);
+    hv(4.3, 3.2, -0.6, 1.2, 6, 4.5, hairMat);
+    hv(-4.3, 4.8, -2.5, 1.0, 2.2, 1.0, hairHighlightMat);
+    hv(4.3, 4.8, -2.5, 1.0, 2.2, 1.0, hairHighlightMat);
+    // 後ろ髪
+    hv(0, 3.2, 3.8, 9.4, 6.5, 1.4, hairMat);
+    hv(0, 0.4, 3.7, 8.8, 1.2, 1.2, hairShadeMat);
   } else if (hairStyle === 2) {
-    // ふんわりレイヤードショート
-    addVoxelBox(headPivot, geo, hairMat, 0.298, 0.074, 0.288, 0, 0.254, 0.006, true);
-    addVoxelBox(headPivot, geo, hairMat, 0.19, 0.042, 0.18, -0.025, 0.298, -0.01, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.13, 0.034, 0.14, 0.06, 0.292, 0.03, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.115, 0.046, 0.034, -0.078, 0.220, -0.136, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.115, 0.046, 0.034, 0.078, 0.220, -0.136, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.294, 0.215, 0.08, 0, 0.142, 0.112, false);
+    // レイヤードショート（多段トップ束＋段差生え際＋段差サイド）
+    hv(0, 7.0, 0.2, 9, 2, 8, hairMat, true);
+    hv(-0.5, 8.4, -0.2, 5, 1, 4, hairMat, true);
+    hv(1.2, 8.9, 0.6, 3, 1, 3, hairHighlightMat, true);
+    hv(-2.0, 8.4, 1.0, 2.5, 0.8, 2.5, hairHighlightMat);
+    // 段差生え際バング
+    hv(-2.5, 5.7, -4.0, 3, 1.5, 1, hairMat);
+    hv(2.5, 5.7, -4.0, 3, 1.5, 1, hairMat);
+    hv(0, 6.1, -4.0, 2, 1, 1, hairHighlightMat);
+    // 段差テンプルもみあげ
+    hv(-4.2, 4.2, -2.0, 1, 4, 2, hairMat);
+    hv(-4.2, 2.2, -2.5, 1, 2, 1, hairShadeMat);
+    hv(4.2, 4.2, -2.0, 1, 4, 2, hairMat);
+    hv(4.2, 2.2, -2.5, 1, 2, 1, hairShadeMat);
+    // 後ろ髪レイヤー
+    hv(0, 4.2, 3.8, 9, 5.2, 1.2, hairMat);
+    hv(0, 1.2, 3.7, 7.8, 1.5, 1.1, hairShadeMat);
   } else {
-    // ポニーテール（揺れピボット付き）
-    addVoxelBox(headPivot, geo, hairMat, 0.296, 0.076, 0.286, 0, 0.256, 0.008, true);
-    addVoxelBox(headPivot, geo, hairMat, 0.24, 0.046, 0.034, 0.015, 0.222, -0.136, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.292, 0.21, 0.076, 0, 0.145, 0.112, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.038, 0.15, 0.065, -0.14, 0.148, -0.035, false);
-    addVoxelBox(headPivot, geo, hairMat, 0.038, 0.15, 0.065, 0.14, 0.148, -0.035, false);
+    // ポニーテール（センター分け前髪＋ロングサイドロック＋揺れ段差テール）
+    hv(0, 7.0, 0.25, 9, 2, 8, hairMat, true);
+    hv(-1.8, 8.2, 0.0, 3.2, 0.8, 4.5, hairHighlightMat);
+    hv(1.8, 8.2, 0.0, 3.2, 0.8, 4.5, hairHighlightMat);
+    // センター分けバング
+    hv(-2.5, 5.4, -4.0, 3, 2.2, 1, hairMat);
+    hv(2.5, 5.4, -4.0, 3, 2.2, 1, hairMat);
+    hv(-3.2, 4.2, -3.9, 1, 1.4, 0.9, hairShadeMat);
+    hv(3.2, 4.2, -3.9, 1, 1.4, 0.9, hairShadeMat);
+    // 長めサイドロック
+    hv(-4.2, 3.5, -2.2, 1, 5, 1.5, hairMat);
+    hv(4.2, 3.5, -2.2, 1, 5, 1.5, hairMat);
+    // 後ろ髪
+    hv(0, 4.2, 3.8, 9, 5.2, 1.2, hairMat);
+    hv(0, 1.4, 3.7, 8, 1.4, 1.1, hairShadeMat);
 
     ponytailPivot = new THREE.Group();
-    ponytailPivot.position.set(0, 0.15, 0.155);
-    addVoxelBox(ponytailPivot, geo, accentMat, 0.078, 0.04, 0.046, 0, 0, 0.008, false);
-    addVoxelBox(ponytailPivot, geo, hairMat, 0.095, 0.19, 0.085, 0, -0.085, 0.048, false);
-    addVoxelBox(ponytailPivot, geo, hairMat, 0.072, 0.09, 0.066, 0, -0.195, 0.06, false);
+    ponytailPivot.position.set(0, 4.5 * v, 4.4 * v);
+    addVoxelBox(ponytailPivot, geo, accentMat, 2.0 * v, 1.2 * v, 1.2 * v, 0, 0, 0.4 * v, false);
+    addVoxelBox(ponytailPivot, geo, hairMat, 2.5 * v, 4.8 * v, 2.0 * v, 0, -2.3 * v, 1.4 * v, true);
+    addVoxelBox(ponytailPivot, geo, hairHighlightMat, 1.6 * v, 2.4 * v, 0.9 * v, -0.3 * v, -1.6 * v, 2.1 * v, false);
+    addVoxelBox(ponytailPivot, geo, hairShadeMat, 1.9 * v, 2.2 * v, 1.6 * v, 0, -5.2 * v, 1.7 * v, false);
     headPivot.add(ponytailPivot);
   }
 

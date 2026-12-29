@@ -372,7 +372,6 @@ function StudyRoomSection({
   } | null>(null);
   const [activeEditorAngle, setActiveEditorAngle] = useState<EditorCameraAngle>('front');
   const [firstPersonMode, setFirstPersonMode] = useState(false);
-  const [activeFpvAnchor, setActiveFpvAnchor] = useState<FpvAnchorId>('myroom');
   const [fpvAnchorCommand, setFpvAnchorCommand] = useState<{
     seq: number;
     anchor: FpvAnchorId;
@@ -420,13 +419,7 @@ function StudyRoomSection({
     setNotePopoverOpen(false);
     setFocusedStudentId(null);
     setFocusedPersonalRoomId(null);
-    setActiveFpvAnchor(anchor === 'here' ? 'myroom' : anchor);
     setFirstPersonMode(true);
-    setFpvAnchorCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, anchor }));
-  };
-
-  const jumpFpvAnchor = (anchor: FpvAnchorId) => {
-    setActiveFpvAnchor(anchor);
     setFpvAnchorCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, anchor }));
   };
 
@@ -1327,39 +1320,42 @@ function StudyRoomSection({
                 <Eye size={12} className="text-sky-500 shrink-0" />
                 <span>一人称</span>
               </span>
-              <div
-                role="group"
-                aria-label="一人称の視点スポット"
-                className={`inline-flex items-center gap-0.5 rounded-full p-0.5 ${
-                  isDark ? 'bg-white/10' : 'bg-slate-900/6'
-                }`}
-              >
-                {(
-                  [
-                    { id: 'myroom', label: '自室' },
-                    { id: 'table', label: '大机' },
-                    { id: 'lounge', label: '休憩' },
-                    { id: 'courtyard', label: '中庭' },
-                  ] as const
-                ).map((spot) => {
-                  const active = activeFpvAnchor === spot.id;
-                  return (
-                    <button
-                      key={spot.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => jumpFpvAnchor(spot.id)}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap ${
-                        active
-                          ? 'bg-[#3E5870] text-white shadow-xs'
-                          : `${mutedTextClass} hover:bg-current/5`
-                      }`}
-                    >
-                      {spot.label}
-                    </button>
-                  );
-                })}
-              </div>
+              {showControls && (
+                <div
+                  role="group"
+                  aria-label="移動する場所"
+                  className={`inline-flex items-center gap-0.5 rounded-full p-0.5 ${
+                    isDark ? 'bg-white/10' : 'bg-slate-900/6'
+                  }`}
+                >
+                  {(
+                    [
+                      { id: 'communal', label: '1F大机' },
+                      { id: 'personal', label: '2F個室' },
+                      { id: 'lounge', label: '1Fソファ' },
+                      { id: 'courtyard', label: '中庭' },
+                    ] as const
+                  ).map((spot) => {
+                    const active = Boolean(myTimer) && (myTimer?.studySpot || 'communal') === spot.id;
+                    return (
+                      <button
+                        key={spot.id}
+                        type="button"
+                        disabled={liveBusy}
+                        aria-pressed={active}
+                        onClick={() => handleMoveSpot(spot.id)}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap disabled:opacity-50 ${
+                          active
+                            ? 'bg-[#3E5870] text-white shadow-xs'
+                            : `${mutedTextClass} hover:bg-current/5`
+                        }`}
+                      >
+                        {spot.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <button
                 type="button"
                 onClick={exitFirstPerson}
@@ -1379,7 +1375,7 @@ function StudyRoomSection({
                   : 'bg-white/75 text-slate-700'
               }`}
             >
-              ドラッグで見回し · WASD / 矢印キーで歩行 · Escで終了
+              ドラッグで目線を変更 · 移動すると自動でついていきます · Escで終了
             </p>
           </div>
         </>
