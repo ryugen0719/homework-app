@@ -18,22 +18,23 @@ import {
   createSoftBoxGeometry,
 } from './geometryBuilders';
 import { getDeskMatTexture } from './textures';
-import type { StudyRoomMember } from './types';
+import type { LoungeSlot, StudyRoomMember } from './types';
 
-export const FLOOR_2_Y = 2.25;
-export const WING_MIN_X = -0.85;
-export const WING_MIN_Z = -4.30;
-export const WING_MAX_Z = -0.15;
-export const ALCOVE_MAX_X = 0.90;
-export const CUBICLE_W = 1.45;
-export const CUBICLE_D = 2.45;
-export const GALLERY_WALK_Z = -0.95;
+export const FLOOR_2_Y = 2.75;
+export const WING_MIN_X = -1.10;
+export const WING_MAX_X = 8.10;
+export const WING_MIN_Z = -5.60;
+export const WING_MAX_Z = -0.35;
+export const ALCOVE_MAX_X = 1.68;
+export const CUBICLE_W = 2.12;
+export const CUBICLE_D = 3.31;
+export const GALLERY_WALK_Z = -1.15;
 
-export const STAIR_X = -0.22;
-export const STAIR_W = 0.94;
-export const STAIR_Z_START = 2.85;
+export const STAIR_X = 0.42;
+export const STAIR_W = 1.06;
+export const STAIR_Z_START = 3.65;
 export const STAIR_Z_END = -0.35;
-export const STAIR_STEPS = 14;
+export const STAIR_STEPS = 16;
 
 export interface PersonalStairWaypoint {
   x: number;
@@ -51,18 +52,24 @@ export interface PersonalRoomRuntime {
   worldCenter: THREE.Vector3;
   seatWorldPos: THREE.Vector3;
   standWorldPos: THREE.Vector3;
+  doorwayWorldPos: THREE.Vector3;
   seatY: number;
   seatRotY: number;
   roomGroup: THREE.Group;
+  chairGroup: THREE.Group;
   deskCustomGroup: THREE.Group;
   deskLevelGroup: THREE.Group;
   lampContainer: THREE.Group;
   lampBulbMat: THREE.MeshStandardMaterial;
   deskMatMeshMat: THREE.MeshStandardMaterial;
+  roomNumber: number;
   nameplateCanvas: HTMLCanvasElement;
   nameplateTex: THREE.CanvasTexture;
   statusCanvas: HTMLCanvasElement;
   statusTex: THREE.CanvasTexture;
+  stickyNoteCanvas: HTMLCanvasElement;
+  stickyNoteTex: THREE.CanvasTexture;
+  stickyNoteGroup: THREE.Group;
   animatedDecorNodes: DeskAnimatedNode[];
   lastSig: string;
   tabletopSurfaceY: number;
@@ -76,6 +83,9 @@ export interface PersonalAnnexResult {
   pilotiCenter: THREE.Vector3;
   stairCenter: THREE.Vector3;
   stairWaypoints: PersonalStairWaypoint[];
+  courtyardSlots: LoungeSlot[];
+  courtyardDeckY: number;
+  courtyardHighlightBounds: { minX: number; maxX: number; minZ: number; maxZ: number; y: number };
   doorWorldX: number;
   doorThresholdZ: number;
   doorInnerZ: number;
@@ -89,10 +99,13 @@ export interface PersonalAnnexResult {
   disposables: THREE.CanvasTexture[];
   backWallFadeRefs: THREE.Object3D[];
   leftWallFadeRefs: THREE.Object3D[];
+  animateCourtyard: (tSec: number) => void;
+  triggerCatHappy: () => void;
 }
 
 function drawRoomNameplate(
   canvas: HTMLCanvasElement,
+  roomNumber: number,
   displayName: string,
   level: DeskLevel,
   accentColor: string,
@@ -103,69 +116,278 @@ function drawRoomNameplate(
   const w = canvas.width;
   const h = canvas.height;
 
-  ctx.fillStyle = isMe ? '#24364B' : '#FAF5EB';
+  // Architectural wooden plaque base
+  const woodGrad = ctx.createLinearGradient(0, 0, 0, h);
+  if (isMe) {
+    woodGrad.addColorStop(0, '#314961');
+    woodGrad.addColorStop(1, '#203142');
+  } else {
+    woodGrad.addColorStop(0, '#F5E7CE');
+    woodGrad.addColorStop(1, '#E5CFA9');
+  }
+  ctx.fillStyle = woodGrad;
   ctx.fillRect(0, 0, w, h);
 
-  ctx.fillStyle = accentColor || '#627586';
-  ctx.fillRect(0, 0, 12, h);
+  // Subtle horizontal wood grain streaks
+  ctx.fillStyle = isMe ? 'rgba(255,255,255,0.04)' : 'rgba(138,98,52,0.06)';
+  for (let y = 12; y < h; y += 16) {
+    ctx.fillRect(0, y, w, 3);
+  }
 
-  ctx.fillStyle = isMe ? '#F8FAFC' : '#1E293B';
-  ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
-  ctx.textBaseline = 'middle';
+  // Inner carved border
+  ctx.strokeStyle = isMe ? 'rgba(229,189,103,0.52)' : 'rgba(138,98,52,0.28)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(8, 8, w - 16, h - 16);
+
+  // Left color accent bar
+  ctx.fillStyle = accentColor || '#47627A';
+  ctx.fillRect(8, 8, 14, h - 16);
+
+  // Tiny brass corner pins
+  const drawPin = (px: number, py: number) => {
+    const pg = ctx.createRadialGradient(px - 2, py - 2, 1, px, py, 7);
+    pg.addColorStop(0, '#FFF1BD');
+    pg.addColorStop(0.55, '#D4A847');
+    pg.addColorStop(1, '#8C6820');
+    ctx.fillStyle = pg;
+    ctx.beginPath();
+    ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  drawPin(30, 22);
+  drawPin(w - 24, 22);
+  drawPin(30, h - 22);
+  drawPin(w - 24, h - 22);
+
+  // Micro room number tag
+  const roomTag = `ROOM ${String(roomNumber).padStart(2, '0')}`;
+  ctx.fillStyle = isMe ? '#B9D0E6' : '#7B6244';
+  ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
+  ctx.textBaseline = 'top';
   ctx.textAlign = 'left';
-  ctx.fillText(displayName.slice(0, 6), 22, h / 2 + 1);
+  ctx.fillText(roomTag, 46, 20);
 
+  // Display name
+  ctx.fillStyle = isMe ? '#F8FAFC' : '#24303C';
+  ctx.font = 'bold 50px system-ui, -apple-system, sans-serif';
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillText(displayName.slice(0, 6), 46, 100);
+
+  // Metallic Lv emblem
   const badgeText = `Lv.${level}`;
-  ctx.font = 'bold 20px system-ui, -apple-system, sans-serif';
-  const badgeW = 64;
-  const badgeH = 34;
-  const bx = w - badgeW - 12;
+  const badgeW = 114;
+  const badgeH = 62;
+  const bx = w - badgeW - 36;
   const by = (h - badgeH) / 2;
-  ctx.fillStyle = level >= 4 ? '#E5BD67' : level >= 3 ? '#7D9984' : '#627586';
+  const metalGrad = ctx.createLinearGradient(bx, by, bx, by + badgeH);
+  if (level >= 4) {
+    metalGrad.addColorStop(0, '#FCE694');
+    metalGrad.addColorStop(0.5, '#E4B84A');
+    metalGrad.addColorStop(1, '#B38322');
+  } else if (level >= 3) {
+    metalGrad.addColorStop(0, '#96BE9B');
+    metalGrad.addColorStop(1, '#588261');
+  } else if (level >= 2) {
+    metalGrad.addColorStop(0, '#89ACC8');
+    metalGrad.addColorStop(1, '#4C6F8A');
+  } else {
+    metalGrad.addColorStop(0, '#7B8FA1');
+    metalGrad.addColorStop(1, '#4D6172');
+  }
+  ctx.fillStyle = metalGrad;
   ctx.beginPath();
-  ctx.roundRect(bx, by, badgeW, badgeH, 8);
+  ctx.roundRect(bx, by, badgeW, badgeH, 14);
   ctx.fill();
-  ctx.fillStyle = level >= 4 ? '#1E293B' : '#FFFFFF';
+  ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.fillStyle = level >= 4 ? '#2B2212' : '#FFFFFF';
+  ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(badgeText, bx + badgeW / 2, h / 2 + 1);
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeText, bx + badgeW / 2, by + badgeH / 2 + 1);
+}
+
+type StatusVectorIcon =
+  | 'book'
+  | 'pencil'
+  | 'tree'
+  | 'sofa'
+  | 'utensils'
+  | 'walk'
+  | 'coffee'
+  | 'bag'
+  | 'bath'
+  | 'moon'
+  | 'sparkle'
+  | 'pin';
+
+function drawStatusVectorIcon(
+  ctx: CanvasRenderingContext2D,
+  kind: StatusVectorIcon,
+  cx: number,
+  cy: number,
+  size: number,
+  color: string
+): void {
+  const r = size / 2;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  switch (kind) {
+    case 'book':
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.65);
+      ctx.lineTo(0, r * 0.72);
+      ctx.moveTo(0, -r * 0.65);
+      ctx.lineTo(-r * 0.8, -r * 0.45);
+      ctx.lineTo(-r * 0.8, r * 0.55);
+      ctx.lineTo(0, r * 0.72);
+      ctx.moveTo(0, -r * 0.65);
+      ctx.lineTo(r * 0.8, -r * 0.45);
+      ctx.lineTo(r * 0.8, r * 0.55);
+      ctx.lineTo(0, r * 0.72);
+      ctx.stroke();
+      break;
+    case 'pencil':
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.65, r * 0.65);
+      ctx.lineTo(-r * 0.5, r * 0.12);
+      ctx.lineTo(r * 0.45, -r * 0.75);
+      ctx.lineTo(r * 0.75, -r * 0.45);
+      ctx.lineTo(-r * 0.2, r * 0.45);
+      ctx.closePath();
+      ctx.stroke();
+      break;
+    case 'sofa':
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.78, -r * 0.25, r * 1.56, r * 0.65, 4);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.62, -r * 0.25);
+      ctx.lineTo(-r * 0.62, -r * 0.6);
+      ctx.lineTo(r * 0.62, -r * 0.6);
+      ctx.lineTo(r * 0.62, -r * 0.25);
+      ctx.moveTo(-r * 0.62, r * 0.42);
+      ctx.lineTo(-r * 0.62, r * 0.68);
+      ctx.moveTo(r * 0.62, r * 0.42);
+      ctx.lineTo(r * 0.62, r * 0.68);
+      ctx.stroke();
+      break;
+    case 'tree':
+      ctx.beginPath();
+      ctx.moveTo(0, -r * 0.82);
+      ctx.lineTo(-r * 0.62, r * 0.05);
+      ctx.lineTo(r * 0.62, r * 0.05);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.05);
+      ctx.lineTo(0, r * 0.75);
+      ctx.stroke();
+      break;
+    case 'coffee':
+      ctx.beginPath();
+      ctx.roundRect(-r * 0.58, -r * 0.3, r * 1.0, r * 0.85, 4);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(r * 0.44, r * 0.12, r * 0.24, -Math.PI / 2, Math.PI / 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.68, r * 0.68);
+      ctx.lineTo(r * 0.58, r * 0.68);
+      ctx.stroke();
+      break;
+    case 'utensils':
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.4, -r * 0.7);
+      ctx.lineTo(-r * 0.4, r * 0.7);
+      ctx.moveTo(-r * 0.6, -r * 0.7);
+      ctx.lineTo(-r * 0.6, -r * 0.15);
+      ctx.moveTo(-r * 0.2, -r * 0.7);
+      ctx.lineTo(-r * 0.2, -r * 0.15);
+      ctx.moveTo(r * 0.4, r * 0.7);
+      ctx.lineTo(r * 0.4, -r * 0.7);
+      ctx.arc(r * 0.25, -r * 0.3, r * 0.22, -Math.PI / 2, Math.PI / 2);
+      ctx.stroke();
+      break;
+    case 'moon':
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.62, 0.6, Math.PI * 1.75);
+      ctx.stroke();
+      break;
+    default:
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+  }
+  ctx.restore();
 }
 
 function resolveStatusDisplay(
   member: StudyRoomMember | undefined,
   roomStatus: DeskRoomStatus | null | undefined
-): { label: string; bgColor: string; textColor: string } {
+): { label: string; icon: StatusVectorIcon | null; bgColor: string; textColor: string } {
   if (member?.status === 'running' && member.studySpot === 'personal') {
     return {
-      label: '📚 個室で勉強中',
+      label: '2F個室で勉強中',
+      icon: 'book',
       bgColor: '#285240',
       textColor: '#ECFDF5',
     };
   }
   if (member?.status === 'running') {
     return {
-      label: '✏️ 1F大机で勉強中',
+      label: '1F大机で勉強中',
+      icon: 'pencil',
       bgColor: '#314D6A',
       textColor: '#EFF6FF',
     };
   }
   if (member?.status === 'paused') {
+    if (member.studySpot === 'courtyard') {
+      return {
+        label: '中庭ベンチ休憩',
+        icon: 'tree',
+        bgColor: '#3F6A52',
+        textColor: '#ECFDF5',
+      };
+    }
     return {
-      label: '☕ ラウンジ休憩',
+      label: '1Fソファ休憩',
+      icon: 'sofa',
       bgColor: '#7A572A',
       textColor: '#FFFBEB',
     };
   }
   if (roomStatus && roomStatus.text) {
     const presetMeta = getRoomStatusPreset(roomStatus.preset);
-    const emoji = presetMeta?.emoji || '📌';
+    const iconMap: Record<string, StatusVectorIcon> = {
+      meal: 'utensils',
+      out: 'walk',
+      break: 'coffee',
+      club: 'bag',
+      bath: 'bath',
+      sleep: 'moon',
+      free: 'sparkle',
+    };
     return {
-      label: `${emoji} ${roomStatus.text}`,
-      bgColor: presetMeta?.color || '#627586',
+      label: roomStatus.text,
+      icon: presetMeta ? (iconMap[presetMeta.id] ?? 'pin') : 'pin',
+      bgColor: presetMeta?.color || '#47627A',
       textColor: '#FFFFFF',
     };
   }
   return {
     label: '空室',
+    icon: null,
     bgColor: '#E8DFCE',
     textColor: '#525E6B',
   };
@@ -181,24 +403,224 @@ function drawStatusPlaque(
   const w = canvas.width;
   const h = canvas.height;
   const st = resolveStatusDisplay(member, roomStatus);
+  const isOccupied = member?.status === 'running' || member?.status === 'paused' || Boolean(roomStatus?.text);
 
   ctx.clearRect(0, 0, w, h);
+
+  // Wooden outer hanging board
+  const boardGrad = ctx.createLinearGradient(0, 0, 0, h);
+  boardGrad.addColorStop(0, '#E9D3AF');
+  boardGrad.addColorStop(1, '#CFAF82');
+  ctx.fillStyle = boardGrad;
+  ctx.beginPath();
+  ctx.roundRect(4, 4, w - 8, h - 8, 22);
+  ctx.fill();
+
+  ctx.strokeStyle = isOccupied ? '#F4C968' : 'rgba(110,80,44,0.34)';
+  ctx.lineWidth = isOccupied ? 5 : 3;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, w - 12, h - 12, 20);
+  ctx.stroke();
+
+  // Inner status pill
   ctx.fillStyle = st.bgColor;
   ctx.beginPath();
-  ctx.roundRect(4, 4, w - 8, h - 8, 16);
+  ctx.roundRect(16, 15, w - 32, h - 30, 14);
   ctx.fill();
 
   ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.roundRect(6, 6, w - 12, h - 12, 14);
+  ctx.lineWidth = 2.5;
   ctx.stroke();
 
   ctx.fillStyle = st.textColor;
-  ctx.font = 'bold 28px system-ui, -apple-system, sans-serif';
+  ctx.font = 'bold 40px system-ui, -apple-system, sans-serif';
   ctx.textBaseline = 'middle';
+  const shortLabel = st.label.slice(0, 10);
+  if (st.icon) {
+    const iconSize = 32;
+    const gap = 14;
+    const textW = ctx.measureText(shortLabel).width;
+    const totalW = iconSize + gap + textW;
+    const startX = (w - totalW) / 2;
+    drawStatusVectorIcon(ctx, st.icon, startX + iconSize / 2, h / 2 + 1, iconSize, st.textColor);
+    ctx.textAlign = 'left';
+    ctx.fillText(shortLabel, startX + iconSize + gap, h / 2 + 2);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.fillText(shortLabel, w / 2, h / 2 + 2);
+  }
+}
+
+function drawStickyNotePlaque(canvas: HTMLCanvasElement, text: string): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Pastel butter-yellow sticky note body
+  const bg = ctx.createLinearGradient(0, 0, w, h);
+  bg.addColorStop(0, '#FFF6B8');
+  bg.addColorStop(1, '#FDE68A');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.moveTo(8, 18);
+  ctx.lineTo(w - 8, 18);
+  ctx.lineTo(w - 8, h - 42);
+  ctx.lineTo(w - 42, h - 8);
+  ctx.lineTo(8, h - 8);
+  ctx.closePath();
+  ctx.fill();
+
+  // Subtle folded corner crease
+  ctx.fillStyle = '#EBD06E';
+  ctx.beginPath();
+  ctx.moveTo(w - 42, h - 8);
+  ctx.lineTo(w - 42, h - 42);
+  ctx.lineTo(w - 8, h - 42);
+  ctx.closePath();
+  ctx.fill();
+
+  // Top translucent masking tape
+  ctx.fillStyle = 'rgba(255,255,255,0.68)';
+  ctx.fillRect(w / 2 - 44, 4, 88, 28);
+
+  // Subtle note text (wrap up to 2 short lines)
+  const clean = text.trim().slice(0, 14);
+  const line1 = clean.slice(0, 7);
+  const line2 = clean.slice(7, 14);
+  ctx.fillStyle = '#3B321C';
   ctx.textAlign = 'center';
-  ctx.fillText(st.label.slice(0, 11), w / 2, h / 2 + 1);
+  ctx.textBaseline = 'middle';
+  ctx.font = 'bold 34px system-ui, -apple-system, sans-serif';
+  if (line2) {
+    ctx.fillText(line1, w / 2, h * 0.43);
+    ctx.fillText(line2, w / 2, h * 0.67);
+  } else {
+    ctx.fillText(line1, w / 2, h * 0.55);
+  }
+}
+
+/**
+ * 陽だまりで丸まって眠るローポリ茶トラ猫（クリックで耳ピン＋喜びホップ）
+ */
+function buildSleepingCourtyardCat(): {
+  group: THREE.Group;
+  bodyPivot: THREE.Group;
+  earL: THREE.Mesh;
+  earR: THREE.Mesh;
+  tailTipPivot: THREE.Group;
+  hitbox: THREE.Mesh;
+} {
+  const group = new THREE.Group();
+  const bodyPivot = new THREE.Group();
+  group.add(bodyPivot);
+
+  const furOrange = new THREE.MeshStandardMaterial({ color: '#DF8E4E', roughness: 0.86 });
+  const furStripe = new THREE.MeshStandardMaterial({ color: '#B0622F', roughness: 0.88 });
+  const furCream = new THREE.MeshStandardMaterial({ color: '#F6E6CF', roughness: 0.88 });
+  const pinkMat = new THREE.MeshStandardMaterial({ color: '#E89AA5', roughness: 0.72 });
+  const eyeMat = new THREE.MeshStandardMaterial({ color: '#3B291E', roughness: 0.60 });
+
+  // Soft curled sleeping cushion mat underneath cat
+  const catMat = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.30, 0.032, 12),
+    new THREE.MeshStandardMaterial({ color: '#E8DEC8', roughness: 0.94 })
+  );
+  catMat.position.y = 0.016;
+  catMat.receiveShadow = true;
+  group.add(catMat);
+
+  // Curled torso
+  const body = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), furOrange);
+  body.scale.set(1.22, 0.74, 0.96);
+  body.position.set(-0.02, 0.125, 0.01);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  bodyPivot.add(body);
+
+  // Tabby stripes across back
+  for (let i = 0; i < 3; i += 1) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.038, 0.24), furStripe);
+    stripe.position.set(-0.10 + i * 0.075, 0.215, 0.01);
+    stripe.rotation.z = (i - 1) * 0.14;
+    bodyPivot.add(stripe);
+  }
+
+  // Head
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.115, 10, 8), furOrange);
+  head.scale.set(1.08, 0.92, 0.98);
+  head.position.set(0.15, 0.145, 0.09);
+  head.castShadow = true;
+  bodyPivot.add(head);
+
+  const muzzle = new THREE.Mesh(new THREE.SphereGeometry(0.052, 8, 6), furCream);
+  muzzle.scale.set(1.15, 0.72, 0.85);
+  muzzle.position.set(0.23, 0.12, 0.12);
+  bodyPivot.add(muzzle);
+
+  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.018, 0.022), pinkMat);
+  nose.position.set(0.275, 0.132, 0.135);
+  bodyPivot.add(nose);
+
+  // Cozy closed eyes
+  for (const zOff of [-0.032, 0.032]) {
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.009, 0.028), eyeMat);
+    eye.position.set(0.242, 0.165, 0.11 + zOff);
+    eye.rotation.y = 0.35;
+    bodyPivot.add(eye);
+  }
+
+  // Ears (animated when petted)
+  const earGeo = new THREE.ConeGeometry(0.042, 0.075, 4);
+  const earL = new THREE.Mesh(earGeo, furOrange);
+  earL.position.set(0.135, 0.242, 0.028);
+  earL.rotation.set(-0.22, 0.2, 0.12);
+  earL.castShadow = true;
+  bodyPivot.add(earL);
+
+  const earR = new THREE.Mesh(earGeo, furOrange);
+  earR.position.set(0.155, 0.242, 0.148);
+  earR.rotation.set(0.22, 0.2, -0.08);
+  earR.castShadow = true;
+  bodyPivot.add(earR);
+
+  // Tucked front paws
+  const pawGeo = new THREE.SphereGeometry(0.042, 7, 6);
+  const pawL = new THREE.Mesh(pawGeo, furCream);
+  pawL.scale.set(1.2, 0.65, 0.9);
+  pawL.position.set(0.14, 0.056, 0.18);
+  bodyPivot.add(pawL);
+
+  const pawR = new THREE.Mesh(pawGeo, furCream);
+  pawR.scale.set(1.2, 0.65, 0.9);
+  pawR.position.set(0.21, 0.056, 0.02);
+  bodyPivot.add(pawR);
+
+  // Curled tail with movable tip
+  const tailBase = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.036, 0.20, 7), furOrange);
+  tailBase.position.set(-0.21, 0.068, 0.09);
+  tailBase.rotation.set(0.18, 0.25, Math.PI / 2 - 0.18);
+  bodyPivot.add(tailBase);
+
+  const tailTipPivot = new THREE.Group();
+  tailTipPivot.position.set(-0.18, 0.066, 0.16);
+  const tailTip = new THREE.Mesh(new THREE.CylinderGeometry(0.020, 0.028, 0.16, 7), furStripe);
+  tailTip.position.set(0.06, 0.0, 0.04);
+  tailTip.rotation.set(0, -0.62, Math.PI / 2);
+  tailTipPivot.add(tailTip);
+  bodyPivot.add(tailTipPivot);
+
+  // Clickable pet hitbox
+  const hitbox = new THREE.Mesh(
+    new THREE.BoxGeometry(0.68, 0.44, 0.68),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  hitbox.position.set(0, 0.22, 0);
+  hitbox.userData.petCat = true;
+  group.add(hitbox);
+
+  return { group, bodyPivot, earL, earR, tailTipPivot, hitbox };
 }
 
 /**
@@ -325,8 +747,6 @@ export function buildPersonalRoomsAnnex(params: {
     lampMetalMat,
     lampBrassMat,
     mugMat,
-    plantLeafMatA,
-    plantLeafMatB,
     stemMat,
     rugTex,
     birchTex,
@@ -349,10 +769,9 @@ export function buildPersonalRoomsAnnex(params: {
   const backWallFadeRefs: THREE.Object3D[] = [];
   const leftWallFadeRefs: THREE.Object3D[] = [];
 
-  const count = Math.max(1, members.length);
-  const rowCount = Math.max(4, count - 1);
+  const rowCount = 3; // 固定4個室（Room 1 アルコーブ ＋ Room 2〜4 ゆったり列個室）
   const wingMinX = WING_MIN_X;
-  const wingMaxX = ALCOVE_MAX_X + rowCount * CUBICLE_W;
+  const wingMaxX = WING_MAX_X; // -1.10 + 2.78 + 3*2.12 ≈ 8.04 → 8.10m
   const wingMinZ = WING_MIN_Z;
   const wingMaxZ = WING_MAX_Z;
   const wingW = wingMaxX - wingMinX;
@@ -360,40 +779,33 @@ export function buildPersonalRoomsAnnex(params: {
   const wingCenterX = (wingMinX + wingMaxX) / 2;
   const wingCenterZ = (wingMinZ + wingMaxZ) / 2;
 
-  const wallT = 0.10;
+  const wallT = 0.12;
   const fasciaH = 0.24;
-  const fasciaT = 0.10;
-  const f2SoffitY = FLOOR_2_Y - fasciaH;
+  const fasciaT = 0.12;
+  const f2SoffitY = FLOOR_2_Y - fasciaH; // 2.51m clear ceiling height!
 
   // ── 共通PBRマテリアル（Wood / Concrete / Metal / Glass / Foliage） ──
   const birchMat = new THREE.MeshStandardMaterial({
-    color: '#E2CCA9',
+    color: '#EACFA3',
     map: birchTex,
     bumpMap: woodBumpTex,
     bumpScale: 0.014,
-    roughness: 0.78,
+    roughness: 0.76,
   });
   const woodDeckMat = new THREE.MeshStandardMaterial({
-    color: '#E8D8BC',
+    color: '#EBD3AE',
     map: woodDeckTex,
     bumpMap: woodBumpTex,
     bumpScale: 0.018,
-    roughness: 0.82,
+    roughness: 0.80,
   });
   const steelMat = new THREE.MeshStandardMaterial({
-    color: '#627586',
-    roughness: 0.42,
-    metalness: 0.34,
-  });
-  const lWingMat = new THREE.MeshStandardMaterial({
-    color: '#748899',
-    bumpMap: plasterBumpTex,
-    bumpScale: 0.010,
-    roughness: 0.78,
-    metalness: 0.06,
+    color: '#47627A',
+    roughness: 0.38,
+    metalness: 0.38,
   });
   const dividerMat = new THREE.MeshStandardMaterial({
-    color: '#D5DDD5',
+    color: '#DCE3DB',
     bumpMap: plasterBumpTex,
     bumpScale: 0.010,
     roughness: 0.90,
@@ -405,13 +817,21 @@ export function buildPersonalRoomsAnnex(params: {
     roughness: 0.90,
   });
   const planterMat = new THREE.MeshStandardMaterial({
-    color: '#D8D4CC',
+    color: '#DFDAD1',
     bumpMap: plasterBumpTex,
     bumpScale: 0.016,
     roughness: 0.90,
   });
-  const leafMatC = new THREE.MeshStandardMaterial({
-    color: '#9CB89E',
+  const ficusLeafMatA = new THREE.MeshStandardMaterial({
+    color: '#4E8A5B',
+    roughness: 0.86,
+  });
+  const ficusLeafMatB = new THREE.MeshStandardMaterial({
+    color: '#6BA470',
+    roughness: 0.84,
+  });
+  const ficusLeafMatC = new THREE.MeshStandardMaterial({
+    color: '#8EC282',
     roughness: 0.82,
   });
   const glassRailMat = new THREE.MeshPhysicalMaterial({
@@ -456,9 +876,9 @@ export function buildPersonalRoomsAnnex(params: {
   eastSlab.receiveShadow = true;
   annexGroup.add(eastSlab);
 
-  // ── 2. 階段下の構造コア壁 ＋ 窪んだ木製玄関ドア（doorPivot） ──
+  // ── 2. 階段下の構造コア壁 ＋ 窪んだ木製玄関ドア（coreZEnd = -1.85 で階段下通路を広く開放！） ──
   const coreZStart = wingMinZ + wallT;
-  const coreZEnd = -0.45;
+  const coreZEnd = -1.85;
   const coreD = coreZEnd - coreZStart;
   const coreW = mainMaxX - wingMinX;
   const coreWall = new THREE.Mesh(
@@ -474,26 +894,25 @@ export function buildPersonalRoomsAnnex(params: {
   coreWall.receiveShadow = true;
   annexGroup.add(coreWall);
 
-  // ドア（階段右側 x = +0.55, z = -0.44、階段右ささら桁 x = +0.25 と完全非干渉）
-  const doorWorldX = 0.54;
+  // ドア（階段左側 x = -0.58, z = -0.55）
+  const doorWorldX = -0.58;
   const doorThresholdZ = coreZEnd + 0.04;
-  const doorInnerZ = doorThresholdZ + 0.52;
-  const doorW = 0.50;
-  const doorH = 1.68;
+  const doorInnerZ = doorThresholdZ + 0.62;
+  const doorW = 0.68;
+  const doorH = 2.02;
 
   const doorFrameMat = new THREE.MeshStandardMaterial({ color: '#4E6070', roughness: 0.72 });
   const doorFrameBack = new THREE.Mesh(
-    new THREE.BoxGeometry(doorW + 0.08, doorH + 0.05, 0.05),
+    new THREE.BoxGeometry(doorW + 0.10, doorH + 0.06, 0.06),
     doorFrameMat
   );
-  doorFrameBack.position.set(doorWorldX, doorH / 2 + 0.01, coreZEnd + 0.025);
+  doorFrameBack.position.set(doorWorldX, doorH / 2 + 0.01, coreZEnd + 0.03);
   annexGroup.add(doorFrameBack);
 
   const doorPivot = new THREE.Group();
-  // フレーム前面 (-0.400) より +2mm 手前から扉面を配置してめり込み・Z-fightingゼロ
-  doorPivot.position.set(doorWorldX - doorW / 2, 0.01, coreZEnd + 0.072);
+  doorPivot.position.set(doorWorldX - doorW / 2, 0.01, coreZEnd + 0.082);
   const doorLeaf = new THREE.Mesh(
-    new THREE.BoxGeometry(doorW - 0.02, doorH - 0.02, 0.04),
+    new THREE.BoxGeometry(doorW - 0.02, doorH - 0.02, 0.045),
     new THREE.MeshStandardMaterial({ color: '#586A7A', roughness: 0.64 })
   );
   doorLeaf.position.set((doorW - 0.02) / 2, (doorH - 0.02) / 2, 0);
@@ -501,15 +920,14 @@ export function buildPersonalRoomsAnnex(params: {
   doorPivot.add(doorLeaf);
 
   const doorHandle = new THREE.Mesh(
-    new THREE.BoxGeometry(0.03, 0.14, 0.035),
+    new THREE.BoxGeometry(0.035, 0.18, 0.04),
     lampBrassMat
   );
-  doorHandle.position.set(doorW - 0.10, 0.86, 0.032);
+  doorHandle.position.set(doorW - 0.12, 0.98, 0.036);
   doorPivot.add(doorHandle);
   annexGroup.add(doorPivot);
 
-  // ── 3. 1Fピロティ中庭（ウッドデッキ・背面壁＋掲示板・鉄骨柱6本・フィカス3本・ベンチ2脚・カフェ） ──
-  // 背面壁（x ∈ [mainMaxX, wingMaxX]、coreWallと非重複）
+  // ── 3. 1Fピロティ中庭（ウッドデッキ・背面壁＋掲示板・鉄骨柱6本・フィカス3本・洗練ベンチ3脚・カフェ） ──
   const pilotiBackWallMat = registerBackFade(
     new THREE.MeshStandardMaterial({
       color: wallColor,
@@ -528,15 +946,15 @@ export function buildPersonalRoomsAnnex(params: {
   annexGroup.add(pilotiBackWall);
   backWallFadeRefs.push(pilotiBackWall);
 
-  // 週間目標掲示板（ピロティ背面壁にマウント・裏板＋前面PlaneでZ-fightingゼロ）
-  const boardX = 2.45;
-  const boardY = 1.24;
-  const boardZ = wingMinZ + wallT + 0.035;
+  // 週間目標掲示板（鉄骨柱 x=1.46 / 4.70 / 7.94 と絶対に重ならない x = 3.25）
+  const boardX = 3.25;
+  const boardY = 1.50;
+  const boardZ = wingMinZ + wallT + 0.04;
   const boardFrameMat = registerBackFade(
-    new THREE.MeshStandardMaterial({ color: '#E2CCA9', map: birchTex, roughness: 0.78 })
+    new THREE.MeshStandardMaterial({ color: '#EACFA3', map: birchTex, roughness: 0.76 })
   );
   const boardFrame = new THREE.Mesh(
-    createSoftBoxGeometry(1.42, 0.86, 0.048, 0.014),
+    createSoftBoxGeometry(1.72, 1.02, 0.052, 0.014),
     boardFrameMat
   );
   boardFrame.position.set(boardX, boardY, boardZ);
@@ -553,8 +971,8 @@ export function buildPersonalRoomsAnnex(params: {
       polygonOffsetUnits: -2,
     })
   );
-  const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(1.30, 0.74), boardFaceMat);
-  boardFace.position.set(boardX, boardY, boardZ + 0.032);
+  const boardFace = new THREE.Mesh(new THREE.PlaneGeometry(1.58, 0.88), boardFaceMat);
+  boardFace.position.set(boardX, boardY, boardZ + 0.034);
   annexGroup.add(boardFace);
   backWallFadeRefs.push(boardFace);
 
@@ -574,14 +992,11 @@ export function buildPersonalRoomsAnnex(params: {
   pilotiDeck.receiveShadow = true;
   annexGroup.add(pilotiDeck);
 
-  // スレート青ピロティ鉄骨柱（6本以上・deckTopY から fascia底 f2SoffitY まで厳密接地）
+  // スレート青スリムピロティ鉄骨柱（6本・掲示板を絶対に横切らない配置）
   const colH = f2SoffitY - deckTopY;
-  const colGeo = new THREE.BoxGeometry(0.15, colH, 0.15);
-  const colXs = [mainMaxX + 0.16, 3.80, wingMaxX - 0.12];
-  if (wingMaxX > 7.8) {
-    colXs.splice(2, 0, (3.80 + wingMaxX - 0.12) / 2);
-  }
-  const colZs = [wingMinZ + 0.24, wingMaxZ - 0.12];
+  const colGeo = new THREE.BoxGeometry(0.14, colH, 0.14);
+  const colXs = [1.46, 4.70, 7.94];
+  const colZs = [-5.32, -0.49];
   for (const cx of colXs) {
     for (const cz of colZs) {
       const col = new THREE.Mesh(colGeo, steelMat);
@@ -594,61 +1009,117 @@ export function buildPersonalRoomsAnnex(params: {
 
   // ローポリ有機フィカスツリー3本（角丸コンクリートプランター＋接地AO）
   const soilMat = new THREE.MeshStandardMaterial({ color: '#5A4A3A', roughness: 0.95 });
-  const treeXs = [1.26, 3.92, wingMaxX - 0.56];
-  if (wingMaxX > 7.8) {
-    treeXs.splice(2, 0, (3.92 + wingMaxX - 0.56) / 2);
-  }
-  treeXs.forEach((tx, ti) => {
-    const scale = ti === 1 ? 0.96 : 1.06;
+  const ficusPositions: Array<[number, number, number]> = [
+    [1.72, -0.92, 1.08],
+    [4.52, -0.92, 1.02],
+    [7.42, -1.25, 1.12],
+  ];
+  for (const [tx, tz, scale] of ficusPositions) {
     const tree = buildCourtyardFicusTree(
       scale,
       planterMat,
       soilMat,
       stemMat,
-      plantLeafMatA,
-      plantLeafMatB,
-      leafMatC
+      ficusLeafMatA,
+      ficusLeafMatB,
+      ficusLeafMatC
     );
-    tree.position.set(tx, deckTopY, -0.58);
+    tree.position.set(tx, deckTopY, tz);
     annexGroup.add(tree);
-    addContactAo(tx, deckTopY, -0.58, 0.78 * scale, 0.78 * scale);
-  });
+    addContactAo(tx, deckTopY, tz, 0.84 * scale, 0.84 * scale);
+  }
 
-  // すのこ木製ベンチ2脚＋接地AO
-  const buildBench = (lenX: number, depZ: number) => {
+  // スリムなダークスチール脚のすのこ木製ベンチ3脚（参考画像一致・重厚なブロック脚を廃止）
+  const buildSlattedBench = (lenX: number, depZ: number) => {
     const bg = new THREE.Group();
-    const seatTop = new THREE.Mesh(
-      createSoftBoxGeometry(lenX, 0.055, depZ, 0.015),
-      birchMat
-    );
-    seatTop.position.y = 0.38;
-    seatTop.castShadow = true;
-    seatTop.receiveShadow = true;
-    bg.add(seatTop);
-    const legOff = Math.max(lenX, depZ) * 0.36;
+    const slats = 3;
+    const gap = 0.024;
     const isAlongX = lenX >= depZ;
-    for (const off of [-legOff, legOff]) {
-      const leg = new THREE.Mesh(
-        new THREE.BoxGeometry(isAlongX ? 0.07 : depZ * 0.82, 0.352, isAlongX ? depZ * 0.82 : 0.07),
+    const seatY = 0.42;
+    const slatThick = 0.044;
+    const slatSpan = ((isAlongX ? depZ : lenX) - gap * (slats - 1)) / slats;
+
+    for (let i = 0; i < slats; i += 1) {
+      const offset = -((isAlongX ? depZ : lenX) / 2) + slatSpan / 2 + i * (slatSpan + gap);
+      const slat = new THREE.Mesh(
+        createSoftBoxGeometry(
+          isAlongX ? lenX : slatSpan,
+          slatThick,
+          isAlongX ? slatSpan : depZ,
+          0.010
+        ),
+        birchMat
+      );
+      slat.position.set(isAlongX ? 0 : offset, seatY - slatThick / 2, isAlongX ? offset : 0);
+      slat.castShadow = true;
+      slat.receiveShadow = true;
+      bg.add(slat);
+    }
+
+    // 細いスチールフレーム脚（左右2組の門型・0.042m角）
+    const legH = seatY - slatThick;
+    const endOff = (isAlongX ? lenX : depZ) * 0.40;
+    const frameW = (isAlongX ? depZ : lenX) * 0.82;
+    for (const off of [-endOff, endOff]) {
+      const sideOffA = -frameW / 2 + 0.022;
+      const sideOffB = frameW / 2 - 0.022;
+      for (const sOff of [sideOffA, sideOffB]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.042, legH, 0.042), steelMat);
+        post.position.set(
+          isAlongX ? off : sOff,
+          legH / 2,
+          isAlongX ? sOff : off
+        );
+        post.castShadow = true;
+        bg.add(post);
+      }
+      const rail = new THREE.Mesh(
+        new THREE.BoxGeometry(isAlongX ? 0.042 : frameW, 0.036, isAlongX ? frameW : 0.042),
         steelMat
       );
-      leg.position.set(isAlongX ? off : 0, 0.176, isAlongX ? 0 : off);
-      leg.castShadow = true;
-      bg.add(leg);
+      rail.position.set(isAlongX ? off : 0, legH - 0.02, isAlongX ? 0 : off);
+      bg.add(rail);
+      const stretcher = new THREE.Mesh(
+        new THREE.BoxGeometry(isAlongX ? 0.032 : frameW - 0.04, 0.028, isAlongX ? frameW - 0.04 : 0.032),
+        steelMat
+      );
+      stretcher.position.set(isAlongX ? off : 0, 0.12, isAlongX ? 0 : off);
+      bg.add(stretcher);
     }
     return bg;
   };
-  const benchLeft = buildBench(0.42, 1.18);
-  benchLeft.position.set(1.52, deckTopY, -1.85);
-  annexGroup.add(benchLeft);
-  addContactAo(1.52, deckTopY, -1.85, 0.70, 1.48);
 
-  const benchRight = buildBench(1.16, 0.42);
-  benchRight.position.set(wingMaxX - 1.75, deckTopY, -0.96);
-  annexGroup.add(benchRight);
-  addContactAo(wingMaxX - 1.75, deckTopY, -0.96, 1.46, 0.70);
+  const benchSpecs: Array<[number, number, number, number]> = [
+    [3.10, -1.25, 1.40, 0.44],
+    [5.90, -1.25, 1.40, 0.44],
+    [6.20, -4.05, 1.40, 0.44],
+  ];
+  for (const [bx, bz, blx, bdz] of benchSpecs) {
+    const bench = buildSlattedBench(blx, bdz);
+    bench.position.set(bx, deckTopY, bz);
+    annexGroup.add(bench);
+    addContactAo(bx, deckTopY, bz, blx + 0.24, bdz + 0.24);
+  }
 
-  // セルフ・カフェカウンター（ピロティ右奥コーナー＋接地AO）
+  // 中庭ベンチの固定着席スロット4枠（seedIndex % 4 で専用割当）
+  const courtyardSlots: LoungeSlot[] = [
+    { x: 2.75, z: -1.25, rotationY: 0, seatY: deckTopY + 0.43 },
+    { x: 3.45, z: -1.25, rotationY: 0, seatY: deckTopY + 0.43 },
+    { x: 5.55, z: -1.25, rotationY: 0, seatY: deckTopY + 0.43 },
+    { x: 6.20, z: -4.05, rotationY: Math.PI, seatY: deckTopY + 0.43 },
+  ];
+
+  // 中庭ベンチのクリック移動ヒットボックス（2Fスラブ下に厳密収容して上の個室と干渉ゼロ）
+  const courtyardHit = new THREE.Mesh(
+    new THREE.BoxGeometry(deckW - 0.36, 1.15, deckD - 0.36),
+    hitboxMat
+  );
+  courtyardHit.position.set((deckXMin + deckXMax) / 2, deckTopY + 0.58, (deckZMin + deckZMax) / 2);
+  courtyardHit.userData.moveSpot = 'courtyard';
+  annexGroup.add(courtyardHit);
+  hitboxes.push(courtyardHit);
+
+  // セルフ・カフェカウンター（ピロティ奥左の落ち着いたアルコーブ）
   const cafeCounter = buildSelfCafeCounter(
     birchMat,
     steelMat,
@@ -656,16 +1127,51 @@ export function buildPersonalRoomsAnnex(params: {
     mugMat,
     (m) => m
   );
-  cafeCounter.position.set(wingMaxX - 0.56, deckTopY, -2.55);
+  cafeCounter.position.set(1.95, deckTopY, -4.55);
+  cafeCounter.rotation.y = Math.PI / 2;
   annexGroup.add(cafeCounter);
-  addContactAo(wingMaxX - 0.56, deckTopY, -2.55, 0.78, 1.54);
+  addContactAo(1.95, deckTopY, -4.55, 1.60, 0.85);
 
-  // ── 4. 中央14段ストレート・オープン階段（手前 z=+2.85 → 奥 z=-0.35, y=2.25） ──
-  const stairRunZ = STAIR_Z_START - STAIR_Z_END; // 3.20m
+  // 陽だまりで眠る中庭の茶トラ猫（クリックで耳ピン＆喜びホップ）
+  const cat = buildSleepingCourtyardCat();
+  cat.group.position.set(2.25, deckTopY, -3.55);
+  cat.group.rotation.y = 0.48;
+  annexGroup.add(cat.group);
+  hitboxes.push(cat.hitbox);
+  addContactAo(2.25, deckTopY, -3.55, 0.64, 0.60);
+
+  let catHappyUntil = -1;
+  let lastAnimateT = 0;
+  const triggerCatHappy = () => {
+    catHappyUntil = lastAnimateT + 1.4;
+  };
+  const animateCourtyard = (tSec: number) => {
+    lastAnimateT = tSec;
+    const isHappy = tSec < catHappyUntil;
+    const breathe = Math.sin(tSec * 1.8) * 0.032;
+    if (isHappy) {
+      const rem = (catHappyUntil - tSec) / 1.4;
+      const env = Math.sin(rem * Math.PI);
+      const hop = Math.abs(Math.sin(tSec * 10.5)) * 0.14 * env;
+      cat.bodyPivot.position.y = hop;
+      cat.bodyPivot.scale.set(1 + breathe * 0.5, 1 + 0.08 * env, 1 + breathe * 0.5);
+      cat.earL.rotation.x = -0.02;
+      cat.earR.rotation.x = 0.02;
+      cat.tailTipPivot.rotation.y = Math.sin(tSec * 14.0) * 0.45 * env;
+    } else {
+      cat.bodyPivot.position.y = 0;
+      cat.bodyPivot.scale.set(1 + breathe * 0.4, 1 + breathe, 1 + breathe * 0.4);
+      cat.earL.rotation.x = -0.22;
+      cat.earR.rotation.x = 0.22;
+      cat.tailTipPivot.rotation.y = Math.sin(tSec * 1.6) * 0.16;
+    }
+  };
+
+  // ── 4. ストレート・オープン階段16段（一直線・手前 z=+3.65 → 奥 z=-0.35, y=2.75） ──
+  const stairRunZ = STAIR_Z_START - STAIR_Z_END; // 4.00m
   const stepRise = FLOOR_2_Y / (STAIR_STEPS + 1);
   const stepRun = stairRunZ / STAIR_STEPS;
   const beamLen = Math.hypot(stairRunZ, FLOOR_2_Y);
-  // 右手系確認：Z軸方向に沿うボックスが -Z 側で高くなるため rotation.x は正 (+atan2)
   const beamAngle = Math.atan2(FLOOR_2_Y, stairRunZ);
   const stairMidZ = (STAIR_Z_START + STAIR_Z_END) / 2;
 
@@ -797,7 +1303,7 @@ export function buildPersonalRoomsAnnex(params: {
   addGalleryRailSegment(STAIR_X + STAIR_W / 2 + 0.02, wingMaxX - 0.06);
 
   // 右端リターン手すり
-  const returnZ0 = -1.75;
+  const returnZ0 = -2.15;
   const returnZ1 = railZ - 0.03;
   const returnD = returnZ1 - returnZ0;
   const returnX = wingMaxX - 0.06;
@@ -812,7 +1318,7 @@ export function buildPersonalRoomsAnnex(params: {
   annexGroup.add(returnTop);
 
   // ── 6. 2F外壁（左壁と背面壁は角で完全に排他接続） ──
-  const f2WallH = 1.88;
+  const f2WallH = 2.08;
   const f2LeftWallMat = registerLeftFade(
     new THREE.MeshStandardMaterial({
       color: wallColor,
@@ -873,33 +1379,27 @@ export function buildPersonalRoomsAnnex(params: {
   annexGroup.add(f2BackCap);
   backWallFadeRefs.push(f2BackCap);
 
-  // ── 7. 2F個人ルーム（Room 1 アルコーブ ＋ Rooms 2–5+ 列個室） ──
-  const tabletopSurfaceY = 0.74;
-  const deskGeo = createSoftBoxGeometry(1.24, 0.052, 0.74, 0.014);
-  const deskMatGeo = new THREE.BoxGeometry(0.84, 0.012, 0.48);
-  const legGeo = new THREE.CylinderGeometry(0.024, 0.018, 0.71, 8);
-  const chairSeatGeo = createSoftBoxGeometry(0.40, 0.044, 0.38, 0.012);
-  const chairBackGeo = createSoftBoxGeometry(0.40, 0.26, 0.044, 0.012);
-  const chairLegGeo = new THREE.CylinderGeometry(0.018, 0.014, 0.38, 8);
+  // ── 7. 2F個人ルーム（全4室ゆとり設計・前面モノリス壁なし・全室 -Z 向きでカメラ死角ゼロ） ──
+  const tabletopSurfaceY = 0.76;
+  const deskGeo = createSoftBoxGeometry(1.42, 0.056, 0.80, 0.014);
+  const deskMatGeo = new THREE.BoxGeometry(0.92, 0.012, 0.52);
+  const legGeo = new THREE.CylinderGeometry(0.026, 0.020, 0.73, 8);
+  const chairSeatGeo = createSoftBoxGeometry(0.44, 0.046, 0.42, 0.012);
+  const chairBackGeo = createSoftBoxGeometry(0.44, 0.28, 0.046, 0.012);
+  const chairLegGeo = new THREE.CylinderGeometry(0.019, 0.015, 0.39, 8);
   const backingMat = new THREE.MeshStandardMaterial({ color: '#E8DFCE', roughness: 0.80 });
-  const dividerH = 1.46;
-  const lWingH = 0.94;
-  const lWingW = 0.70;
-  const lWingD = 0.08;
-  const cubicleCenterZ = (wingMinZ + wallT + (-1.75)) / 2; // -2.975
-  const cubicleFrontZ = -1.75;
+  const dividerH = 1.88;
+  const cubicleFrontZ = -2.15;
+  const cubicleCenterZ = (wingMinZ + wallT + cubicleFrontZ) / 2; // -3.815
   const divStartZ = wingMinZ + wallT + 0.002;
-  const divEndZ = cubicleFrontZ - lWingD / 2 - 0.004;
+  const divEndZ = cubicleFrontZ;
   const divLen = divEndZ - divStartZ;
 
-  // 仕切り壁（Room 2〜last の左端＆右端・フェード登録しない内部壁）
+  // 仕切り壁（Room 1〜4 をすっきり区切るクリーム壁＋バーチ笠木）
   for (let dIdx = 0; dIdx <= rowCount; dIdx += 1) {
     const dx = ALCOVE_MAX_X + dIdx * CUBICLE_W;
-    const isLast = dIdx === rowCount;
-    // 最右端以外でメンバー数超える余分スロットはスキップ
-    if (dIdx > Math.max(4, count - 1) && !isLast) continue;
     const divMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.06, dividerH, divLen),
+      new THREE.BoxGeometry(0.08, dividerH, divLen),
       dividerMat
     );
     divMesh.position.set(dx, FLOOR_2_Y + dividerH / 2, (divStartZ + divEndZ) / 2);
@@ -908,34 +1408,35 @@ export function buildPersonalRoomsAnnex(params: {
     annexGroup.add(divMesh);
 
     const divCap = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.036, divLen),
+      new THREE.BoxGeometry(0.10, 0.042, divLen),
       birchMat
     );
-    divCap.position.set(dx, FLOOR_2_Y + dividerH + 0.018, (divStartZ + divEndZ) / 2);
+    divCap.position.set(dx, FLOOR_2_Y + dividerH + 0.021, (divStartZ + divEndZ) / 2);
     annexGroup.add(divCap);
   }
 
-  // Room 1 奥のミニ木製本棚（参考画像どおりの生活感）
+  // Room 1 左壁のミニ木製本棚（-Z向きデスクと干渉しない西側壁際）
   const alcoveShelf = new THREE.Group();
-  alcoveShelf.position.set(0.28, FLOOR_2_Y, wingMinZ + wallT + 0.22);
-  const aShelfBody = new THREE.Mesh(createSoftBoxGeometry(0.92, 0.72, 0.28, 0.012), birchMat);
-  aShelfBody.position.y = 0.36;
+  alcoveShelf.position.set(wingMinX + wallT + 0.20, FLOOR_2_Y, -3.55);
+  alcoveShelf.rotation.y = Math.PI / 2;
+  const aShelfBody = new THREE.Mesh(createSoftBoxGeometry(1.16, 0.78, 0.30, 0.012), birchMat);
+  aShelfBody.position.y = 0.39;
   aShelfBody.castShadow = true;
   aShelfBody.receiveShadow = true;
   alcoveShelf.add(aShelfBody);
   const aShelfBack = new THREE.Mesh(
-    new THREE.BoxGeometry(0.84, 0.24, 0.04),
+    new THREE.BoxGeometry(1.04, 0.26, 0.04),
     new THREE.MeshStandardMaterial({ color: '#5D7082', roughness: 0.85 })
   );
-  aShelfBack.position.set(0, 0.48, 0.13);
+  aShelfBack.position.set(0, 0.52, 0.14);
   alcoveShelf.add(aShelfBack);
-  const miniColors = ['#5D7082', '#8FA893', '#C98A63', '#E2D6BE'];
-  for (let b = 0; b < 4; b += 1) {
+  const miniColors = ['#5D7082', '#8FA893', '#C98A63', '#E2D6BE', '#6B8296'];
+  for (let b = 0; b < 5; b += 1) {
     const bk = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, 0.20, 0.18),
+      new THREE.BoxGeometry(0.085, 0.22, 0.19),
       new THREE.MeshStandardMaterial({ color: miniColors[b], roughness: 0.82 })
     );
-    bk.position.set(-0.26 + b * 0.14, 0.82, 0);
+    bk.position.set(-0.34 + b * 0.16, 0.89, 0);
     alcoveShelf.add(bk);
   }
   annexGroup.add(alcoveShelf);
@@ -944,35 +1445,22 @@ export function buildPersonalRoomsAnnex(params: {
     const isAlcove = idx === 0;
     const roomGroup = new THREE.Group();
 
-    let roomCenterX = 0;
-    let roomCenterZ = cubicleCenterZ;
-    let seatWorldPos: THREE.Vector3;
-    let standWorldPos: THREE.Vector3;
-    let seatRotY = 0;
-
-    if (isAlcove) {
-      roomCenterX = 0.06;
-      roomCenterZ = -2.86;
-      roomGroup.position.set(roomCenterX, FLOOR_2_Y, roomCenterZ);
-      // ローカル -Z が左外壁 (-X) を向くよう +90°回転
-      roomGroup.rotation.y = Math.PI / 2;
-      seatRotY = Math.PI / 2;
-      seatWorldPos = new THREE.Vector3(roomCenterX - 0.06, FLOOR_2_Y, roomCenterZ);
-      standWorldPos = new THREE.Vector3(0.46, FLOOR_2_Y, -1.35);
-    } else {
-      const colIdx = idx - 1;
-      roomCenterX = ALCOVE_MAX_X + colIdx * CUBICLE_W + CUBICLE_W / 2;
-      roomCenterZ = cubicleCenterZ;
-      roomGroup.position.set(roomCenterX, FLOOR_2_Y, roomCenterZ);
-      seatRotY = 0;
-      seatWorldPos = new THREE.Vector3(roomCenterX, FLOOR_2_Y, roomCenterZ - 0.06);
-      standWorldPos = new THREE.Vector3(roomCenterX + 0.34, FLOOR_2_Y, -1.35);
-    }
+    const roomCenterX = isAlcove
+      ? (wingMinX + wallT + ALCOVE_MAX_X) / 2 + 0.14 // 0.49m (左本棚と十分な余白)
+      : ALCOVE_MAX_X + (idx - 1) * CUBICLE_W + CUBICLE_W / 2;
+    const roomCenterZ = cubicleCenterZ;
+    roomGroup.position.set(roomCenterX, FLOOR_2_Y, roomCenterZ);
+    // 全4室を -Z 向きに統一してどの部屋も前面ガラス廊下から完全に見渡せる設計
+    const roomNumber = idx + 1;
+    const seatRotY = 0;
+    const seatWorldPos = new THREE.Vector3(roomCenterX, FLOOR_2_Y, roomCenterZ - 0.18);
+    const standWorldPos = new THREE.Vector3(roomCenterX, FLOOR_2_Y, roomCenterZ + 0.44);
+    const doorwayWorldPos = new THREE.Vector3(roomCenterX, FLOOR_2_Y, -1.95);
     annexGroup.add(roomGroup);
 
     // 2F個人ルームのラグ（+0.005m浮かし＋polygonOffsetでZ-fightingゼロ）
     const rugMat = new THREE.MeshStandardMaterial({
-      color: member.isMe ? '#D6E2EC' : '#DBE2DC',
+      color: member.isMe ? '#CEE0EE' : '#D3E4D7',
       map: rugTex,
       roughness: 0.96,
       polygonOffset: true,
@@ -980,35 +1468,46 @@ export function buildPersonalRoomsAnnex(params: {
       polygonOffsetUnits: -1,
     });
     const rug = new THREE.Mesh(
-      new THREE.BoxGeometry(1.18, 0.008, 1.56),
+      new THREE.BoxGeometry(isAlcove ? 1.76 : 1.72, 0.008, 2.24),
       rugMat
     );
-    rug.position.set(0, 0.006, -0.08);
+    rug.position.set(0, 0.006, 0.04);
     rug.receiveShadow = true;
     roomGroup.add(rug);
 
-    // 象徴的なスレート青L字フロント低壁（Rooms 2–5+ の左半分・右半分は完全オープン入口）
+    // 高視認・木製建築ネームプレート（512×128）＆吊り紐付き3Dステータス掛札（512×120）
     const npCanvas = document.createElement('canvas');
-    npCanvas.width = 256;
-    npCanvas.height = 64;
+    npCanvas.width = 512;
+    npCanvas.height = 128;
     drawRoomNameplate(
       npCanvas,
+      roomNumber,
       member.displayName,
       member.deskConfig?.level ?? 1,
-      member.isMe ? '#3B82F6' : member.color || '#627586',
+      member.isMe ? '#3B82F6' : member.color || '#47627A',
       member.isMe
     );
     const npTex = new THREE.CanvasTexture(npCanvas);
     npTex.colorSpace = THREE.SRGBColorSpace;
+    npTex.anisotropy = 4;
     disposables.push(npTex);
 
     const stCanvas = document.createElement('canvas');
-    stCanvas.width = 320;
-    stCanvas.height = 72;
+    stCanvas.width = 512;
+    stCanvas.height = 120;
     drawStatusPlaque(stCanvas, member, member.deskConfig?.roomStatus);
     const stTex = new THREE.CanvasTexture(stCanvas);
     stTex.colorSpace = THREE.SRGBColorSpace;
+    stTex.anisotropy = 4;
     disposables.push(stTex);
+
+    const stickyNoteCanvas = document.createElement('canvas');
+    stickyNoteCanvas.width = 256;
+    stickyNoteCanvas.height = 192;
+    drawStickyNotePlaque(stickyNoteCanvas, member.studyNote || '');
+    const stickyNoteTex = new THREE.CanvasTexture(stickyNoteCanvas);
+    stickyNoteTex.colorSpace = THREE.SRGBColorSpace;
+    disposables.push(stickyNoteTex);
 
     const npFaceMat = new THREE.MeshBasicMaterial({
       map: npTex,
@@ -1023,90 +1522,82 @@ export function buildPersonalRoomsAnnex(params: {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
+    const stickyFaceMat = new THREE.MeshBasicMaterial({
+      map: stickyNoteTex,
+      transparent: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
 
-    if (isAlcove) {
-      // Room 1: 左外壁 (+X面) 上部に裏板付きでマウント
-      const npBack = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.16, 0.014), backingMat);
-      npBack.position.set(0, 1.48, -0.80);
-      roomGroup.add(npBack);
-      const npMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.60, 0.145), npFaceMat);
-      npMesh.position.set(0, 1.48, -0.785);
-      roomGroup.add(npMesh);
+    const backFaceLocalZ = (wingMinZ + wallT) - roomCenterZ;
+    const npBack = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.22, 0.022), birchMat);
+    npBack.position.set(0, 1.72, backFaceLocalZ + 0.015);
+    npBack.castShadow = true;
+    roomGroup.add(npBack);
+    const npMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.80, 0.20), npFaceMat);
+    npMesh.position.set(0, 1.72, backFaceLocalZ + 0.029);
+    roomGroup.add(npMesh);
 
-      const stBack = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.15, 0.014), backingMat);
-      stBack.position.set(0, 1.24, -0.80);
-      roomGroup.add(stBack);
-      const stMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.64, 0.138), stFaceMat);
-      stMesh.position.set(0, 1.24, -0.785);
-      roomGroup.add(stMesh);
-    } else {
-      const lWingZ = cubicleFrontZ - cubicleCenterZ; // +1.225
-      const lWingX = -CUBICLE_W / 2 + lWingW / 2 + 0.03; // -0.345
-      const halfWall = new THREE.Mesh(
-        new THREE.BoxGeometry(lWingW, lWingH, lWingD),
-        lWingMat
-      );
-      halfWall.position.set(lWingX, lWingH / 2, lWingZ);
-      halfWall.castShadow = true;
-      halfWall.receiveShadow = true;
-      roomGroup.add(halfWall);
+    // 吊り紐（2本の細いコード）
+    const cordMat = new THREE.MeshStandardMaterial({ color: '#5A4A3A', roughness: 0.90 });
+    for (const cx of [-0.26, 0.26]) {
+      const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 0.14, 5), cordMat);
+      cord.position.set(cx, 1.56, backFaceLocalZ + 0.021);
+      roomGroup.add(cord);
+    }
 
-      const halfCap = new THREE.Mesh(
-        new THREE.BoxGeometry(lWingW + 0.02, 0.034, lWingD + 0.02),
-        birchMat
-      );
-      halfCap.position.set(lWingX, lWingH + 0.017, lWingZ);
-      roomGroup.add(halfCap);
+    const stBack = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.20, 0.018), backingMat);
+    stBack.position.set(0, 1.42, backFaceLocalZ + 0.016);
+    stBack.castShadow = true;
+    roomGroup.add(stBack);
+    const stMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.82, 0.188), stFaceMat);
+    stMesh.position.set(0, 1.42, backFaceLocalZ + 0.028);
+    roomGroup.add(stMesh);
 
-      // ネームプレート（スレート青ハーフウォール正面 +Z）
-      const npBack = new THREE.Mesh(new THREE.BoxGeometry(0.60, 0.16, 0.014), backingMat);
-      npBack.position.set(lWingX, 0.72, lWingZ + lWingD / 2 + 0.010);
-      roomGroup.add(npBack);
-      const npMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.14), npFaceMat);
-      npMesh.position.set(lWingX, 0.72, lWingZ + lWingD / 2 + 0.022);
-      roomGroup.add(npMesh);
+    // 小さな傾き付箋プレート（studyNoteがある時だけ表示）
+    const stickyNoteGroup = new THREE.Group();
+    stickyNoteGroup.position.set(0.60, 1.66, backFaceLocalZ + 0.032);
+    stickyNoteGroup.rotation.z = -0.09;
+    const stickyMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.28, 0.21), stickyFaceMat);
+    stickyNoteGroup.add(stickyMesh);
+    stickyNoteGroup.visible = Boolean(member.studyNote?.trim());
+    roomGroup.add(stickyNoteGroup);
 
-      // 3D木製ステータス掛札（プレート直下に配置）
-      const stBack = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.014), backingMat);
-      stBack.position.set(lWingX, 0.46, lWingZ + lWingD / 2 + 0.010);
-      roomGroup.add(stBack);
-      const stMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.58, 0.132), stFaceMat);
-      stMesh.position.set(lWingX, 0.46, lWingZ + lWingD / 2 + 0.022);
-      roomGroup.add(stMesh);
-
-      // 左仕切り壁に掛けたミニ壁掛けシェルフ（参考画像のディテール）
-      const miniShelf = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.03, 0.54), birchMat);
-      miniShelf.position.set(-CUBICLE_W / 2 + 0.12, 1.06, -0.35);
+    // 左仕切り壁に掛けたミニ壁掛けシェルフ（Room 2〜4）
+    if (!isAlcove) {
+      const miniShelf = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.68), birchMat);
+      miniShelf.position.set(-CUBICLE_W / 2 + 0.15, 1.24, -0.45);
       roomGroup.add(miniShelf);
-      for (let mb = 0; mb < 2; mb += 1) {
+      for (let mb = 0; mb < 3; mb += 1) {
         const mbk = new THREE.Mesh(
-          new THREE.BoxGeometry(0.10, 0.14, 0.07),
+          new THREE.BoxGeometry(0.11, 0.16, 0.075),
           new THREE.MeshStandardMaterial({
-            color: mb === 0 ? '#627586' : '#8FA893',
+            color: mb === 0 ? '#627586' : mb === 1 ? '#8FA893' : '#C98A63',
             roughness: 0.82,
           })
         );
-        mbk.position.set(-CUBICLE_W / 2 + 0.12, 1.145, -0.44 + mb * 0.10);
+        mbk.position.set(-CUBICLE_W / 2 + 0.15, 1.338, -0.60 + mb * 0.11);
         roomGroup.add(mbk);
       }
     }
 
     // 専用バーチ勉強デスク
-    const deskZ = -0.64;
+    const deskZ = -0.82;
     const deskTop = new THREE.Mesh(deskGeo, tableTopMat);
-    deskTop.position.set(0, tabletopSurfaceY - 0.026, deskZ);
+    deskTop.position.set(0, tabletopSurfaceY - 0.028, deskZ);
     deskTop.castShadow = true;
     deskTop.receiveShadow = true;
     roomGroup.add(deskTop);
 
     for (const [lx, lz] of [
-      [-0.54, deskZ - 0.28],
-      [0.54, deskZ - 0.28],
-      [-0.54, deskZ + 0.28],
-      [0.54, deskZ + 0.28],
+      [-0.62, deskZ - 0.30],
+      [0.62, deskZ - 0.30],
+      [-0.62, deskZ + 0.30],
+      [0.62, deskZ + 0.30],
     ]) {
       const leg = new THREE.Mesh(legGeo, tableFrameMat);
-      leg.position.set(lx, 0.355, lz);
+      leg.position.set(lx, 0.365, lz);
       leg.castShadow = true;
       roomGroup.add(leg);
     }
@@ -1124,34 +1615,34 @@ export function buildPersonalRoomsAnnex(params: {
     deskMatMesh.receiveShadow = true;
     roomGroup.add(deskMatMesh);
 
-    // 北欧チェア
-    const chairLocalZ = -0.06;
+    // 北欧チェア（立ち上がり／着席時の押し引きアニメーション用に chairGroup 公開）
+    const chairLocalZ = -0.18;
     const chair = new THREE.Group();
     chair.position.set(0, 0, chairLocalZ);
     const cSeat = new THREE.Mesh(chairSeatGeo, tableTopMat);
-    cSeat.position.y = 0.38;
+    cSeat.position.y = 0.39;
     cSeat.castShadow = true;
     chair.add(cSeat);
     const cBack = new THREE.Mesh(chairBackGeo, tableTopMat);
-    cBack.position.set(0, 0.56, 0.17);
+    cBack.position.set(0, 0.58, 0.19);
     cBack.rotation.x = 0.08;
     cBack.castShadow = true;
     chair.add(cBack);
     for (const [cx, cz] of [
-      [-0.15, -0.14],
-      [0.15, -0.14],
-      [-0.15, 0.14],
-      [0.15, 0.14],
+      [-0.17, -0.15],
+      [0.17, -0.15],
+      [-0.17, 0.15],
+      [0.17, 0.15],
     ]) {
       const cl = new THREE.Mesh(chairLegGeo, lampMetalMat);
-      cl.position.set(cx, 0.19, cz);
+      cl.position.set(cx, 0.195, cz);
       chair.add(cl);
     }
     roomGroup.add(chair);
 
-    // 装備5スロット＆Lv.1〜4成長構造物用アンカー（仕切り壁・背壁と完全非干渉）
+    // 装備5スロット＆Lv.1〜4成長構造物用アンカー（ゆとり幅に合わせて配置）
     const deskAnchor = new THREE.Group();
-    deskAnchor.position.set(0.12, 0, 0.40);
+    deskAnchor.position.set(0.12, 0, 0.22);
     roomGroup.add(deskAnchor);
 
     const deskCustomGroup = new THREE.Group();
@@ -1170,13 +1661,16 @@ export function buildPersonalRoomsAnnex(params: {
     lampContainer.rotation.y = -0.18;
     deskAnchor.add(lampContainer);
 
-    // クリック訪問用ヒットボックス
+    // クリック移動／訪問用ヒットボックス（自分の部屋は moveSpot='personal' も付与）
     const hit = new THREE.Mesh(
-      new THREE.BoxGeometry(isAlcove ? 1.50 : CUBICLE_W - 0.12, dividerH, CUBICLE_D - 0.20),
+      new THREE.BoxGeometry(isAlcove ? 2.15 : CUBICLE_W - 0.14, dividerH, CUBICLE_D - 0.18),
       hitboxMat
     );
     hit.position.set(0, dividerH / 2, 0);
     hit.userData.personalRoomStudentId = member.studentId;
+    if (member.isMe) {
+      hit.userData.moveSpot = 'personal';
+    }
     roomGroup.add(hit);
     hitboxes.push(hit);
 
@@ -1186,21 +1680,27 @@ export function buildPersonalRoomsAnnex(params: {
       displayName: member.displayName,
       floorY: FLOOR_2_Y,
       isAlcove,
-      worldCenter: new THREE.Vector3(roomCenterX, FLOOR_2_Y + 0.88, roomCenterZ - 0.08),
+      worldCenter: new THREE.Vector3(roomCenterX, FLOOR_2_Y + 0.95, roomCenterZ - 0.10),
       seatWorldPos,
       standWorldPos,
-      seatY: FLOOR_2_Y + 0.405,
+      doorwayWorldPos,
+      seatY: FLOOR_2_Y + 0.415,
       seatRotY,
       roomGroup,
+      chairGroup: chair,
       deskCustomGroup,
       deskLevelGroup,
       lampContainer,
       lampBulbMat,
       deskMatMeshMat,
+      roomNumber,
       nameplateCanvas: npCanvas,
       nameplateTex: npTex,
       statusCanvas: stCanvas,
       statusTex: stTex,
+      stickyNoteCanvas,
+      stickyNoteTex,
+      stickyNoteGroup,
       animatedDecorNodes: [],
       lastSig: '',
       tabletopSurfaceY,
@@ -1217,23 +1717,32 @@ export function buildPersonalRoomsAnnex(params: {
     rooms.push(runtime);
   });
 
-  // 14段ストレート階段の歩行ウェイポイント（下 → 中 → 上）
+  // 16段ストレート階段の歩行ウェイポイント（下 → 中 → 上）
   const stairWaypoints: PersonalStairWaypoint[] = [
-    { x: STAIR_X, y: 0, z: STAIR_Z_START + 0.34 },
+    { x: STAIR_X, y: 0, z: STAIR_Z_START + 0.48 },
     { x: STAIR_X, y: FLOOR_2_Y * 0.25, z: STAIR_Z_START - stairRunZ * 0.25, onStairs: true },
     { x: STAIR_X, y: FLOOR_2_Y * 0.50, z: STAIR_Z_START - stairRunZ * 0.50, onStairs: true },
     { x: STAIR_X, y: FLOOR_2_Y * 0.75, z: STAIR_Z_START - stairRunZ * 0.75, onStairs: true },
-    { x: STAIR_X, y: FLOOR_2_Y, z: STAIR_Z_END - 0.42, onStairs: true },
+    { x: STAIR_X, y: FLOOR_2_Y, z: STAIR_Z_END - 0.55, onStairs: true },
   ];
 
   return {
     annexGroup,
     rooms,
     hitboxes,
-    annexCenter: new THREE.Vector3(wingCenterX, FLOOR_2_Y + 0.72, -2.15),
-    pilotiCenter: new THREE.Vector3((mainMaxX + wingMaxX) / 2, 0.95, -2.15),
+    annexCenter: new THREE.Vector3(wingCenterX, FLOOR_2_Y + 0.82, -2.95),
+    pilotiCenter: new THREE.Vector3((mainMaxX + wingMaxX) / 2, 1.10, -2.85),
     stairCenter: new THREE.Vector3(STAIR_X, FLOOR_2_Y * 0.5, stairMidZ),
     stairWaypoints,
+    courtyardSlots,
+    courtyardDeckY: deckTopY,
+    courtyardHighlightBounds: {
+      minX: deckXMin + 0.2,
+      maxX: deckXMax - 0.2,
+      minZ: deckZMin + 0.2,
+      maxZ: deckZMax - 0.2,
+      y: deckTopY + 0.015,
+    },
     doorWorldX,
     doorThresholdZ,
     doorInnerZ,
@@ -1247,6 +1756,8 @@ export function buildPersonalRoomsAnnex(params: {
     disposables,
     backWallFadeRefs,
     leftWallFadeRefs,
+    animateCourtyard,
+    triggerCatHappy,
   };
 }
 
@@ -1259,12 +1770,13 @@ export function rebuildPersonalRoomCustomization(
   unitBoxGeo: THREE.BufferGeometry,
   lampMetalMat: THREE.Material,
   lampBrassMat: THREE.Material,
-  isDark: boolean
+  isDark: boolean,
+  onAssetLoaded?: () => void
 ): void {
   const cfg = member?.deskConfig;
   const level: DeskLevel = cfg?.level ?? 1;
   const eq = cfg?.equipped || {};
-  const liveStatusSig = `${member?.status || 'idle'}:${member?.studySpot || 'communal'}`;
+  const liveStatusSig = `${member?.status || 'idle'}:${member?.studySpot || 'communal'}:${member?.studyNote || ''}`;
   const sig = `${serializeDeskPublicConfig(cfg)}:${liveStatusSig}:${isDark ? 1 : 0}:${member?.displayName || room.displayName}`;
   if (sig === room.lastSig) return;
   room.lastSig = sig;
@@ -1289,9 +1801,10 @@ export function rebuildPersonalRoomCustomization(
   // ネームプレート更新
   drawRoomNameplate(
     room.nameplateCanvas,
+    room.roomNumber,
     member?.displayName || room.displayName,
     level,
-    room.isMe ? '#3B82F6' : member?.color || '#627586',
+    room.isMe ? '#3B82F6' : member?.color || '#47627A',
     room.isMe
   );
   room.nameplateTex.needsUpdate = true;
@@ -1299,6 +1812,14 @@ export function rebuildPersonalRoomCustomization(
   // 3Dステータス掛札更新
   drawStatusPlaque(room.statusCanvas, member, cfg?.roomStatus);
   room.statusTex.needsUpdate = true;
+
+  // ミニ付箋プレート更新
+  const noteText = (member?.studyNote || '').trim();
+  room.stickyNoteGroup.visible = Boolean(noteText);
+  if (noteText) {
+    drawStickyNotePlaque(room.stickyNoteCanvas, noteText);
+    room.stickyNoteTex.needsUpdate = true;
+  }
 
   // 1. デスクマット
   const matItem = eq.mat ? getDeskItemById(eq.mat) : undefined;
@@ -1322,7 +1843,8 @@ export function rebuildPersonalRoomCustomization(
     unitBoxGeo,
     lampMetalMat,
     lampBrassMat,
-    room.lampBulbMat
+    room.lampBulbMat,
+    onAssetLoaded
   );
   room.lampContainer.add(lampBuilt.group);
   room.lampBulbMat.emissive.set(lampBuilt.lightColor);
@@ -1345,7 +1867,7 @@ export function rebuildPersonalRoomCustomization(
 
   // 4. 左の小物
   if (eq.leftProp) {
-    const leftBuilt = buildVoxelDeskItem(eq.leftProp, unitBoxGeo);
+    const leftBuilt = buildVoxelDeskItem(eq.leftProp, unitBoxGeo, onAssetLoaded);
     leftBuilt.group.position.set(-0.48, room.tabletopSurfaceY, -0.78);
     room.deskCustomGroup.add(leftBuilt.group);
     room.animatedDecorNodes.push(...leftBuilt.animatedNodes);
@@ -1353,7 +1875,7 @@ export function rebuildPersonalRoomCustomization(
 
   // 5. 右の小物
   if (eq.rightProp) {
-    const rightBuilt = buildVoxelDeskItem(eq.rightProp, unitBoxGeo);
+    const rightBuilt = buildVoxelDeskItem(eq.rightProp, unitBoxGeo, onAssetLoaded);
     rightBuilt.group.position.set(0.32, room.tabletopSurfaceY, -0.74);
     room.deskCustomGroup.add(rightBuilt.group);
     room.animatedDecorNodes.push(...rightBuilt.animatedNodes);
@@ -1361,7 +1883,7 @@ export function rebuildPersonalRoomCustomization(
 
   // 6. シンボル飾り（Lv.3以上は棚上）
   if (eq.symbol) {
-    const symBuilt = buildVoxelDeskItem(eq.symbol, unitBoxGeo);
+    const symBuilt = buildVoxelDeskItem(eq.symbol, unitBoxGeo, onAssetLoaded);
     symBuilt.group.position.set(
       -0.26,
       room.tabletopSurfaceY + upgrade.symbolOffsetY,

@@ -22,7 +22,7 @@ import {
   upsertGroupLiveEntry,
 } from './homework-server';
 import { invalidateRankingCache } from './server-cache';
-import { sanitizeStudySpot, type StudySpot } from './study-desk';
+import { isRestSpot, sanitizeStudySpot, type StudySpot } from './study-desk';
 
 export type LiveMemberPayload = {
   studentId: string;
@@ -314,10 +314,11 @@ export async function mutateLiveTimerForStudent(
           created: false,
         };
       }
+      const rest = isRestSpot(studySpot);
       const doc: LiveTimerDoc = {
-        status: 'running',
+        status: rest ? 'paused' : 'running',
         startedAt: nowIso,
-        resumedAt: nowIso,
+        resumedAt: rest ? null : nowIso,
         accumulatedSec: 0,
         lastHeartbeatAt: nowIso,
         updatedAt: nowIso,
@@ -490,23 +491,53 @@ export async function mutateLiveTimerForStudent(
     if (!studySpot) {
       return { ok: false, status: 400, error: '勉強場所を確認してください' };
     }
+    const rest = isRestSpot(studySpot);
     const outcome = await db.runTransaction(async (tx) => {
       const snap = await tx.get(timerRef);
       if (!snap.exists) return null;
       const raw = snap.data() as LiveTimerDoc;
+      const current = computeLiveTimerState(raw, nowMs);
+      const prevStatus = raw.status;
+      let nextStatus: 'running' | 'paused';
+      let nextResumedAt: string | null;
+      let eventType: 'pause' | 'resume' | undefined;
+
+      if (rest) {
+        nextStatus = 'paused';
+        nextResumedAt = null;
+        if (prevStatus === 'running') eventType = 'pause';
+      } else if (current.isCapped) {
+        nextStatus = 'paused';
+        nextResumedAt = null;
+      } else {
+        nextStatus = 'running';
+        nextResumedAt = prevStatus === 'running' && raw.resumedAt ? raw.resumedAt : nowIso;
+        if (prevStatus === 'paused') eventType = 'resume';
+      }
+
       const updatedDoc: LiveTimerDoc = {
         ...raw,
+        status: nextStatus,
+        resumedAt: nextResumedAt,
+        accumulatedSec: current.elapsedSec,
         studySpot,
+        lastHeartbeatAt: nowIso,
         updatedAt: nowIso,
+        autoPausedReason: null,
+        offlineSince: null,
       };
-      tx.update(timerRef, {
-        studySpot,
-        updatedAt: nowIso,
-      });
-      return { doc: updatedDoc, state: computeLiveTimerState(updatedDoc, nowMs) };
+      tx.set(timerRef, updatedDoc);
+      return { doc: updatedDoc, state: computeLiveTimerState(updatedDoc, nowMs), eventType };
     });
     if (outcome) {
-      await upsertGroupLiveEntry(db, teacherId, studentId, outcome.doc).catch(() => undefined);
+      await upsertGroupLiveEntry(
+        db,
+        teacherId,
+        studentId,
+        outcome.doc,
+        undefined,
+        outcome.eventType
+      ).catch(() => undefined);
       invalidateRankingCache();
     }
     return { ok: true, status: 200, payload: { serverNow: nowIso, myTimer: outcome?.state ?? null } };
@@ -541,6 +572,7 @@ export async function mutateLiveTimerForStudent(
           autoPausedReason: current.isStale ? 'stale' : 'capped',
           offlineSince: current.isStale ? (current.offlineSince || raw.lastHeartbeatAt) : null,
           studyNote: sanitizeStudyNote(raw.studyNote) || null,
+          ...(sanitizeStudySpot(raw.studySpot) ? { studySpot: sanitizeStudySpot(raw.studySpot) } : {}),
           ...(sanitizeLiveSourceApp(raw.sourceApp) ? { sourceApp: sanitizeLiveSourceApp(raw.sourceApp) } : {}),
           ...(sanitizeLivePhase(raw.phase) ? { phase: sanitizeLivePhase(raw.phase) } : {}),
           ...(sanitizeLivePreset(raw.preset) ? { preset: sanitizeLivePreset(raw.preset) } : {}),

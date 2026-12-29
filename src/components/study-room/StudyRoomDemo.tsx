@@ -40,7 +40,7 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
     studentId: 'demo-aoi',
     displayName: 'あおい',
     color: '#536C80',
-    icon: '📘',
+    icon: '',
     isMe: true,
     status: 'running',
     studySpot: 'communal',
@@ -76,9 +76,10 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
     studentId: 'demo-haru',
     displayName: 'はる',
     color: '#829E91',
-    icon: '🌿',
+    icon: '',
     isMe: false,
     status: 'running',
+    studySpot: 'communal',
     liveElapsedSec: 1980,
     studyNote: '英単語 · Unit 4',
     studyMinutes: 185,
@@ -111,9 +112,10 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
     studentId: 'demo-minato',
     displayName: 'みなと',
     color: '#6E8EA8',
-    icon: '🔬',
+    icon: '',
     isMe: false,
     status: 'running',
+    studySpot: 'personal',
     liveElapsedSec: 1140,
     studyNote: '物理 · 力学',
     studyMinutes: 140,
@@ -146,11 +148,12 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
     studentId: 'demo-yuna',
     displayName: 'ゆうな',
     color: '#B58D6E',
-    icon: '☕',
+    icon: '',
     isMe: false,
     status: 'paused',
+    studySpot: 'lounge',
     liveElapsedSec: 1620,
-    studyNote: 'ひと休み☕',
+    studyNote: 'ひと休み',
     studyMinutes: 120,
     studyPoints: 126,
     rank: 4,
@@ -175,42 +178,6 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
         leftProp: 'hw_rare_shiba',
         rightProp: 'ot_rare_blackcat',
         symbol: 'so_sym_globe',
-      },
-    },
-  },
-  {
-    studentId: 'demo-sora',
-    displayName: 'そら',
-    color: '#8E7D9E',
-    icon: '✏️',
-    isMe: false,
-    status: 'idle',
-    liveElapsedSec: 0,
-    studyNote: '',
-    studyMinutes: 85,
-    studyPoints: 90,
-    rank: 5,
-    isTied: false,
-    hasScore: true,
-    goalReached: false,
-    avatarConfig: {
-      hairStyle: 0,
-      hairColor: '#3B4256',
-      outfitStyle: 1,
-      outfitColor: '#475569',
-      skinTone: 'medium',
-      glasses: false,
-    },
-    deskConfig: {
-      level: 2,
-      totalMinutes: 85,
-      roomStatus: { preset: 'meal', text: 'ご飯中', updatedAt: '2026-12-29T12:00:00Z' },
-      equipped: {
-        mat: 'in_mat_circuit',
-        lamp: 'in_lamp_ledbar',
-        leftProp: 'in_left_keyboard',
-        rightProp: 'in_rare_robot',
-        symbol: 'in_sym_retropc',
       },
     },
   },
@@ -278,10 +245,30 @@ export default function StudyRoomDemo() {
   });
   const [myStatus, setMyStatus] = useState<'idle' | 'running' | 'paused'>('running');
   const [mySpot, setMySpot] = useState<StudySpot>('communal');
+  const [myAccumulatedSec, setMyAccumulatedSec] = useState(2520);
   const [myRoomStatus, setMyRoomStatus] = useState<DeskRoomStatus | null>(null);
   const [myNote, setMyNote] = useState('数学Ⅰ · 二次関数');
   const [elapsedTick, setElapsedTick] = useState(0);
   const [baseEpochMs] = useState(() => Date.now());
+  const [myResumedTick, setMyResumedTick] = useState(0);
+
+  const handleDemoStartOrMove = (spot: StudySpot, note?: string) => {
+    const rest = spot === 'lounge' || spot === 'courtyard';
+    if (myStatus === 'idle') {
+      setMyNote(note || '数学Ⅰ · 二次関数');
+      setMySpot(spot);
+      setMyAccumulatedSec(0);
+      setMyResumedTick(elapsedTick);
+      setMyStatus(rest ? 'paused' : 'running');
+      return;
+    }
+    const currentSec =
+      myStatus === 'running' ? myAccumulatedSec + Math.max(0, elapsedTick - myResumedTick) : myAccumulatedSec;
+    setMyAccumulatedSec(currentSec);
+    setMyResumedTick(elapsedTick);
+    setMySpot(spot);
+    setMyStatus(rest ? 'paused' : 'running');
+  };
 
   useModalBackgroundLock(expanded);
 
@@ -308,7 +295,12 @@ export default function StudyRoomDemo() {
     return BASE_DEMO_MEMBERS.map((m) => {
       const startedIso = new Date(baseEpochMs - Math.max(1, m.liveElapsedSec) * 1000).toISOString();
       if (m.isMe) {
-        const liveSec = myStatus === 'idle' ? 0 : myStatus === 'running' ? m.liveElapsedSec + elapsedTick : m.liveElapsedSec;
+        const liveSec =
+          myStatus === 'idle'
+            ? 0
+            : myStatus === 'running'
+              ? myAccumulatedSec + Math.max(0, elapsedTick - myResumedTick)
+              : myAccumulatedSec;
         return {
           ...m,
           status: myStatus,
@@ -339,7 +331,7 @@ export default function StudyRoomDemo() {
       }
       return { ...m };
     });
-  }, [baseEpochMs, myStatus, mySpot, myNote, elapsedTick, demoEquipped, myRoomStatus]);
+  }, [baseEpochMs, myStatus, mySpot, myNote, elapsedTick, myAccumulatedSec, myResumedTick, demoEquipped, myRoomStatus]);
 
   const demoProgress = useMemo<DeskProgressView>(() => {
     const unlockedSet = new Set(demoUnlocked);
@@ -529,14 +521,15 @@ export default function StudyRoomDemo() {
               myTimer={myTimer}
               myElapsedSec={myElapsedSec}
               liveBusy={false}
-              onStartLive={(note) => {
-                setMyNote(note || '数学Ⅰ · 二次関数');
-                setMyStatus('running');
+              onStartLive={(note, spot) => handleDemoStartOrMove(spot || 'communal', note)}
+              onPauseLive={() => handleDemoStartOrMove('lounge')}
+              onResumeLive={() => handleDemoStartOrMove('communal')}
+              onFinishLive={() => {
+                setMyAccumulatedSec(0);
+                setMyStatus('idle');
               }}
-              onPauseLive={() => setMyStatus('paused')}
-              onResumeLive={() => setMyStatus('running')}
-              onFinishLive={() => setMyStatus('idle')}
               onUpdateLiveNote={(note) => setMyNote(note)}
+              onUpdateLiveSpot={(spot) => handleDemoStartOrMove(spot)}
               onOpenRaceSheet={() => setDemoRaceOpen(true)}
             />
           </div>
@@ -549,17 +542,33 @@ export default function StudyRoomDemo() {
       </div>
 
       {/* 全画面インタラクティブデモ（上部専用バーでHUDと絶対に重ならない構造） */}
-      {expanded && (
+      {expanded && (() => {
+        const isDarkDemo = demoTimeMode === 'evening' || demoTimeMode === 'night';
+        return (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="自習室3Dデモ（全画面）"
-          className="fixed inset-0 z-50 flex flex-col h-[100dvh] w-[100vw] overflow-hidden bg-[#293A50]"
+          className={`fixed inset-0 z-50 flex flex-col h-[100dvh] w-[100vw] overflow-hidden ${
+            isDarkDemo ? 'bg-[#293A50]' : 'bg-[#D7E1EA]'
+          }`}
         >
-          {/* 非干渉デモ操作バー（モバイル〜PC全幅で1行・HUDと完全分離） */}
-          <div className="flex items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 bg-[#1E2C3E]/95 border-b border-white/10 shrink-0 z-50">
+          {/* 非干渉デモ操作バー（昼はライトガラス／夜はダークガラスでHUDと調和） */}
+          <div
+            className={`flex items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 border-b shrink-0 z-50 backdrop-blur-md ${
+              isDarkDemo
+                ? 'bg-[#1E2C3E]/90 border-white/10 text-white'
+                : 'bg-white/82 border-slate-900/8 text-slate-800'
+            }`}
+          >
             <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-              <span className="inline-flex items-center gap-1 rounded-full bg-white/12 text-[#DCE8EF] px-1.5 sm:px-2 py-0.5 text-[10px] font-extrabold tracking-wide shrink-0">
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] font-extrabold tracking-wide shrink-0 ${
+                  isDarkDemo
+                    ? 'bg-white/12 text-[#DCE8EF]'
+                    : 'bg-[#47627A]/12 text-[#3E556B]'
+                }`}
+              >
                 <Sparkles size={10} aria-hidden="true" />
                 <span>DEMO</span>
               </span>
@@ -572,7 +581,11 @@ export default function StudyRoomDemo() {
                 setExpanded(false);
               }}
               aria-label="ログイン画面に戻る"
-              className="inline-flex items-center gap-1 rounded-xl bg-white/12 hover:bg-white/20 text-white px-2.5 py-1 text-[11px] font-bold cursor-pointer transition-colors shrink-0 whitespace-nowrap"
+              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold cursor-pointer transition-colors shrink-0 whitespace-nowrap ${
+                isDarkDemo
+                  ? 'bg-white/12 hover:bg-white/20 text-white'
+                  : 'bg-slate-900/6 hover:bg-slate-900/12 text-slate-800'
+              }`}
             >
               <X size={13} aria-hidden="true" />
               <span>
@@ -608,16 +621,15 @@ export default function StudyRoomDemo() {
               myTimer={myTimer}
               myElapsedSec={myElapsedSec}
               liveBusy={false}
-              onStartLive={(note, spot) => {
-                setMyNote(note || '数学Ⅰ · 二次関数');
-                if (spot) setMySpot(spot);
-                setMyStatus('running');
+              onStartLive={(note, spot) => handleDemoStartOrMove(spot || 'communal', note)}
+              onPauseLive={() => handleDemoStartOrMove('lounge')}
+              onResumeLive={() => handleDemoStartOrMove('communal')}
+              onFinishLive={() => {
+                setMyAccumulatedSec(0);
+                setMyStatus('idle');
               }}
-              onPauseLive={() => setMyStatus('paused')}
-              onResumeLive={() => setMyStatus('running')}
-              onFinishLive={() => setMyStatus('idle')}
               onUpdateLiveNote={(note) => setMyNote(note)}
-              onUpdateLiveSpot={(spot) => setMySpot(spot)}
+              onUpdateLiveSpot={(spot) => handleDemoStartOrMove(spot)}
               onOpenRaceSheet={() => setDemoRaceOpen(true)}
             />
             <DeskCustomizeDrawer
@@ -652,7 +664,8 @@ export default function StudyRoomDemo() {
             />
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* デモ用クラスレース簡易シート */}
       {demoRaceOpen && (
@@ -688,7 +701,14 @@ export default function StudyRoomDemo() {
             </div>
 
             <div className="space-y-2">
-              {raceBoardData.entries.map((entry) => (
+              {raceBoardData.entries.map((entry) => {
+                const rankBarColors: Record<number, string> = {
+                  1: '#3E5870',
+                  2: '#6A9B78',
+                  3: '#6E8EA8',
+                  4: '#B58D6E',
+                };
+                return (
                 <div
                   key={entry.studentId}
                   className={`rounded-2xl p-3 space-y-1.5 border ${
@@ -711,12 +731,13 @@ export default function StudyRoomDemo() {
                       className="h-full rounded-full transition-all duration-500"
                       style={{
                         width: `${Math.max(4, Math.round(entry.progressRatio * 100))}%`,
-                        backgroundColor: entry.goalReached ? '#829E91' : entry.color,
+                        backgroundColor: rankBarColors[entry.rank] || entry.color,
                       }}
                     />
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

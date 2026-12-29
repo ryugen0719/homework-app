@@ -8,6 +8,7 @@ import {
   buildVoxelDeskLamp,
   disposeNonSharedObjectTree,
 } from './deskItemBuilders';
+import { getCachedNormalizedModelClone, loadNormalizedModelClone } from './modelAssetLoader';
 import { getDeskMatTexture } from './textures';
 
 /**
@@ -141,6 +142,22 @@ export function ensureVoxelThumbnailsGenerated(): void {
   });
 
   let idx = 0;
+  const externalModelItems = missing.filter(
+    (item) => item.model && !getCachedNormalizedModelClone(item.model)
+  );
+  const cleanupThumbPipeline = () => {
+    while (pivot.children.length > 0) {
+      const ch = pivot.children[0];
+      disposeNonSharedObjectTree(ch);
+      pivot.remove(ch);
+    }
+    metalMat.dispose();
+    brassMat.dispose();
+    unitBoxGeo.dispose();
+    renderer.dispose();
+    isGenerating = false;
+  };
+
   const runBatch = () => {
     const end = Math.min(missing.length, idx + 8);
     for (; idx < end; idx += 1) {
@@ -161,17 +178,32 @@ export function ensureVoxelThumbnailsGenerated(): void {
 
     if (idx < missing.length) {
       window.requestAnimationFrame(runBatch);
+    } else if (externalModelItems.length > 0) {
+      // 外部 .glb / .vox が指定されているアイテムはロード完了後にサムネイルを自動再生成
+      void Promise.all(
+        externalModelItems.map(async (item) => {
+          if (!item.model) return;
+          const loaded = await loadNormalizedModelClone(item.model);
+          if (!loaded) return;
+          disposeNonSharedObjectTree(loaded);
+          const url = renderItemThumb(
+            renderer,
+            scene,
+            camera,
+            pivot,
+            unitBoxGeo,
+            metalMat,
+            brassMat,
+            item
+          );
+          thumbCache.set(item.id, url);
+        })
+      ).finally(() => {
+        notifyListeners();
+        cleanupThumbPipeline();
+      });
     } else {
-      while (pivot.children.length > 0) {
-        const ch = pivot.children[0];
-        disposeNonSharedObjectTree(ch);
-        pivot.remove(ch);
-      }
-      metalMat.dispose();
-      brassMat.dispose();
-      unitBoxGeo.dispose();
-      renderer.dispose();
-      isGenerating = false;
+      cleanupThumbPipeline();
     }
   };
 

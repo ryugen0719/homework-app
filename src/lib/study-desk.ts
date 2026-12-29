@@ -61,6 +61,20 @@ export const ALL_CHEST_CATEGORIES: readonly DeskChestCategory[] = [
   'special',
 ] as const;
 
+export type ExternalModelShadingMode = 'pbr' | 'baked';
+
+export interface ExternalModelSpec {
+  url: string;
+  format?: 'glb' | 'vox';
+  shadingMode?: ExternalModelShadingMode;
+  scale?: number;
+  targetHeight?: number;
+  offsetY?: number;
+  rotationY?: number;
+  castShadow?: boolean;
+  receiveShadow?: boolean;
+}
+
 export interface DeskItemDef {
   id: string;
   name: string;
@@ -75,6 +89,7 @@ export interface DeskItemDef {
   lightColor?: string; // lamp 時
   matPattern?: DeskMatPattern; // mat 時
   hasAnimation?: boolean;
+  model?: ExternalModelSpec; // 外部 .glb (Draco可) / .vox 差し替え指定
 }
 
 export interface DeskEquipped {
@@ -85,7 +100,24 @@ export interface DeskEquipped {
   symbol?: string | null;
 }
 
-export type StudySpot = 'communal' | 'personal';
+export type StudySpot = 'communal' | 'personal' | 'lounge' | 'courtyard';
+
+export function isRestSpot(spot: StudySpot | undefined | null): boolean {
+  return spot === 'lounge' || spot === 'courtyard';
+}
+
+export function getStudySpotLabel(spot: StudySpot | undefined | null): string {
+  switch (spot) {
+    case 'personal':
+      return '2F個室';
+    case 'lounge':
+      return '1Fソファ';
+    case 'courtyard':
+      return '中庭ベンチ';
+    default:
+      return '1F大机';
+  }
+}
 
 export type RoomStatusPresetId =
   | 'meal'
@@ -122,7 +154,12 @@ export interface DeskRoomStatus {
 }
 
 export function sanitizeStudySpot(raw: unknown): StudySpot | undefined {
-  return raw === 'communal' || raw === 'personal' ? raw : undefined;
+  return raw === 'communal' ||
+    raw === 'personal' ||
+    raw === 'lounge' ||
+    raw === 'courtyard'
+    ? raw
+    : undefined;
 }
 
 export function isValidRoomStatusPreset(raw: unknown): raw is RoomStatusPresetId {

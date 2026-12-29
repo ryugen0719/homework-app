@@ -7,10 +7,12 @@ import { formatTimerClock } from '../../hooks/useLiveTimer';
 import { formatDuration } from '../../lib/format-duration';
 import {
   computeBookStackCount,
+  selectDisplayRoomMembers,
   TIME_PRESETS,
   type StudyRoomMember,
   type StudyRoomTimeMode,
 } from './types';
+import { getStudySpotLabel } from '../../lib/study-desk';
 
 interface StudyRoom2DProps {
   members: StudyRoomMember[];
@@ -33,14 +35,13 @@ export default function StudyRoom2D({
 }: StudyRoom2DProps) {
   const preset = TIME_PRESETS[timeMode];
   const isDark = preset.isDarkSurface;
-  const pausedMembers = members.filter((m) => m.status === 'paused');
+  const displayMembers = selectDisplayRoomMembers(members);
+  const pausedMembers = displayMembers.filter((m) => m.status === 'paused');
 
   const gridCols =
-    members.length <= 2
+    displayMembers.length <= 2
       ? 'grid-cols-1 sm:grid-cols-2'
-      : members.length === 4
-        ? 'grid-cols-2'
-        : 'grid-cols-2 lg:grid-cols-3';
+      : 'grid-cols-2';
 
   return (
     <div
@@ -82,7 +83,7 @@ export default function StudyRoom2D({
           </div>
 
           <div className={`grid ${gridCols} gap-3`}>
-            {members.map((member) => {
+            {displayMembers.map((member) => {
               const isRunning = member.status === 'running';
               const isPaused = member.status === 'paused';
               const isFocused = focusedStudentId === member.studentId;
@@ -209,9 +210,9 @@ export default function StudyRoom2D({
                         }`}
                       >
                         {isRunning
-                          ? formatTimerClock(member.liveElapsedSec)
+                          ? `${formatTimerClock(member.liveElapsedSec)} · ${getStudySpotLabel(member.studySpot)}`
                           : isPaused
-                            ? '休憩スペースにいます'
+                            ? `${getStudySpotLabel(member.studySpot)}で休憩中`
                             : '空席'}
                       </p>
                     </div>

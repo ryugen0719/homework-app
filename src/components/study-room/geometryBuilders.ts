@@ -1531,15 +1531,29 @@ export function buildSelfCafeCounter(
     group.add(mug);
   }
 
-  // 壁掛けメニューボード＆ミニ棚レール
-  const menuFrame = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.42, 0.62), frameMat);
-  menuFrame.position.set(depthX / 2 - 0.015, 1.50, -0.02);
+  // ダークスレートのミニマルなカフェメニューボード（白木フレーム＋幾何学メニューライン）
+  const menuFrame = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.44, 0.64), woodMat);
+  menuFrame.position.set(depthX / 2 - 0.016, 1.50, -0.02);
   group.add(menuFrame);
-  const menuMat = registerMat(new THREE.MeshStandardMaterial({ color: '#F8FAFC', roughness: 0.9 }));
-  const menuFace = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.36), menuMat);
+  const slateMat = registerMat(new THREE.MeshStandardMaterial({ color: '#2F4152', roughness: 0.88 }));
+  const menuFace = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.36), slateMat);
   menuFace.rotation.y = -Math.PI / 2;
   menuFace.position.set(depthX / 2 - 0.036, 1.50, -0.02);
   group.add(menuFace);
+  const chalkMat = registerMat(new THREE.MeshBasicMaterial({ color: '#E8E3D5' }));
+  const accentChalkMat = registerMat(new THREE.MeshBasicMaterial({ color: '#D4B47A' }));
+  const titleBar = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.026, 0.24), accentChalkMat);
+  titleBar.position.set(depthX / 2 - 0.039, 1.60, -0.02);
+  group.add(titleBar);
+  for (let row = 0; row < 3; row += 1) {
+    const ry = 1.52 - row * 0.068;
+    const labelBar = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.014, 0.24 - (row % 2) * 0.05), chalkMat);
+    labelBar.position.set(depthX / 2 - 0.039, ry, 0.06);
+    group.add(labelBar);
+    const priceBar = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.014, 0.07), accentChalkMat);
+    priceBar.position.set(depthX / 2 - 0.039, ry, -0.18);
+    group.add(priceBar);
+  }
 
   const rail = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.022, widthZ - 0.14), accentMat);
   rail.position.set(depthX / 2 - 0.025, 1.18, 0);

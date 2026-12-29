@@ -1315,7 +1315,15 @@ export default function Home() {
     const ok = await live.start(studyNote, studySpot);
     if (ok) {
       playAppSound('uplink');
-      notify(studySpot === 'personal' ? '2F個人ルームに入室しました' : '自習室に入室しました');
+      const toastMsg =
+        studySpot === 'personal'
+          ? '2F個室で勉強を始めました'
+          : studySpot === 'lounge'
+            ? '1Fソファでひと休み中です'
+            : studySpot === 'courtyard'
+              ? '中庭ベンチでひと休み中です'
+              : '1F大机で勉強を始めました';
+      notify(toastMsg);
     } else {
       setError('入室できませんでした。通信状況を確認してください。');
     }
@@ -1346,6 +1354,13 @@ export default function Home() {
     const result = await live.prepareFinish();
     if (!result) {
       setError('タイマーを終了できませんでした。もう一度お試しください。');
+      return;
+    }
+
+    if (result.totalSec === 0) {
+      await live.cancel();
+      setPendingLiveMeta(null);
+      notify('退室しました');
       return;
     }
 

@@ -4,39 +4,48 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import {
   Aperture,
+  Armchair,
   BookOpen,
   Box,
+  Briefcase,
   Check,
-  ChevronDown,
   ChevronUp,
   Cloud,
   CloudFog,
   CloudLightning,
   CloudRain,
   CloudSnow,
+  Coffee,
+  Droplets,
   Flag,
+  Footprints,
   Home,
   LayoutGrid,
+  MapPin,
   Maximize2,
   MessageCircle,
   Minimize2,
   Moon,
   MoonStar,
+  MoreHorizontal,
   Palette,
-  Pause,
-  Play,
   RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
   Sun,
   Sunrise,
   Sunset,
   Tag,
+  Trees,
   Trophy,
+  Utensils,
   X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import {
-  getRoomStatusPreset,
+  getStudySpotLabel,
+  isRestSpot,
   MAX_ROOM_STATUS_LENGTH,
   ROOM_STATUS_PRESETS,
   type DeskRoomStatus,
@@ -46,7 +55,6 @@ import {
 import StudentAvatar from '../StudentAvatar';
 import { formatDuration } from '../../lib/format-duration';
 import {
-  formatJstClockTime,
   formatTimerClock,
   type LiveTimerState,
 } from '../../hooks/useLiveTimer';
@@ -57,7 +65,9 @@ import {
   formatStudyRoomActivityLine,
   getCurrentTimeModeJst,
   getJstClockParts,
+  getStickyNotePalette,
   MAX_STUDY_NOTE_CHARS,
+  selectDisplayRoomMembers,
   TIME_PRESETS,
   type StudyRoomEvent,
   type StudyRoomMember,
@@ -65,6 +75,40 @@ import {
   type StudyRoomWeatherCondition,
   type StudyRoomWeatherData,
 } from './types';
+
+function renderRoomStatusIcon(preset?: RoomStatusPresetId, size = 12) {
+  switch (preset) {
+    case 'meal':
+      return <Utensils size={size} className="shrink-0" aria-hidden="true" />;
+    case 'out':
+      return <Footprints size={size} className="shrink-0" aria-hidden="true" />;
+    case 'break':
+      return <Coffee size={size} className="shrink-0" aria-hidden="true" />;
+    case 'club':
+      return <Briefcase size={size} className="shrink-0" aria-hidden="true" />;
+    case 'bath':
+      return <Droplets size={size} className="shrink-0" aria-hidden="true" />;
+    case 'sleep':
+      return <Moon size={size} className="shrink-0" aria-hidden="true" />;
+    case 'free':
+      return <Sparkles size={size} className="shrink-0" aria-hidden="true" />;
+    default:
+      return <Tag size={size} className="shrink-0" aria-hidden="true" />;
+  }
+}
+
+function renderSpotIcon(spot: StudySpot, size = 14) {
+  switch (spot) {
+    case 'personal':
+      return <Home size={size} className="shrink-0" aria-hidden="true" />;
+    case 'lounge':
+      return <Armchair size={size} className="shrink-0" aria-hidden="true" />;
+    case 'courtyard':
+      return <Trees size={size} className="shrink-0" aria-hidden="true" />;
+    default:
+      return <BookOpen size={size} className="shrink-0" aria-hidden="true" />;
+  }
+}
 
 function StudyRoomStageSkeleton() {
   return (
@@ -107,13 +151,6 @@ const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; shortLabel: str
 const STORAGE_KEY_DOF = 'homework_study_room_dof';
 const STORAGE_KEY_PREFER_2D = 'homework_study_room_2d_v1';
 const WEATHER_REFRESH_COOLDOWN_MS = 5 * 60_000;
-
-const JST_TIME_FMT = new Intl.DateTimeFormat('ja-JP', {
-  timeZone: 'Asia/Tokyo',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
 
 function readStoredBool(key: string, fallback: boolean): boolean {
   if (typeof window === 'undefined') return fallback;
@@ -162,15 +199,6 @@ function renderWeatherIcon(condition: StudyRoomWeatherCondition, mode: StudyRoom
   }
 }
 
-function formatUnixTimeJst(unixSec: number): string {
-  if (!unixSec) return '';
-  try {
-    return JST_TIME_FMT.format(new Date(unixSec * 1000));
-  } catch {
-    return '';
-  }
-}
-
 interface StudyRoomSectionProps {
   groupName: string;
   periodLabel: string;
@@ -211,7 +239,6 @@ function StudyRoomSection({
   groupName,
   periodLabel,
   members,
-  myStanding,
   serverEvents,
   weeklyGoalMinutes = 120,
   raceBoardData,
@@ -229,8 +256,6 @@ function StudyRoomSection({
   myElapsedSec,
   liveBusy,
   onStartLive,
-  onPauseLive,
-  onResumeLive,
   onFinishLive,
   onUpdateLiveNote,
   onUpdateLiveSpot,
@@ -332,16 +357,64 @@ function StudyRoomSection({
   const [zoomCommand, setZoomCommand] = useState<ZoomCommand>({ seq: 0, action: 'reset' });
   const [activePresetIdx, setActivePresetIdx] = useState<number>(0);
   const [entryNoteDraft, setEntryNoteDraft] = useState('');
-  const [entrySpotDraft, setEntrySpotDraft] = useState<StudySpot>('communal');
   const [activeNoteDraft, setActiveNoteDraft] = useState('');
   const [notePopoverOpen, setNotePopoverOpen] = useState(false);
   const [statusPopoverOpen, setStatusPopoverOpen] = useState(false);
   const [customStatusDraft, setCustomStatusDraft] = useState('');
   const [presetMenuOpen, setPresetMenuOpen] = useState(false);
-  const [showAllLogs, setShowAllLogs] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
+  const [topMoreOpen, setTopMoreOpen] = useState(false);
+  const [dockMoreOpen, setDockMoreOpen] = useState(false);
+  const [movePopoverOpen, setMovePopoverOpen] = useState(false);
   const dockContainerRef = useRef<HTMLDivElement | null>(null);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
-  const bubblePresets = ['集中中🔥', 'あと少し！', '英単語', '数学', 'テスト対策', 'ひと休み☕'];
+  const activityRef = useRef<HTMLDivElement | null>(null);
+  const topMoreRef = useRef<HTMLDivElement | null>(null);
+  const bubblePresets: Array<{ text: string; bg: string; border: string; textColor: string; tilt: string }> = [
+    { text: '集中中', bg: '#FFF3B0', border: '#E8CC58', textColor: '#4A3908', tilt: '-1.2deg' },
+    { text: 'あと少し！', bg: '#FFDCD1', border: '#E9A38E', textColor: '#5B2518', tilt: '1.0deg' },
+    { text: '英単語', bg: '#D6ECFF', border: '#90C1EB', textColor: '#163D5E', tilt: '-0.8deg' },
+    { text: '数学', bg: '#D3F4DF', border: '#87CFA3', textColor: '#144228', tilt: '1.2deg' },
+    { text: 'テスト対策', bg: '#E7DDFC', border: '#B7A2EC', textColor: '#362364', tilt: '-1.0deg' },
+    { text: 'ひと休み', bg: '#FFE2EC', border: '#E8A4BE', textColor: '#5A1F38', tilt: '0.8deg' },
+  ];
+
+  useEffect(() => {
+    if (!activityOpen && !topMoreOpen && !dockMoreOpen && !movePopoverOpen && !statusPopoverOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (activityOpen && activityRef.current && !activityRef.current.contains(target)) {
+        setActivityOpen(false);
+      }
+      if (topMoreOpen && topMoreRef.current && !topMoreRef.current.contains(target)) {
+        setTopMoreOpen(false);
+      }
+      if (
+        (dockMoreOpen || movePopoverOpen || statusPopoverOpen) &&
+        dockContainerRef.current &&
+        !dockContainerRef.current.contains(target)
+      ) {
+        setDockMoreOpen(false);
+        setMovePopoverOpen(false);
+        setStatusPopoverOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setActivityOpen(false);
+        setTopMoreOpen(false);
+        setDockMoreOpen(false);
+        setMovePopoverOpen(false);
+        setStatusPopoverOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [activityOpen, topMoreOpen, dockMoreOpen, movePopoverOpen, statusPopoverOpen]);
 
   useEffect(() => {
     if (!presetMenuOpen) return;
@@ -567,15 +640,16 @@ function StudyRoomSection({
     setZoomCommand((prev) => ({ seq: prev.seq + 1, action }));
   };
 
-  const runningCount = members.filter((m) => m.status === 'running').length;
-  const pausedCount = members.filter((m) => m.status === 'paused').length;
+  const displayMembers = useMemo(() => selectDisplayRoomMembers(members), [members]);
+  const runningCount = displayMembers.filter((m) => m.status === 'running').length;
+  const pausedCount = displayMembers.filter((m) => m.status === 'paused').length;
   const effective3D = !webglUnsupported && !prefer2D;
   const effectiveTimeMode = overrideTimeMode ?? timeMode;
   const preset = TIME_PRESETS[effectiveTimeMode];
   const isDark = preset.isDarkSurface;
 
   const focusedMember = focusedStudentId
-    ? members.find((m) => m.studentId === focusedStudentId) ?? null
+    ? displayMembers.find((m) => m.studentId === focusedStudentId) ?? null
     : null;
 
   const boardSummary = useMemo(
@@ -704,16 +778,42 @@ function StudyRoomSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [localEvents, serverEvents, memberNotesSig]);
 
-  const visibleEvents = showAllLogs ? mergedEvents : mergedEvents.slice(0, 3);
+  const visibleEvents = mergedEvents.slice(0, 6);
 
-  const handleEnter = () => {
-    const note = entryNoteDraft.trim();
-    setEnterTrigger((v) => v + 1);
-    onStartLive?.(note || undefined, entrySpotDraft);
-    setEntryNoteDraft('');
+  const handleMoveSpot = (spot: StudySpot) => {
+    setDockMoreOpen(false);
+    setMovePopoverOpen(false);
     setNotePopoverOpen(false);
     setStatusPopoverOpen(false);
+    if (myTimer) {
+      onUpdateLiveSpot?.(spot);
+      return;
+    }
+    const note = entryNoteDraft.trim();
+    if (!isRestSpot(spot)) {
+      setEnterTrigger((v) => v + 1);
+    }
+    onStartLive?.(note || undefined, spot);
+    setEntryNoteDraft('');
   };
+
+  const spotOccupancy = useMemo<Record<StudySpot, number>>(() => {
+    const counts: Record<StudySpot, number> = {
+      communal: 0,
+      personal: 0,
+      lounge: 0,
+      courtyard: 0,
+    };
+    for (const m of displayMembers) {
+      if (m.status === 'idle') continue;
+      if (m.status === 'paused') {
+        counts[m.studySpot === 'courtyard' ? 'courtyard' : 'lounge'] += 1;
+      } else {
+        counts[m.studySpot === 'personal' ? 'personal' : 'communal'] += 1;
+      }
+    }
+    return counts;
+  }, [displayMembers]);
 
   const handleSaveActiveNote = () => {
     const cleaned = activeNoteDraft.replace(/[\r\n\t]+/g, ' ').trim();
@@ -755,7 +855,7 @@ function StudyRoomSection({
       {/* フルブリード自習室ステージ（isolate z-0 で内部ネームタグを完全隔離） */}
       {effective3D ? (
         <StudyRoom3D
-          members={members}
+          members={displayMembers}
           timeMode={effectiveTimeMode}
           autoRotate={false}
           enterTrigger={enterTrigger}
@@ -776,6 +876,8 @@ function StudyRoomSection({
           boardSummary={boardSummary}
           raceBoardData={computedRaceBoard}
           onClickRaceBoard={onOpenRaceSheet}
+          onMoveSpot={showControls ? handleMoveSpot : undefined}
+          canControl={showControls && (Boolean(onStartLive) || Boolean(onUpdateLiveSpot))}
           onClickMyBubble={
             showControls && myTimer && onUpdateLiveNote
               ? () => {
@@ -790,7 +892,7 @@ function StudyRoomSection({
         />
       ) : (
         <StudyRoom2D
-          members={members}
+          members={displayMembers}
           timeMode={effectiveTimeMode}
           enterTrigger={enterTrigger}
           focusedStudentId={focusedStudentId}
@@ -806,99 +908,93 @@ function StudyRoomSection({
           hudQuiet ? 'opacity-35 hover:opacity-100' : 'opacity-100'
         }`}
       >
-        {/* 左上：ステータス・グループ名・読み取り専用時間帯 */}
-        <div
-          className={`pointer-events-auto inline-flex flex-wrap items-center gap-1.5 sm:gap-2 rounded-2xl ${
-            compact ? 'px-2.5 py-1' : 'px-3 py-1.5'
-          } sm:backdrop-blur-md ${surfaceClass}`}
-        >
-          <span
-            className={`size-2 rounded-full shrink-0 ${
-              runningCount > 0 ? 'bg-amber-400' : isDark ? 'bg-slate-400' : 'bg-slate-400'
-            }`}
-            style={runningCount > 0 ? { boxShadow: '0 0 8px rgba(245,158,11,0.65)' } : undefined}
-            aria-hidden="true"
-          />
-          <span className={`${compact ? 'text-[11px] max-w-[120px]' : 'text-xs sm:text-sm max-w-[140px] sm:max-w-none'} font-extrabold tracking-tight truncate`}>
-            {groupName}
-          </span>
-          <span className={`${compact ? 'hidden sm:inline text-[10px]' : 'text-[11px]'} font-semibold font-numbers ${mutedTextClass}`}>
-            {runningCount > 0
-              ? `${runningCount}人が勉強中${pausedCount > 0 ? ` · 休憩${pausedCount}` : ''}`
-              : pausedCount > 0
-                ? `${pausedCount}人が休憩中`
-                : '静かな時間'}
-          </span>
-          {!compact && periodLabel && (
+        {/* 左上：超シンプル状態ピル（クリックで活動ログ展開） */}
+        <div ref={activityRef} className="pointer-events-auto relative">
+          <button
+            type="button"
+            onClick={() => setActivityOpen((v) => !v)}
+            aria-expanded={activityOpen}
+            className={`inline-flex items-center gap-1.5 rounded-full cursor-pointer transition-all hover:opacity-95 ${
+              compact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'
+            } sm:backdrop-blur-md ${surfaceClass}`}
+            title="最近の活動を見る"
+          >
             <span
-              className={`hidden md:inline text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
-                isDark ? 'bg-white/12 text-slate-200' : 'bg-slate-100 text-slate-700'
+              className={`size-2 rounded-full shrink-0 ${
+                runningCount > 0 ? 'bg-emerald-500' : pausedCount > 0 ? 'bg-amber-400' : 'bg-slate-400'
               }`}
-            >
-              {periodLabel}
+              aria-hidden="true"
+            />
+            <span className="font-bold font-numbers">
+              {runningCount > 0
+                ? `${runningCount}人勉強中`
+                : pausedCount > 0
+                  ? `${pausedCount}人休憩中`
+                  : groupName}
             </span>
+          </button>
+
+          {activityOpen && (
+            <div
+              className={`absolute left-0 top-full mt-2 w-[260px] rounded-2xl p-3 sm:backdrop-blur-md z-30 ${surfaceClass}`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <span className="text-[11px] font-extrabold truncate">{groupName}</span>
+                {periodLabel && (
+                  <span className={`text-[10px] font-semibold shrink-0 ${mutedTextClass}`}>
+                    {periodLabel}
+                  </span>
+                )}
+              </div>
+              {mergedEvents.length === 0 ? (
+                <p className={`m-0 text-[11px] font-medium ${mutedTextClass}`}>
+                  ドラッグ回転 · 右ドラッグ移動 · 家具タップで移動
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {visibleEvents.map((ev) => {
+                    const line = formatStudyRoomActivityLine(ev);
+                    const dotColor =
+                      line.kind === 'milestone'
+                        ? 'bg-amber-400'
+                        : line.kind === 'enter'
+                          ? 'bg-emerald-500'
+                          : line.kind === 'resume'
+                            ? 'bg-blue-500'
+                            : line.kind === 'pause'
+                              ? 'bg-amber-300'
+                              : 'bg-slate-400';
+                    return (
+                      <div key={ev.id} className="flex items-start gap-2">
+                        <span
+                          className={`mt-1.5 size-1.5 rounded-full shrink-0 ${dotColor}`}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="m-0 text-[11px] font-bold leading-snug truncate">
+                            {line.headline}
+                          </p>
+                          <p className={`m-0 mt-0.5 text-[10px] font-medium font-numbers tabular-nums truncate ${mutedTextClass}`}>
+                            {line.time}
+                            {line.detail ? ` · ${line.detail}` : ''}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           )}
         </div>
 
-        {/* 右上：時間帯インジケーター（変更不可）・3D/レース切替・自動回転・没入 */}
-        <div className="pointer-events-auto flex items-center gap-1.5">
-          {/* 現在の時間帯・天気（OpenWeather日の出/日の入り連動・変更不可） */}
-          {(() => {
-            const sunriseLabel = weather ? formatUnixTimeJst(weather.sunrise) : '';
-            const sunsetLabel = weather ? formatUnixTimeJst(weather.sunset) : '';
-            const tooltip = weather
-              ? `${weather.cityName} · ${weather.description} ${weather.tempC}°C${
-                  sunriseLabel && sunsetLabel
-                    ? ` · 日の出 ${sunriseLabel} / 日の入り ${sunsetLabel}`
-                    : ''
-                } (${preset.label} ${clockLabel})`
-              : `現在の時間帯（自動連動）: ${preset.label} ${clockLabel}`;
-            return (
-              <div
-                className={`inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 sm:backdrop-blur-md text-[11px] font-bold font-numbers tabular-nums ${surfaceClass}`}
-                title={tooltip}
-                aria-label={tooltip}
-              >
-                {weather && !isDemo
-                  ? renderWeatherIcon(weather.condition, effectiveTimeMode)
-                  : renderTimeIcon(effectiveTimeMode)}
-                <span>{preset.label}</span>
-                {weather && !isDemo && (
-                  <span className={`font-semibold ${mutedTextClass}`}>{weather.tempC}°</span>
-                )}
-                {!isDemo && (
-                  <span className={`hidden sm:inline font-semibold ${mutedTextClass}`}>{clockLabel}</span>
-                )}
-              </div>
-            );
-          })()}
-
+        {/* 右上：個人ルーム / レース / ⋯メニュー（最小限の情報量） */}
+        <div ref={topMoreRef} className="pointer-events-auto relative flex items-center gap-1.5">
           <div
             role="group"
             aria-label="自習室・レース切替"
             className={`inline-flex items-center rounded-xl p-0.5 sm:backdrop-blur-md text-[11px] font-bold ${surfaceClass}`}
           >
-            <button
-              type="button"
-              aria-pressed={!prefer2D && !webglUnsupported}
-              onClick={webglUnsupported ? undefined : toggle2DMode}
-              disabled={webglUnsupported}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-colors ${
-                webglUnsupported ? 'cursor-default opacity-70' : 'cursor-pointer'
-              } ${
-                isDark ? 'bg-blue-600 text-white' : 'bg-slate-900 text-white'
-              }`}
-              title={
-                webglUnsupported
-                  ? '2D軽量モード'
-                  : prefer2D
-                    ? '3D表示に戻す'
-                    : '軽量2D表示に切り替え'
-              }
-            >
-              {effective3D ? <Box size={12} /> : <LayoutGrid size={12} />}
-              <span>{effective3D ? '3D' : '2D'}</span>
-            </button>
             {effective3D && (
               <button
                 type="button"
@@ -914,16 +1010,16 @@ function StudyRoomSection({
                     Boolean(focusedPersonalRoomId);
                   selectCameraPreset(isViewingPersonal ? 'overview' : 'personal');
                 }}
-                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
                   CAMERA_PRESETS[activePresetIdx]?.id === 'personal' ||
                   CAMERA_PRESETS[activePresetIdx]?.id === 'myroom' ||
                   Boolean(focusedPersonalRoomId)
-                    ? 'bg-[#536C80] text-white'
+                    ? 'bg-[#3E5870] text-white ring-1 ring-white/40 shadow-xs'
                     : isDark
-                      ? 'text-slate-300 hover:text-white hover:bg-white/10'
-                      : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                      ? 'text-slate-200 hover:text-white hover:bg-white/10'
+                      : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100'
                 }`}
-                title="みんなの個人ルーム棟を見る"
+                title="2F個人ルームを見る"
               >
                 <Home size={12} />
                 <span>個人ルーム</span>
@@ -933,10 +1029,10 @@ function StudyRoomSection({
               type="button"
               aria-pressed="false"
               onClick={onOpenRaceSheet}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
                 isDark
-                  ? 'text-slate-300 hover:text-white hover:bg-white/10'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                  ? 'text-slate-200 hover:text-white hover:bg-white/10'
+                  : 'text-slate-700 hover:text-slate-900 hover:bg-slate-100'
               }`}
               title="クラスレース・順位表を開く"
             >
@@ -945,38 +1041,79 @@ function StudyRoomSection({
             </button>
           </div>
 
-          {effective3D && !compact && (
-            <button
-              type="button"
-              aria-pressed={dofEnabled}
-              onClick={toggleDof}
-              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 sm:backdrop-blur-md text-[11px] font-bold transition-colors cursor-pointer ${
-                dofEnabled
-                  ? 'bg-blue-600 text-white shadow-sm'
-                  : surfaceClass
-              }`}
-              title={dofEnabled ? '被写界深度（ボケ）をオフ' : '被写界深度（ボケ）をオン'}
-            >
-              <Aperture size={12} />
-              <span className="hidden sm:inline">被写界深度</span>
-            </button>
-          )}
-
-          {!compact && (
           <button
             type="button"
-            onClick={() => setImmersiveMode((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 sm:backdrop-blur-md text-[11px] font-bold transition-colors cursor-pointer ${
-              immersiveMode
-                ? 'bg-slate-900 text-white shadow-sm'
-                : surfaceClass
+            onClick={() => setTopMoreOpen((v) => !v)}
+            aria-expanded={topMoreOpen}
+            aria-label="表示設定"
+            title="表示設定（時間帯・2D/3D・被写界深度・没入）"
+            className={`grid size-8 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer transition-colors ${
+              topMoreOpen ? 'bg-[#3E5870] text-white' : surfaceClass
             }`}
-            title={immersiveMode ? '没入モードを終了' : '完全全画面（没入モード）'}
-            aria-label={immersiveMode ? '没入モードを終了' : '完全全画面'}
           >
-            {immersiveMode ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-            <span className="hidden sm:inline">{immersiveMode ? '戻る' : '没入'}</span>
+            <SlidersHorizontal size={14} />
           </button>
+
+          {topMoreOpen && (
+            <div
+              className={`absolute right-0 top-full mt-2 w-[200px] rounded-2xl p-2 space-y-1 sm:backdrop-blur-md z-30 ${surfaceClass}`}
+            >
+              <div className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${isDark ? 'bg-white/8' : 'bg-slate-900/5'}`}>
+                <span className="inline-flex items-center gap-1.5">
+                  {weather && !isDemo
+                    ? renderWeatherIcon(weather.condition, effectiveTimeMode)
+                    : renderTimeIcon(effectiveTimeMode)}
+                  <span>{preset.label}</span>
+                  {weather && !isDemo && <span className={mutedTextClass}>{weather.tempC}°</span>}
+                </span>
+                {!isDemo && <span className={`font-numbers ${mutedTextClass}`}>{clockLabel}</span>}
+              </div>
+
+              {!webglUnsupported && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggle2DMode();
+                    setTopMoreOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                >
+                  {effective3D ? <LayoutGrid size={13} /> : <Box size={13} />}
+                  <span>{effective3D ? '2D軽量モードへ' : '3D表示に戻す'}</span>
+                </button>
+              )}
+
+              {effective3D && !compact && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleDof();
+                    setTopMoreOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Aperture size={13} />
+                    <span>被写界深度</span>
+                  </span>
+                  <span className={mutedTextClass}>{dofEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+              )}
+
+              {!compact && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImmersiveMode((v) => !v);
+                    setTopMoreOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                >
+                  {immersiveMode ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                  <span>{immersiveMode ? '没入モードを終了' : '全画面（没入）'}</span>
+                </button>
+              )}
+            </div>
           )}
         </div>
       </div>
@@ -1003,7 +1140,7 @@ function StudyRoomSection({
               >
                 全員の部屋
               </button>
-              {members.map((m) => {
+              {displayMembers.map((m) => {
                 const active = focusedPersonalRoomId === m.studentId;
                 const lv = m.deskConfig?.level ?? 1;
                 return (
@@ -1025,9 +1162,9 @@ function StudyRoomSection({
                   >
                     <span>{m.displayName}</span>
                     {m.deskConfig?.roomStatus && m.status === 'idle' && (
-                      <span className="text-[9.5px] opacity-90">
-                        {getRoomStatusPreset(m.deskConfig.roomStatus.preset)?.emoji || '📌'}
-                        {m.deskConfig.roomStatus.text}
+                      <span className="inline-flex items-center gap-0.5 text-[9.5px] opacity-90">
+                        {renderRoomStatusIcon(m.deskConfig.roomStatus.preset, 10)}
+                        <span>{m.deskConfig.roomStatus.text}</span>
                       </span>
                     )}
                     <span className="text-[9.5px] font-numbers opacity-80">Lv.{lv}</span>
@@ -1047,89 +1184,172 @@ function StudyRoomSection({
           </div>
         )}
 
-      {/* 席フォーカス時のミニ詳細カード */}
-      {focusedMember && (
-        <div className="pointer-events-none absolute inset-x-0 top-16 sm:top-[68px] z-20 flex justify-center px-3">
-          <div
-            className={`pointer-events-auto flex items-center gap-3 rounded-2xl px-3.5 py-2.5 sm:backdrop-blur-md max-w-md w-full sm:w-auto ${surfaceClass}`}
-          >
-            <StudentAvatar
-              avatarUrl={focusedMember.avatarUrl}
-              icon={focusedMember.icon}
-              color={focusedMember.isMe ? '#0057FF' : focusedMember.color}
-              name={focusedMember.displayName}
-              size="sm"
-              shape="circle"
-              className={`!ring-2 ${
-                focusedMember.status === 'running'
-                  ? focusedMember.isMe
-                    ? '!ring-blue-500'
-                    : '!ring-emerald-500'
-                  : focusedMember.status === 'paused'
-                    ? '!ring-amber-400'
-                    : '!ring-slate-300'
-              }`}
-            />
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5">
-                <span className="text-xs sm:text-sm font-extrabold truncate">
-                  {focusedMember.displayName}
-                </span>
-                {focusedMember.hasScore && (
-                  <span
-                    className={`text-[10px] font-bold font-numbers px-1.5 py-0.5 rounded-md ${
-                      focusedMember.rank === 1
-                        ? isDark
-                          ? 'bg-amber-500/25 text-amber-200'
-                          : 'bg-amber-100 text-amber-800'
-                        : isDark
-                          ? 'bg-white/12 text-slate-200'
-                          : 'bg-slate-100 text-slate-700'
-                    }`}
-                  >
-                    {focusedMember.isTied ? `${focusedMember.rank}位タイ` : `${focusedMember.rank}位`}
-                  </span>
-                )}
-                {focusedMember.goalReached && (
-                  <Flag size={11} className="text-amber-500 shrink-0" aria-label="目標達成" />
-                )}
-              </div>
-              <div className={`mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] font-semibold font-numbers ${mutedTextClass}`}>
-                <span className="inline-flex items-center gap-1">
-                  <BookOpen size={11} className="shrink-0" />
-                  <span>{formatDuration(focusedMember.studyMinutes)}（{computeBookStackCount(focusedMember.studyMinutes)}冊相当）</span>
-                </span>
-                {focusedMember.status === 'running' && (
-                  <span className={isDark ? 'text-emerald-300' : 'text-emerald-700'}>
-                    勉強中 {formatTimerClock(focusedMember.liveElapsedSec)}
-                  </span>
-                )}
-                {focusedMember.status === 'paused' && (
-                  <span className={isDark ? 'text-amber-300' : 'text-amber-700'}>
-                    休憩中
-                  </span>
-                )}
-              </div>
-              {focusedMember.studyNote && (
-                <p className={`m-0 mt-1 text-[11px] font-semibold truncate ${isDark ? 'text-amber-200' : 'text-slate-800'}`}>
-                  付箋: {focusedMember.studyNote}
-                </p>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => setFocusedStudentId(null)}
-              className={`grid size-7 place-items-center rounded-lg transition-colors cursor-pointer shrink-0 ${
-                isDark ? 'hover:bg-white/15 text-slate-200' : 'hover:bg-slate-200/70 text-slate-600'
-              }`}
-              title="全体表示に戻る"
-              aria-label="全体表示に戻る"
+      {/* 席フォーカス時の詳細ガラスカード */}
+      {focusedMember && (() => {
+        const spotLabel = getStudySpotLabel(focusedMember.studySpot);
+        const roomLv = focusedMember.deskConfig?.level ?? 1;
+        const postItStyle = getStickyNotePalette(focusedMember.studentId);
+        return (
+          <div className="pointer-events-none absolute inset-x-0 top-16 sm:top-[68px] z-20 flex justify-center px-3">
+            <div
+              className={`pointer-events-auto rounded-2xl px-3.5 py-3 sm:backdrop-blur-md max-w-md w-full sm:w-[340px] space-y-2.5 ${surfaceClass}`}
             >
-              <X size={14} />
-            </button>
+              <div className="flex items-start gap-3">
+                <StudentAvatar
+                  avatarUrl={focusedMember.avatarUrl}
+                  icon={focusedMember.icon}
+                  color={focusedMember.isMe ? '#0057FF' : focusedMember.color}
+                  name={focusedMember.displayName}
+                  size="sm"
+                  shape="circle"
+                  className={`!ring-2 mt-0.5 shrink-0 ${
+                    focusedMember.status === 'running'
+                      ? focusedMember.isMe
+                        ? '!ring-blue-500'
+                        : '!ring-emerald-500'
+                      : focusedMember.status === 'paused'
+                        ? '!ring-amber-400'
+                        : '!ring-slate-300'
+                  }`}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs sm:text-sm font-extrabold truncate">
+                      {focusedMember.displayName}
+                    </span>
+                    <span
+                      className={`text-[9.5px] font-extrabold font-numbers px-1.5 py-0.5 rounded-md ${
+                        isDark ? 'bg-slate-600/70 text-amber-200' : 'bg-[#47627A] text-white'
+                      }`}
+                    >
+                      Lv.{roomLv}
+                    </span>
+                    {focusedMember.hasScore && (
+                      <span
+                        className={`text-[10px] font-bold font-numbers px-1.5 py-0.5 rounded-md ${
+                          focusedMember.rank === 1
+                            ? isDark
+                              ? 'bg-amber-500/25 text-amber-200'
+                              : 'bg-amber-100 text-amber-800'
+                            : isDark
+                              ? 'bg-white/12 text-slate-200'
+                              : 'bg-slate-100 text-slate-700'
+                        }`}
+                      >
+                        {focusedMember.isTied ? `${focusedMember.rank}位タイ` : `${focusedMember.rank}位`}
+                      </span>
+                    )}
+                    {focusedMember.goalReached && (
+                      <Flag size={11} className="text-amber-500 shrink-0" aria-label="目標達成" />
+                    )}
+                  </div>
+
+                  {/* 現在地ピル＆タイマー状態 */}
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <span
+                      className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                        isDark ? 'bg-white/12 text-slate-100' : 'bg-slate-900/7 text-slate-700'
+                      }`}
+                    >
+                      {spotLabel}
+                    </span>
+                    {focusedMember.status === 'running' ? (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-numbers ${
+                          isDark ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-100 text-emerald-800'
+                        }`}
+                      >
+                        <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                        勉強中 {formatTimerClock(focusedMember.liveElapsedSec)}
+                      </span>
+                    ) : focusedMember.status === 'paused' ? (
+                      <span
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          isDark ? 'bg-amber-500/20 text-amber-300' : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        <span className="size-1.5 rounded-full bg-amber-400" aria-hidden="true" />
+                        休憩中
+                      </span>
+                    ) : (
+                      <span className={`text-[10px] font-semibold ${mutedTextClass}`}>オフライン</span>
+                    )}
+                  </div>
+
+                  <div className={`mt-1 flex items-center gap-1.5 text-[11px] font-semibold font-numbers ${mutedTextClass}`}>
+                    <BookOpen size={11} className="shrink-0" />
+                    <span>
+                      {formatDuration(focusedMember.studyMinutes)}（{computeBookStackCount(focusedMember.studyMinutes)}冊）
+                    </span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFocusedStudentId(null)}
+                  className={`grid size-7 place-items-center rounded-lg transition-colors cursor-pointer shrink-0 ${
+                    isDark ? 'hover:bg-white/15 text-slate-200' : 'hover:bg-slate-200/70 text-slate-600'
+                  }`}
+                  title="全体表示に戻る"
+                  aria-label="全体表示に戻る"
+                >
+                  <X size={14} />
+                </button>
+              </div>
+
+              {/* パステル付箋バナー */}
+              {focusedMember.studyNote && (
+                <div
+                  className="relative px-3 py-1.5 rounded-sm shadow-xs border text-[11.5px] font-bold leading-snug -rotate-[0.6deg]"
+                  style={{
+                    backgroundColor: isDark ? postItStyle.bgDark : postItStyle.bg,
+                    borderColor: postItStyle.border,
+                    color: isDark ? postItStyle.textDark : postItStyle.text,
+                  }}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-1.5 left-1/2 -translate-x-1/2 h-2.5 w-10 rounded-[1px] bg-white/55"
+                  />
+                  <span className="break-words">{focusedMember.studyNote}</span>
+                </div>
+              )}
+
+              {/* クイックアクション */}
+              <div className="flex items-center gap-1.5 pt-0.5">
+                {effective3D && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = focusedMember.studentId;
+                      setFocusedStudentId(null);
+                      setFocusedPersonalRoomId(targetId);
+                      const idx = CAMERA_PRESETS.findIndex((p) => p.id === 'personal');
+                      setActivePresetIdx(idx >= 0 ? idx : 0);
+                    }}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                  >
+                    <Home size={12} />
+                    <span>部屋をのぞく</span>
+                  </button>
+                )}
+                {focusedMember.isMe && showControls && myTimer && onUpdateLiveNote && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveNoteDraft(myTimer.studyNote || '');
+                      setNotePopoverOpen(true);
+                    }}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer bg-[#FFF3B0] text-[#4A3908] border border-[#E6CA56] hover:brightness-95 active:scale-[0.98] transition-all"
+                  >
+                    <MessageCircle size={12} />
+                    <span>{focusedMember.studyNote ? '付箋を編集' : '付箋を貼る'}</span>
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 右中央：ズームコントロール（3D時のみ・下部ドック/付箋と干渉しない位置） */}
       {effective3D && (
@@ -1162,14 +1382,14 @@ function StudyRoomSection({
               onClick={() => setPresetMenuOpen((v) => !v)}
               aria-expanded={presetMenuOpen}
               aria-haspopup="menu"
-              className={`flex flex-col items-center justify-center w-10 sm:w-9 min-h-[42px] sm:min-h-[38px] py-1 gap-0.5 rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${
+              className={`flex flex-col items-center justify-center w-11 sm:w-10 min-h-[46px] sm:min-h-[44px] py-1.5 gap-1 rounded-xl sm:backdrop-blur-md cursor-pointer active:scale-95 transition-all ${
                 presetMenuOpen ? 'bg-[#536C80] text-white shadow-sm' : surfaceClass
               }`}
               title={`視点を選択（現在: ${CAMERA_PRESETS[activePresetIdx].label} / Rキー・ダブルタップで全体）`}
               aria-label={`視点を選択（現在: ${CAMERA_PRESETS[activePresetIdx].label}）`}
             >
-              <RotateCcw size={13} />
-              <span className="text-[8.5px] font-bold leading-none whitespace-nowrap">
+              <RotateCcw size={12} />
+              <span className="text-[8.5px] font-bold leading-tight whitespace-nowrap">
                 {CAMERA_PRESETS[activePresetIdx].shortLabel}
               </span>
             </button>
@@ -1206,99 +1426,7 @@ function StudyRoomSection({
         </div>
       )}
 
-      {/* 左下：最近の活動カード（デスクトップのみ・コンパクトプレビューとポップオーバー表示中は自動で退避） */}
-      {!compact && (
-      <div
-        className={`hidden md:block absolute left-4 bottom-24 z-20 w-[252px] transition-opacity duration-300 ${
-          notePopoverOpen
-            ? 'opacity-0 pointer-events-none'
-            : hudQuiet
-              ? 'opacity-20 hover:opacity-100'
-              : 'opacity-100'
-        }`}
-      >
-        <div className={`rounded-2xl px-3.5 py-2.5 sm:backdrop-blur-md ${surfaceClass}`}>
-          {mergedEvents.length === 0 ? (
-            <p className={`m-0 text-[11px] font-medium ${mutedTextClass}`}>
-              ドラッグ回転 · 右ドラッグ/2本指/WASD移動 · R/ダブルタップ全体
-            </p>
-          ) : (
-            <div>
-              <div className="flex items-center gap-1.5 mb-2">
-                <span
-                  className={`size-1.5 rounded-full shrink-0 ${
-                    runningCount > 0 ? 'bg-[#829E91]' : 'bg-slate-400'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className={`text-[10px] font-extrabold tracking-wide ${mutedTextClass}`}>
-                  最近の活動
-                </span>
-              </div>
-              <div className="space-y-2">
-                {visibleEvents.map((ev) => {
-                  const line = formatStudyRoomActivityLine(ev);
-                  const dotColor =
-                    line.kind === 'milestone'
-                      ? 'bg-amber-400'
-                      : line.kind === 'enter'
-                        ? 'bg-[#829E91]'
-                        : line.kind === 'resume'
-                          ? 'bg-[#536C80]'
-                          : line.kind === 'pause'
-                            ? 'bg-amber-300'
-                            : 'bg-slate-400';
-                  return (
-                    <div key={ev.id} className="flex items-start gap-2">
-                      <span
-                        className={`mt-1.5 size-1.5 rounded-full shrink-0 ${dotColor}`}
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p
-                          className={`m-0 text-[11px] font-bold leading-snug truncate ${
-                            isDark ? 'text-slate-100' : 'text-slate-800'
-                          }`}
-                        >
-                          {line.headline}
-                        </p>
-                        <p
-                          className={`m-0 mt-0.5 text-[10px] font-medium font-numbers tabular-nums truncate ${mutedTextClass}`}
-                        >
-                          {line.time}
-                          {line.detail ? ` · ${line.detail}` : ''}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-              {mergedEvents.length > 3 && (
-                <button
-                  type="button"
-                  onClick={() => setShowAllLogs((v) => !v)}
-                  className={`inline-flex items-center gap-0.5 mt-2 text-[10px] font-bold cursor-pointer ${
-                    isDark ? 'text-[#DCE8EF] hover:text-white' : 'text-[#536C80] hover:text-slate-900'
-                  }`}
-                >
-                  {showAllLogs ? (
-                    <>
-                      <ChevronUp size={11} />
-                      <span>閉じる</span>
-                    </>
-                  ) : (
-                    <>
-                      <ChevronDown size={11} />
-                      <span>ほか {mergedEvents.length - 3}件</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-      )}
+      {/* 左下の常時表示「最近の活動」カードは撤去し、左上ピルクリック時のドロップダウンへ集約 */}
 
       {/* 下部中央：スリム固定高の操作ドック ＋ 分離された付箋ポップオーバー */}
       <div
@@ -1391,32 +1519,40 @@ function StudyRoomSection({
                 )}
               </form>
 
-              <div className="mt-2 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {bubblePresets.map((presetText) => {
+              <div className="mt-2.5 grid grid-cols-3 gap-2 pb-0.5">
+                {bubblePresets.map((chip) => {
                   const isActivePreset = myTimer
-                    ? activeNoteDraft === presetText || myTimer.studyNote === presetText
-                    : entryNoteDraft === presetText;
+                    ? activeNoteDraft === chip.text || myTimer.studyNote === chip.text
+                    : entryNoteDraft === chip.text;
                   return (
                     <button
-                      key={presetText}
+                      key={chip.text}
                       type="button"
                       onClick={() => {
                         if (myTimer) {
-                          onUpdateLiveNote?.(presetText);
-                          setActiveNoteDraft(presetText);
+                          onUpdateLiveNote?.(chip.text);
+                          setActiveNoteDraft(chip.text);
                           setNotePopoverOpen(false);
                         } else {
-                          setEntryNoteDraft(presetText);
+                          setEntryNoteDraft(chip.text);
                           setNotePopoverOpen(false);
                         }
                       }}
-                      className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                        isActivePreset
-                          ? 'bg-amber-500 text-white'
-                          : secondaryBtnClass
+                      className={`relative px-2 py-1.5 rounded-[3px] border text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap text-center shadow-[0_2px_4px_rgba(15,23,42,0.10)] hover:-translate-y-0.5 active:scale-95 ${
+                        isActivePreset ? 'ring-2 ring-slate-800/45 dark:ring-white/60 -translate-y-0.5' : ''
                       }`}
+                      style={{
+                        backgroundColor: chip.bg,
+                        borderColor: chip.border,
+                        color: chip.textColor,
+                        transform: `rotate(${chip.tilt})`,
+                      }}
                     >
-                      {presetText}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 h-1.5 w-6 rounded-[1px] bg-white/55"
+                      />
+                      {chip.text}
                     </button>
                   );
                 })}
@@ -1456,12 +1592,16 @@ function StudyRoomSection({
                         onSetRoomStatus({ preset: p.id, text: p.label });
                         setStatusPopoverOpen(false);
                       }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
-                        active ? 'text-white shadow-xs' : secondaryBtnClass
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold cursor-pointer transition-colors border ${
+                        active
+                          ? 'text-white border-transparent shadow-xs'
+                          : isDark
+                            ? 'bg-white/10 text-slate-100 border-white/15 hover:bg-white/18'
+                            : 'bg-slate-100 text-slate-800 border-slate-300/80 hover:bg-slate-200/80'
                       }`}
                       style={active ? { backgroundColor: p.color } : undefined}
                     >
-                      <span>{p.emoji}</span>
+                      {renderRoomStatusIcon(p.id, 12)}
                       <span>{p.label}</span>
                     </button>
                   );
@@ -1509,345 +1649,271 @@ function StudyRoomSection({
             </div>
           )}
 
-          {/* スリム固定1行ドック */}
-          <div className={`w-full rounded-2xl px-2.5 sm:px-3 py-2 sm:backdrop-blur-md ${surfaceClass}`}>
-            {showControls && myTimer ? (
-              (() => {
-                const running = myTimer.status === 'running';
-                const startedLabel = formatJstClockTime(myTimer.startedAt);
-                return (
-                  <div className="flex items-center justify-between gap-2 min-h-[38px]">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="relative flex size-2.5 shrink-0" aria-hidden="true">
-                        {running && (
-                          <span className="live-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
-                        )}
-                        <span
-                          className={`relative inline-flex rounded-full size-2.5 ${
-                            running ? 'bg-emerald-500' : 'bg-amber-400'
-                          }`}
-                        />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-baseline gap-1.5 font-numbers tabular-nums">
-                          <span className="text-sm sm:text-base font-extrabold leading-none">
-                            {formatTimerClock(myElapsedSec)}
-                          </span>
-                          <span
-                            className={`text-[10px] sm:text-[11px] font-bold truncate ${
-                              running
-                                ? isDark
-                                  ? 'text-emerald-300'
-                                  : 'text-emerald-700'
-                                : isDark
-                                  ? 'text-amber-300'
-                                  : 'text-amber-700'
-                            }`}
-                          >
-                            {running
-                              ? '勉強中'
-                              : myTimer.sourceApp === 'studyquest' && myTimer.phase === 'rest'
-                                ? '休憩(SQ)'
-                                : '休憩中'}
-                          </span>
-                          {myTimer.sourceApp === 'studyquest' && (
-                            <span
-                              className={`hidden sm:inline text-[9px] font-bold px-1 py-0.5 rounded shrink-0 ${
-                                isDark
-                                  ? 'bg-emerald-500/20 text-emerald-300'
-                                  : 'bg-emerald-50 text-emerald-700'
-                              }`}
-                            >
-                              SQ
-                            </span>
-                          )}
-                        </div>
-                        {startedLabel && (
-                          <p className={`hidden sm:block m-0 mt-0.5 text-[10px] font-medium truncate ${mutedTextClass}`}>
-                            {myTimer.studyNote ? `ふきだし: ${myTimer.studyNote}` : `${startedLabel}入室`}
-                          </p>
-                        )}
-                      </div>
-                    </div>
+          {/* 場所移動専用ポップオーバー（勉強エリア／休憩エリアを明確分離） */}
+          {showControls && movePopoverOpen && (
+            <div
+              role="dialog"
+              aria-label="移動する場所を選ぶ"
+              className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 w-[min(calc(100vw-1.5rem),23rem)] rounded-2xl p-3 space-y-2.5 sm:backdrop-blur-md z-30 ${surfaceClass}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-[11.5px] font-extrabold">
+                  <MapPin size={13} className="text-[#47627A] dark:text-slate-200 shrink-0" />
+                  <span>{myTimer ? 'どこへ移動する？' : '場所を選んで入室'}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMovePopoverOpen(false)}
+                  className={`grid size-6 place-items-center rounded-lg cursor-pointer transition-colors ${secondaryBtnClass}`}
+                  aria-label="移動パネルを閉じる"
+                >
+                  <X size={13} />
+                </button>
+              </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {onUpdateLiveSpot && (
-                        <div
-                          role="group"
-                          aria-label="勉強場所を切り替え"
-                          className={`inline-flex items-center rounded-xl p-0.5 text-[10.5px] font-bold ${
-                            isDark ? 'bg-white/10' : 'bg-slate-900/6'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => onUpdateLiveSpot('communal')}
-                            className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                              myTimer.studySpot !== 'personal'
-                                ? 'bg-[#536C80] text-white'
-                                : mutedTextClass
-                            }`}
-                          >
-                            1F大机
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateLiveSpot('personal')}
-                            className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                              myTimer.studySpot === 'personal'
-                                ? 'bg-[#536C80] text-white'
-                                : mutedTextClass
-                            }`}
-                          >
-                            2F個室
-                          </button>
-                        </div>
-                      )}
-                      {onSetRoomStatus && (
+              {(
+                [
+                  {
+                    title: '勉強エリア · 計測',
+                    dot: 'bg-emerald-500',
+                    spots: ['communal', 'personal'] as StudySpot[],
+                    activeCls: 'bg-[#3E5870] text-white ring-1 ring-white/25',
+                  },
+                  {
+                    title: '休憩エリア · 一時停止',
+                    dot: 'bg-amber-400',
+                    spots: ['lounge', 'courtyard'] as StudySpot[],
+                    activeCls: 'bg-amber-600 text-white ring-1 ring-white/25',
+                  },
+                ] as const
+              ).map((group) => (
+                <div key={group.title} className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 px-0.5">
+                    <span className={`size-1.5 rounded-full shrink-0 ${group.dot}`} aria-hidden="true" />
+                    <span className={`text-[10px] font-extrabold tracking-wide ${mutedTextClass}`}>
+                      {group.title}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {group.spots.map((sp) => {
+                      const isHere = Boolean(myTimer) && (myTimer?.studySpot || 'communal') === sp;
+                      const count = spotOccupancy[sp];
+                      return (
                         <button
-                          type="button"
-                          onClick={() => {
-                            setNotePopoverOpen(false);
-                            setStatusPopoverOpen((v) => !v);
-                          }}
-                          className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                            statusPopoverOpen ? 'bg-amber-500 text-white' : secondaryBtnClass
-                          }`}
-                          title="2F個人ルームのステータス掛札"
-                        >
-                          <Tag size={13} />
-                          <span className="hidden md:inline max-w-[78px] truncate">
-                            {myRoomStatus
-                              ? `${getRoomStatusPreset(myRoomStatus.preset)?.emoji || ''}${myRoomStatus.text}`
-                              : '掛札'}
-                          </span>
-                        </button>
-                      )}
-                      {onToggleCustomizeDesk && (
-                        <button
-                          type="button"
-                          onClick={onToggleCustomizeDesk}
-                          aria-expanded={customizingDesk}
-                          className={`relative inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                            customizingDesk ? 'bg-[#536C80] text-white' : secondaryBtnClass
-                          }`}
-                          title="デスクの模様替え・宝箱"
-                        >
-                          <Palette size={13} />
-                          <span className="hidden sm:inline">模様替え</span>
-                          {pendingChestCount > 0 && (
-                            <span className="inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
-                              {pendingChestCount}
-                            </span>
-                          )}
-                        </button>
-                      )}
-                      {onUpdateLiveNote && (
-                        <button
-                          type="button"
-                          onClick={toggleNotePopover}
-                          aria-expanded={notePopoverOpen}
-                          className={`relative inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${
-                            notePopoverOpen
-                              ? 'bg-amber-500 text-white'
-                              : secondaryBtnClass
-                          }`}
-                          title={myTimer.studyNote ? `ふきだし編集: ${myTimer.studyNote}` : 'ふきだしを出す'}
-                          aria-label="ふきだしを編集"
-                        >
-                          <MessageCircle size={13} />
-                          <span className="hidden sm:inline max-w-[92px] truncate">
-                            {myTimer.studyNote || 'ふきだし'}
-                          </span>
-                          {myTimer.studyNote && !notePopoverOpen && (
-                            <span
-                              className="absolute -top-0.5 -right-0.5 size-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-slate-800"
-                              aria-hidden="true"
-                            />
-                          )}
-                        </button>
-                      )}
-                      {running
-                        ? onPauseLive && (
-                            <button
-                              type="button"
-                              disabled={liveBusy}
-                              onClick={onPauseLive}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass}`}
-                            >
-                              <Pause size={12} />
-                              <span>休憩</span>
-                            </button>
-                          )
-                        : !myTimer.isCapped &&
-                          onResumeLive && (
-                            <button
-                              type="button"
-                              disabled={liveBusy}
-                              onClick={onResumeLive}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass}`}
-                            >
-                              <Play size={12} />
-                              <span>再開</span>
-                            </button>
-                          )}
-                      {onFinishLive && (
-                        <button
+                          key={sp}
                           type="button"
                           disabled={liveBusy}
-                          onClick={onFinishLive}
-                          className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                          onClick={() => handleMoveSpot(sp)}
+                          className={`flex items-center gap-2 px-2.5 py-2 rounded-xl text-left transition-all cursor-pointer disabled:opacity-50 ${
+                            isHere ? group.activeCls : secondaryBtnClass
+                          }`}
                         >
-                          <Check size={13} strokeWidth={2.5} />
-                          <span>退室</span>
+                          {renderSpotIcon(sp, 14)}
+                          <div className="min-w-0 flex-1">
+                            <p className="m-0 text-[11px] font-extrabold leading-tight truncate">
+                              {getStudySpotLabel(sp)}
+                            </p>
+                            <p className={`m-0 mt-0.5 text-[9.5px] font-semibold font-numbers leading-none ${isHere ? 'opacity-90' : mutedTextClass}`}>
+                              {isHere ? 'いまここ' : count > 0 ? `${count}人利用中` : '空席'}
+                            </p>
+                          </div>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={onOpenRaceSheet}
-                        className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
-                        title="クラスレース・順位表を開く"
-                      >
-                        <Trophy size={13} className="text-amber-500" />
-                        {myStanding?.hasScore && (
-                          <span className={`font-numbers text-[11px] font-extrabold ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>
-                            {myStanding.computedRank}位
-                          </span>
-                        )}
-                      </button>
-                    </div>
+                      );
+                    })}
                   </div>
-                );
-              })()
-            ) : (
-              <div className="flex items-center justify-between gap-2 min-h-[38px]">
-                {showControls ? (
-                  <div className="flex items-center gap-1.5 sm:gap-2 flex-1 min-w-0">
-                    <div
-                      role="group"
-                      aria-label="勉強場所を選ぶ"
-                      className={`inline-flex items-center rounded-xl p-0.5 text-[10.5px] font-bold shrink-0 ${
-                        isDark ? 'bg-white/10' : 'bg-slate-900/6'
-                      }`}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setEntrySpotDraft('communal')}
-                        className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                          entrySpotDraft === 'communal' ? 'bg-[#536C80] text-white' : mutedTextClass
-                        }`}
-                      >
-                        1F大机
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEntrySpotDraft('personal')}
-                        className={`px-2 py-1 rounded-lg cursor-pointer transition-colors ${
-                          entrySpotDraft === 'personal' ? 'bg-[#536C80] text-white' : mutedTextClass
-                        }`}
-                      >
-                        2F個室
-                      </button>
-                    </div>
-                    {onStartLive && (
-                      <button
-                        type="button"
-                        disabled={liveBusy}
-                        onClick={handleEnter}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold active:scale-95 transition-all cursor-pointer disabled:opacity-50 shrink-0 shadow-sm"
-                      >
-                        <Play size={12} className="fill-current" />
-                        <span>入室</span>
-                      </button>
-                    )}
-                    {onSetRoomStatus && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNotePopoverOpen(false);
-                          setStatusPopoverOpen((v) => !v);
-                        }}
-                        className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 ${
-                          statusPopoverOpen
-                            ? 'bg-amber-500 text-white'
-                            : myRoomStatus
-                              ? isDark
-                                ? 'bg-amber-500/20 text-amber-200'
-                                : 'bg-amber-50 text-amber-800'
-                              : secondaryBtnClass
-                        }`}
-                        title="2F個人ルームの掛札を設定"
-                      >
-                        <Tag size={13} />
-                        <span className="hidden sm:inline max-w-[78px] truncate">
-                          {myRoomStatus
-                            ? `${getRoomStatusPreset(myRoomStatus.preset)?.emoji || ''}${myRoomStatus.text}`
-                            : '掛札'}
-                        </span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={toggleNotePopover}
-                      aria-expanded={notePopoverOpen}
-                      className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-semibold cursor-pointer transition-colors min-w-0 max-w-[140px] ${
-                        notePopoverOpen
-                          ? 'bg-amber-500 text-white'
-                          : entryNoteDraft
-                            ? isDark
-                              ? 'bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
-                              : 'bg-amber-50 text-amber-800 hover:bg-amber-100'
-                            : secondaryBtnClass
-                      }`}
-                      title="入室時のふきだしを設定"
-                    >
-                      <MessageCircle size={13} className="shrink-0" />
-                      <span className="hidden md:inline truncate">
-                        {entryNoteDraft || 'ふきだし'}
-                      </span>
-                    </button>
-                  </div>
-                ) : (
-                  <span className={`text-xs font-semibold flex-1 truncate ${mutedTextClass}`}>
-                    みんなの様子を見守っています
-                  </span>
-                )}
+                </div>
+              ))}
 
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {onToggleCustomizeDesk && (
-                    <button
-                      type="button"
-                      onClick={onToggleCustomizeDesk}
-                      aria-expanded={customizingDesk}
-                      className={`relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 ${
-                        customizingDesk ? 'bg-[#536C80] text-white' : secondaryBtnClass
-                      }`}
-                      title="デスクの模様替え・宝箱"
-                    >
-                      <Palette size={13} />
-                      <span className="hidden sm:inline">模様替え</span>
-                      {pendingChestCount > 0 && (
-                        <span className="inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
-                          {pendingChestCount}
-                        </span>
-                      )}
-                    </button>
-                  )}
+              <p className={`m-0 pt-1.5 border-t border-current/10 text-[10px] font-medium text-center ${mutedTextClass}`}>
+                3Dの机・個室・ソファ・中庭を直接タップしても移動できます
+              </p>
+            </div>
+          )}
+
+          {/* ⋯ ドックその他メニュー（模様替え・掛札・ふきだしに専念） */}
+          {showControls && dockMoreOpen && (
+            <div
+              role="dialog"
+              aria-label="自習室ツール"
+              className={`absolute bottom-full left-1/2 -translate-x-1/2 mb-2.5 w-[min(calc(100vw-1.5rem),19rem)] rounded-2xl p-2.5 sm:backdrop-blur-md z-30 ${surfaceClass}`}
+            >
+              <div className="grid grid-cols-3 gap-1.5">
+                {onToggleCustomizeDesk && (
                   <button
                     type="button"
-                    onClick={onOpenRaceSheet}
-                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-colors shrink-0 ${secondaryBtnClass}`}
+                    onClick={() => {
+                      setDockMoreOpen(false);
+                      onToggleCustomizeDesk();
+                    }}
+                    className={`relative flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                      customizingDesk ? 'bg-[#3E5870] text-white' : secondaryBtnClass
+                    }`}
                   >
-                    <Trophy size={13} className="text-amber-500" />
-                    <span className="hidden sm:inline">レース・順位</span>
-                    <span className="sm:hidden">順位</span>
-                    {myStanding?.hasScore && (
-                      <span className={`font-numbers text-[11px] font-extrabold ${isDark ? 'text-blue-300' : 'text-blue-700'}`}>
-                        {myStanding.computedRank}位
+                    <Palette size={15} />
+                    <span>模様替え</span>
+                    {pendingChestCount > 0 && (
+                      <span className="absolute top-1 right-1 inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
+                        {pendingChestCount}
                       </span>
                     )}
                   </button>
-                </div>
+                )}
+                {onSetRoomStatus && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDockMoreOpen(false);
+                      setMovePopoverOpen(false);
+                      setNotePopoverOpen(false);
+                      setStatusPopoverOpen(true);
+                    }}
+                    className={`flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                  >
+                    <Tag size={15} />
+                    <span>掛札</span>
+                  </button>
+                )}
+                {(onUpdateLiveNote || !myTimer) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDockMoreOpen(false);
+                      setMovePopoverOpen(false);
+                      setStatusPopoverOpen(false);
+                      toggleNotePopover();
+                    }}
+                    className={`flex flex-col items-center justify-center gap-1 py-2.5 px-2 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                  >
+                    <MessageCircle size={15} />
+                    <span>ふきだし</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 下部操作ドック（場所切替ピルを直接クリック可能に昇格） */}
+          <div className="flex justify-center">
+            {showControls && myTimer ? (
+              (() => {
+                const running = myTimer.status === 'running';
+                return (
+                  <div className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-full pl-3 pr-1.5 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}>
+                    <span className="relative flex size-2 shrink-0" aria-hidden="true">
+                      {running && (
+                        <span className="live-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
+                      )}
+                      <span
+                        className={`relative inline-flex rounded-full size-2 ${
+                          running ? 'bg-emerald-500' : 'bg-amber-400'
+                        }`}
+                      />
+                    </span>
+                    <div className="flex items-baseline gap-1 font-numbers tabular-nums">
+                      <span className="text-sm font-extrabold leading-none">
+                        {formatTimerClock(myElapsedSec)}
+                      </span>
+                      {!running && (
+                        <span className={`text-[9.5px] font-extrabold leading-none ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
+                          停止中
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDockMoreOpen(false);
+                        setNotePopoverOpen(false);
+                        setStatusPopoverOpen(false);
+                        setMovePopoverOpen((v) => !v);
+                      }}
+                      aria-expanded={movePopoverOpen}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                        movePopoverOpen ? 'bg-[#3E5870] text-white' : secondaryBtnClass
+                      }`}
+                      title="移動する場所を選ぶ"
+                    >
+                      <MapPin size={12} className="shrink-0" />
+                      <span>{getStudySpotLabel(myTimer.studySpot)}</span>
+                      <ChevronUp size={12} className={`shrink-0 transition-transform ${movePopoverOpen ? 'rotate-180' : ''}`} />
+                    </button>
+                    {onFinishLive && (
+                      <button
+                        type="button"
+                        disabled={liveBusy}
+                        onClick={onFinishLive}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                      >
+                        <Check size={12} strokeWidth={2.5} />
+                        <span>退室</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMovePopoverOpen(false);
+                        setNotePopoverOpen(false);
+                        setStatusPopoverOpen(false);
+                        setDockMoreOpen((v) => !v);
+                      }}
+                      aria-expanded={dockMoreOpen}
+                      aria-label="模様替え・掛札・ふきだし"
+                      title="模様替え・掛札・ふきだし"
+                      className={`relative grid size-8 place-items-center rounded-full cursor-pointer transition-colors ${
+                        dockMoreOpen ? 'bg-[#3E5870] text-white' : secondaryBtnClass
+                      }`}
+                    >
+                      <MoreHorizontal size={15} />
+                      {pendingChestCount > 0 && !dockMoreOpen && (
+                        <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-slate-800" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })()
+            ) : showControls ? (
+              <div className={`inline-flex items-center gap-1.5 rounded-full p-1.5 sm:backdrop-blur-md ${surfaceClass}`}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDockMoreOpen(false);
+                    setNotePopoverOpen(false);
+                    setStatusPopoverOpen(false);
+                    setMovePopoverOpen((v) => !v);
+                  }}
+                  aria-expanded={movePopoverOpen}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#3E5870] hover:bg-[#31475B] text-white text-xs font-bold cursor-pointer active:scale-95 transition-all"
+                >
+                  <MapPin size={13} />
+                  <span>場所を選んで入室</span>
+                  <ChevronUp size={13} className={`transition-transform ${movePopoverOpen ? 'rotate-180' : ''}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMovePopoverOpen(false);
+                    setNotePopoverOpen(false);
+                    setStatusPopoverOpen(false);
+                    setDockMoreOpen((v) => !v);
+                  }}
+                  aria-expanded={dockMoreOpen}
+                  aria-label="模様替え・掛札・ふきだし"
+                  title="模様替え・掛札・ふきだし"
+                  className={`relative grid size-8 place-items-center rounded-full cursor-pointer transition-colors ${
+                    dockMoreOpen ? 'bg-[#3E5870] text-white' : secondaryBtnClass
+                  }`}
+                >
+                  <MoreHorizontal size={15} />
+                  {pendingChestCount > 0 && !dockMoreOpen && (
+                    <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-slate-800" />
+                  )}
+                </button>
+              </div>
+            ) : (
+              <div className={`inline-flex items-center gap-2 rounded-full px-4 py-2 sm:backdrop-blur-md ${surfaceClass}`}>
+                <span className={`text-xs font-semibold ${mutedTextClass}`}>
+                  みんなの様子を見守っています
+                </span>
               </div>
             )}
           </div>

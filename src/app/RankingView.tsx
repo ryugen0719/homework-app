@@ -87,6 +87,7 @@ interface RankingMemberLiveTimer {
   isStale: boolean;
   isCapped: boolean;
   studyNote?: string;
+  studySpot?: StudySpot;
 }
 
 interface RankingMember {
@@ -798,6 +799,7 @@ function RankingView({
         isStale: m.liveTimer.isStale,
         isCapped: m.liveTimer.isCapped,
         studyNote: m.liveTimer.studyNote || '',
+        studySpot: m.liveTimer.studySpot,
         liveElapsedSec,
         liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
       });
@@ -826,6 +828,7 @@ function RankingView({
           isStale: myTimer.isStale,
           isCapped: myTimer.isCapped,
           studyNote: myTimer.studyNote || '',
+          studySpot: myTimer.studySpot,
           liveElapsedSec,
           liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
         });

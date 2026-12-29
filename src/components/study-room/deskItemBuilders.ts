@@ -1,6 +1,10 @@
 import * as THREE from 'three';
-import type { DeskLevel } from '../../lib/study-desk';
+import { getDeskItemById, type DeskLevel } from '../../lib/study-desk';
 import { buildDeskLamp } from './geometryBuilders';
+import {
+  getCachedNormalizedModelClone,
+  loadNormalizedModelClone,
+} from './modelAssetLoader';
 import {
   createVoxelBuildContext,
   getVoxelItemBuilder,
@@ -146,10 +150,32 @@ export function updateDeskAnimatedNodes(nodes: DeskAnimatedNode[], tSec: number)
  */
 export function buildVoxelDeskItem(
   itemId: string,
-  unitBoxGeo: THREE.BufferGeometry
+  unitBoxGeo: THREE.BufferGeometry,
+  onModelLoaded?: () => void
 ): { group: THREE.Group; animatedNodes: DeskAnimatedNode[] } {
   const g = new THREE.Group();
   const box = unitBoxGeo;
+
+  // 外部 .glb (Draco可) / .vox モデルが指定されている場合は優先ロード（未ロード時は既存プロシージャルで即描画）
+  const itemDef = getDeskItemById(itemId);
+  if (itemDef?.model) {
+    const cached = getCachedNormalizedModelClone(itemDef.model);
+    if (cached) {
+      g.add(cached);
+      return { group: g, animatedNodes: collectAnimatedNodes(g) };
+    }
+    const modelSpec = itemDef.model;
+    void loadNormalizedModelClone(modelSpec).then((loaded) => {
+      if (!loaded || !g.parent) return;
+      while (g.children.length > 0) {
+        const ch = g.children[0];
+        disposeNonSharedObjectTree(ch);
+        g.remove(ch);
+      }
+      g.add(loaded);
+      onModelLoaded?.();
+    });
+  }
 
   // 拡張レジストリに登録されたカスタムビルダーを優先実行（新アイテム追加時の拡張ポイント）
   const registered = getVoxelItemBuilder(itemId);
@@ -879,7 +905,8 @@ export function buildVoxelDeskLamp(
   unitBoxGeo: THREE.BufferGeometry,
   defaultMetalMat: THREE.Material,
   defaultBrassMat: THREE.Material,
-  bulbMat: THREE.MeshStandardMaterial
+  bulbMat: THREE.MeshStandardMaterial,
+  onModelLoaded?: () => void
 ): { group: THREE.Group; lightColor: string; animatedNodes: DeskAnimatedNode[] } {
   if (!lampItemId) {
     return {
@@ -891,6 +918,27 @@ export function buildVoxelDeskLamp(
 
   const g = new THREE.Group();
   const box = unitBoxGeo;
+
+  const lampDef = getDeskItemById(lampItemId);
+  if (lampDef?.model) {
+    const lampLightColor = lampDef.lightColor || '#FFD7A4';
+    const cached = getCachedNormalizedModelClone(lampDef.model);
+    if (cached) {
+      g.add(cached);
+      return { group: g, lightColor: lampLightColor, animatedNodes: collectAnimatedNodes(g) };
+    }
+    const modelSpec = lampDef.model;
+    void loadNormalizedModelClone(modelSpec).then((loaded) => {
+      if (!loaded || !g.parent) return;
+      while (g.children.length > 0) {
+        const ch = g.children[0];
+        disposeNonSharedObjectTree(ch);
+        g.remove(ch);
+      }
+      g.add(loaded);
+      onModelLoaded?.();
+    });
+  }
 
   // 拡張レジストリに登録されたカスタムランプビルダーを優先実行
   const registeredLamp = getVoxelLampBuilder(lampItemId);

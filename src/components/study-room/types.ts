@@ -91,43 +91,43 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '早朝',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 86% 74% at 50% 44%, #EAE4EC 0%, #D9D2E0 56%, #C5BDCE 100%)',
-    sceneBg: '#D9D2E0',
-    hemiSky: '#FFF9F4',
-    hemiGround: '#DFDCF0',
-    hemiIntensity: 1.18,
-    dirColor: '#FFE2CC',
-    dirIntensity: 1.04,
-    fillColor: '#D2E2F8',
-    fillIntensity: 0.54,
-    floorTop: '#F3ECE0',
-    floorEdge: '#DFD0B7',
-    wallColor: '#E4E2DE',
-    wallTrim: '#D2CFCB',
-    studyRug: '#EAE1D4',
-    loungeRug: '#C9D3C7',
-    gridColor: '#CCC2B2',
+      'radial-gradient(ellipse 86% 74% at 50% 44%, #F2E4EB 0%, #DFCFE2 56%, #C6B4CE 100%)',
+    sceneBg: '#DFCFE2',
+    hemiSky: '#FFF6EE',
+    hemiGround: '#D4CEE4',
+    hemiIntensity: 0.78,
+    dirColor: '#FFD7B0',
+    dirIntensity: 1.45,
+    fillColor: '#BED4F5',
+    fillIntensity: 0.30,
+    floorTop: '#F4E8D4',
+    floorEdge: '#DCC7A4',
+    wallColor: '#EAE4DC',
+    wallTrim: '#D4CBC0',
+    studyRug: '#EFE2CE',
+    loungeRug: '#B2C9B4',
+    gridColor: '#C9BCA6',
     gridOpacity: 0.24,
-    tableTop: '#E5CFAF',
-    tableEdge: '#F0E4D0',
-    tableFrame: '#627586',
-    divider: '#D8CEBC',
-    sofa: '#8FA893',
-    cushion: '#A8BDA9',
-    coffeeTable: '#E5CFAF',
-    lampBoost: 0.40,
-    lampBulbBoost: 0.68,
-    lampPoolBoost: 0.13,
-    pendantGlow: 0.28,
-    loungeLampBoost: 0.56,
-    shelfWashBoost: 0.34,
-    sunbeamColor: '#FFD6B0',
-    sunbeamOpacity: 0.16,
-    particleColor: '#FFE8D2',
-    particleOpacity: 0.52,
-    skyTop: '#6C84B8',
-    skyMid: '#C9A8C4',
-    skyBottom: '#FFD7B8',
+    tableTop: '#ECC790',
+    tableEdge: '#F6EAD6',
+    tableFrame: '#47627A',
+    divider: '#DBCBA9',
+    sofa: '#6B9B79',
+    cushion: '#87B694',
+    coffeeTable: '#ECC790',
+    lampBoost: 0.44,
+    lampBulbBoost: 0.72,
+    lampPoolBoost: 0.15,
+    pendantGlow: 0.30,
+    loungeLampBoost: 0.62,
+    shelfWashBoost: 0.38,
+    sunbeamColor: '#FFCC92',
+    sunbeamOpacity: 0.30,
+    particleColor: '#FFE6C4',
+    particleOpacity: 0.62,
+    skyTop: '#4F6BA8',
+    skyMid: '#C98EB4',
+    skyBottom: '#FFCE9A',
     hasStars: false,
     hasMoon: false,
     hasSunDisc: true,
@@ -140,43 +140,43 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '朝',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 88% 76% at 50% 44%, #E6ECF1 0%, #D4DEE7 56%, #C3CFD9 100%)',
-    sceneBg: '#D4DEE7',
+      'radial-gradient(ellipse 88% 76% at 50% 44%, #E8F1F8 0%, #CFE0EE 56%, #B4CBE0 100%)',
+    sceneBg: '#CFE0EE',
     hemiSky: '#FFFFFF',
-    hemiGround: '#D0DCE6',
-    hemiIntensity: 1.24,
-    dirColor: '#FFF9EC',
-    dirIntensity: 1.08,
-    fillColor: '#D2E0EE',
-    fillIntensity: 0.50,
-    floorTop: '#F1E9DC',
-    floorEdge: '#DFD0B7',
-    wallColor: '#DEE4DD',
-    wallTrim: '#CCD4CB',
-    studyRug: '#E9E1D3',
-    loungeRug: '#C4D0C2',
-    gridColor: '#C9C0AF',
+    hemiGround: '#C4D6E6',
+    hemiIntensity: 0.80,
+    dirColor: '#FFF6DE',
+    dirIntensity: 1.65,
+    fillColor: '#BDD4EE',
+    fillIntensity: 0.28,
+    floorTop: '#F3E7D2',
+    floorEdge: '#DBC6A4',
+    wallColor: '#E6EAE3',
+    wallTrim: '#CFD6CC',
+    studyRug: '#EEE2CE',
+    loungeRug: '#AFC7B1',
+    gridColor: '#C5B8A2',
     gridOpacity: 0.20,
-    tableTop: '#E2CCA9',
-    tableEdge: '#EFE2CB',
-    tableFrame: '#627586',
-    divider: '#D6CCBA',
-    sofa: '#8FA893',
-    cushion: '#A4B9A7',
-    coffeeTable: '#E2CCA9',
+    tableTop: '#ECC790',
+    tableEdge: '#F5E8D2',
+    tableFrame: '#47627A',
+    divider: '#D8C8AA',
+    sofa: '#6A9B78',
+    cushion: '#85B492',
+    coffeeTable: '#ECC790',
     lampBoost: 0.22,
     lampBulbBoost: 0.48,
-    lampPoolBoost: 0.08,
+    lampPoolBoost: 0.09,
     pendantGlow: 0.12,
-    loungeLampBoost: 0.24,
-    shelfWashBoost: 0.12,
-    sunbeamColor: '#FFF6E0',
-    sunbeamOpacity: 0.11,
-    particleColor: '#FFFFFF',
-    particleOpacity: 0.48,
-    skyTop: '#4490DE',
-    skyMid: '#85C0F4',
-    skyBottom: '#CDE8FF',
+    loungeLampBoost: 0.26,
+    shelfWashBoost: 0.14,
+    sunbeamColor: '#FFE8B8',
+    sunbeamOpacity: 0.28,
+    particleColor: '#FFFDF5',
+    particleOpacity: 0.56,
+    skyTop: '#2A78D4',
+    skyMid: '#6BB6F6',
+    skyBottom: '#C4E6FF',
     hasStars: false,
     hasMoon: false,
     hasSunDisc: true,
@@ -189,43 +189,43 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '昼',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 88% 76% at 50% 44%, #E4EAEF 0%, #D2DCE6 56%, #C2CEDB 100%)',
-    sceneBg: '#D2DCE6',
+      'radial-gradient(ellipse 88% 76% at 50% 44%, #E5EFF8 0%, #CBDCEB 56%, #AEC6DC 100%)',
+    sceneBg: '#CBDCEB',
     hemiSky: '#FFFFFF',
-    hemiGround: '#D2DDE6',
-    hemiIntensity: 1.24,
-    dirColor: '#FFFDF7',
-    dirIntensity: 1.08,
-    fillColor: '#D4E1EE',
-    fillIntensity: 0.50,
-    floorTop: '#F0E8DA',
-    floorEdge: '#DFD0B7',
-    wallColor: '#DDE3DC',
-    wallTrim: '#CBD3CA',
-    studyRug: '#E9E1D3',
-    loungeRug: '#C4D0C2',
-    gridColor: '#C9C0AF',
+    hemiGround: '#C6D7E6',
+    hemiIntensity: 0.78,
+    dirColor: '#FFF8E6',
+    dirIntensity: 1.62,
+    fillColor: '#BFD5EC',
+    fillIntensity: 0.26,
+    floorTop: '#F3E7D2',
+    floorEdge: '#DAC5A2',
+    wallColor: '#E5E9E2',
+    wallTrim: '#CCD4C9',
+    studyRug: '#EEE2CE',
+    loungeRug: '#AFC7B1',
+    gridColor: '#C5B8A2',
     gridOpacity: 0.20,
-    tableTop: '#E2CCA9',
-    tableEdge: '#EFE2CB',
-    tableFrame: '#627586',
-    divider: '#D6CCBA',
-    sofa: '#8FA893',
-    cushion: '#A4B9A7',
-    coffeeTable: '#E2CCA9',
+    tableTop: '#E9C58E',
+    tableEdge: '#F5E7D0',
+    tableFrame: '#47627A',
+    divider: '#D7C6A8',
+    sofa: '#6A9B78',
+    cushion: '#85B492',
+    coffeeTable: '#E9C58E',
     lampBoost: 0.18,
     lampBulbBoost: 0.44,
-    lampPoolBoost: 0.07,
+    lampPoolBoost: 0.08,
     pendantGlow: 0.10,
-    loungeLampBoost: 0.20,
-    shelfWashBoost: 0.10,
-    sunbeamColor: '#FFF9EC',
-    sunbeamOpacity: 0.12,
-    particleColor: '#FFFFFF',
-    particleOpacity: 0.42,
-    skyTop: '#347ED4',
-    skyMid: '#6FB4F2',
-    skyBottom: '#C2E2FF',
+    loungeLampBoost: 0.22,
+    shelfWashBoost: 0.12,
+    sunbeamColor: '#FFEBBF',
+    sunbeamOpacity: 0.24,
+    particleColor: '#FFFDF4',
+    particleOpacity: 0.50,
+    skyTop: '#1F6DC9',
+    skyMid: '#5AA9F0',
+    skyBottom: '#B8E0FF',
     hasStars: false,
     hasMoon: false,
     hasSunDisc: false,
@@ -238,43 +238,43 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '夕方',
     isDarkSurface: false,
     backdropGradient:
-      'radial-gradient(ellipse 86% 74% at 52% 42%, #EDE0D2 0%, #DAC7B6 56%, #C6B0A0 100%)',
-    sceneBg: '#DAC7B6',
-    hemiSky: '#FFEFDC',
-    hemiGround: '#DECBC2',
-    hemiIntensity: 1.18,
-    dirColor: '#FFCE96',
-    dirIntensity: 1.14,
-    fillColor: '#C8D4EC',
-    fillIntensity: 0.52,
-    floorTop: '#EDE3D3',
-    floorEdge: '#D8C6AB',
-    wallColor: '#E3DED6',
-    wallTrim: '#D0C8BC',
-    studyRug: '#E4DACB',
-    loungeRug: '#C4D0C2',
-    gridColor: '#CBBFA9',
+      'radial-gradient(ellipse 86% 74% at 52% 42%, #F3E0CE 0%, #DEBFAA 56%, #C49E8C 100%)',
+    sceneBg: '#DEBFAA',
+    hemiSky: '#FFE8CF',
+    hemiGround: '#D6BEB2',
+    hemiIntensity: 0.76,
+    dirColor: '#FFC078',
+    dirIntensity: 1.72,
+    fillColor: '#B4C6EA',
+    fillIntensity: 0.32,
+    floorTop: '#F0E0C8',
+    floorEdge: '#D4BA94',
+    wallColor: '#E9E0D4',
+    wallTrim: '#D2C4B4',
+    studyRug: '#E9DAC2',
+    loungeRug: '#A7BFAA',
+    gridColor: '#C5B59C',
     gridOpacity: 0.22,
-    tableTop: '#E5CFAF',
-    tableEdge: '#F0E4CE',
-    tableFrame: '#627586',
-    divider: '#D9CBB3',
-    sofa: '#869E8A',
-    cushion: '#9EB3A1',
-    coffeeTable: '#E5CFAF',
-    lampBoost: 0.54,
-    lampBulbBoost: 0.78,
-    lampPoolBoost: 0.15,
-    pendantGlow: 0.46,
-    loungeLampBoost: 0.85,
-    shelfWashBoost: 0.52,
-    sunbeamColor: '#FFC27A',
-    sunbeamOpacity: 0.30,
-    particleColor: '#FFD6A0',
-    particleOpacity: 0.62,
-    skyTop: '#4F69A8',
-    skyMid: '#D88D89',
-    skyBottom: '#FFC88C',
+    tableTop: '#ECC790',
+    tableEdge: '#F5E6CB',
+    tableFrame: '#47627A',
+    divider: '#D8C3A4',
+    sofa: '#639170',
+    cushion: '#7EAB8A',
+    coffeeTable: '#ECC790',
+    lampBoost: 0.58,
+    lampBulbBoost: 0.82,
+    lampPoolBoost: 0.17,
+    pendantGlow: 0.50,
+    loungeLampBoost: 0.92,
+    shelfWashBoost: 0.58,
+    sunbeamColor: '#FFB460',
+    sunbeamOpacity: 0.42,
+    particleColor: '#FFD08C',
+    particleOpacity: 0.70,
+    skyTop: '#3B579E',
+    skyMid: '#D97876',
+    skyBottom: '#FFBD73',
     hasStars: false,
     hasMoon: false,
     hasSunDisc: true,
@@ -287,43 +287,43 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '夜',
     isDarkSurface: true,
     backdropGradient:
-      'radial-gradient(ellipse 86% 74% at 50% 44%, #4D6480 0%, #3A4E68 56%, #2B3B52 100%)',
-    sceneBg: '#3A4E68',
-    hemiSky: '#FFF3E0',
-    hemiGround: '#9E968E',
-    hemiIntensity: 1.22,
-    dirColor: '#FFF1DC',
-    dirIntensity: 0.90,
-    fillColor: '#C8D7EC',
-    fillIntensity: 0.50,
-    floorTop: '#DDD3C0',
-    floorEdge: '#627586',
-    wallColor: '#CDD4CE',
-    wallTrim: '#B8C1B9',
-    studyRug: '#D4CBB9',
-    loungeRug: '#AEC0AC',
-    gridColor: '#C0B7A4',
+      'radial-gradient(ellipse 86% 74% at 50% 44%, #435A7A 0%, #2F435E 56%, #202E44 100%)',
+    sceneBg: '#2F435E',
+    hemiSky: '#FFEAD2',
+    hemiGround: '#7A746E',
+    hemiIntensity: 0.64,
+    dirColor: '#FFE8C8',
+    dirIntensity: 1.05,
+    fillColor: '#9AB8E0',
+    fillIntensity: 0.28,
+    floorTop: '#DECDB4',
+    floorEdge: '#47627A',
+    wallColor: '#CCD3CC',
+    wallTrim: '#B4BEB4',
+    studyRug: '#D6C7AE',
+    loungeRug: '#9AB49E',
+    gridColor: '#B8AB96',
     gridOpacity: 0.22,
-    tableTop: '#DEC8A6',
-    tableEdge: '#EFE2CB',
-    tableFrame: '#556B7E',
-    divider: '#CFC4AF',
-    sofa: '#7B9680',
-    cushion: '#95AE99',
-    coffeeTable: '#DEC8A6',
-    lampBoost: 0.92,
-    lampBulbBoost: 0.96,
-    lampPoolBoost: 0.22,
-    pendantGlow: 0.98,
-    loungeLampBoost: 1.62,
-    shelfWashBoost: 1.12,
-    sunbeamColor: '#B8D0F5',
-    sunbeamOpacity: 0.055,
-    particleColor: '#FFE8C7',
-    particleOpacity: 0.30,
-    skyTop: '#1E3156',
-    skyMid: '#3E5588',
-    skyBottom: '#9B7586',
+    tableTop: '#DCBC8C',
+    tableEdge: '#EFE0C6',
+    tableFrame: '#3E556B',
+    divider: '#CBBBA0',
+    sofa: '#5D886A',
+    cushion: '#76A182',
+    coffeeTable: '#DCBC8C',
+    lampBoost: 0.96,
+    lampBulbBoost: 0.98,
+    lampPoolBoost: 0.24,
+    pendantGlow: 1.00,
+    loungeLampBoost: 1.68,
+    shelfWashBoost: 1.16,
+    sunbeamColor: '#A8C8FA',
+    sunbeamOpacity: 0.10,
+    particleColor: '#FFE2B5',
+    particleOpacity: 0.36,
+    skyTop: '#15284E',
+    skyMid: '#324C84',
+    skyBottom: '#946A7E',
     hasStars: true,
     hasMoon: true,
     hasSunDisc: false,
@@ -336,43 +336,43 @@ export const TIME_PRESETS: Record<StudyRoomTimeMode, StudyRoomTimePreset> = {
     label: '深夜',
     isDarkSurface: true,
     backdropGradient:
-      'radial-gradient(ellipse 84% 72% at 50% 44%, #384D66 0%, #293A50 56%, #1E2C3E 100%)',
-    sceneBg: '#293A50',
-    hemiSky: '#FFEED6',
-    hemiGround: '#8E8882',
-    hemiIntensity: 1.14,
-    dirColor: '#FFE9CE',
-    dirIntensity: 0.84,
-    fillColor: '#B8CAE6',
-    fillIntensity: 0.46,
-    floorTop: '#D1C7B4',
-    floorEdge: '#4F6375',
-    wallColor: '#C1C9C3',
-    wallTrim: '#AEB7B0',
-    studyRug: '#C7BEA9',
-    loungeRug: '#A1B3A0',
-    gridColor: '#B6AD9B',
+      'radial-gradient(ellipse 84% 72% at 50% 44%, #2E425D 0%, #1F2F45 56%, #141F30 100%)',
+    sceneBg: '#1F2F45',
+    hemiSky: '#FFE6C4',
+    hemiGround: '#6A6662',
+    hemiIntensity: 0.54,
+    dirColor: '#E0ECFF',
+    dirIntensity: 0.92,
+    fillColor: '#8CAAD6',
+    fillIntensity: 0.24,
+    floorTop: '#D1C1A8',
+    floorEdge: '#3E556B',
+    wallColor: '#C0C8C1',
+    wallTrim: '#A8B2AA',
+    studyRug: '#C8B9A0',
+    loungeRug: '#8EA792',
+    gridColor: '#AE9F8A',
     gridOpacity: 0.20,
-    tableTop: '#D5BE9A',
-    tableEdge: '#E8DAC2',
-    tableFrame: '#4C6173',
-    divider: '#C4B9A5',
-    sofa: '#728C77',
-    cushion: '#8BA490',
-    coffeeTable: '#D5BE9A',
-    lampBoost: 1.00,
-    lampBulbBoost: 1.00,
-    lampPoolBoost: 0.24,
-    pendantGlow: 0.96,
-    loungeLampBoost: 1.68,
-    shelfWashBoost: 1.08,
-    sunbeamColor: '#B7D0F8',
-    sunbeamOpacity: 0.07,
-    particleColor: '#E8EEF8',
-    particleOpacity: 0.24,
-    skyTop: '#0C1629',
-    skyMid: '#162645',
-    skyBottom: '#2A4066',
+    tableTop: '#D2B284',
+    tableEdge: '#E6D5B8',
+    tableFrame: '#384C61',
+    divider: '#BEAE94',
+    sofa: '#547D61',
+    cushion: '#6D9678',
+    coffeeTable: '#D2B284',
+    lampBoost: 1.04,
+    lampBulbBoost: 1.02,
+    lampPoolBoost: 0.26,
+    pendantGlow: 0.98,
+    loungeLampBoost: 1.72,
+    shelfWashBoost: 1.12,
+    sunbeamColor: '#9EC2FA',
+    sunbeamOpacity: 0.11,
+    particleColor: '#DCE8FA',
+    particleOpacity: 0.30,
+    skyTop: '#081122',
+    skyMid: '#112242',
+    skyBottom: '#243B64',
     hasStars: true,
     hasMoon: true,
     hasSunDisc: false,
@@ -569,105 +569,109 @@ export function computeBookStackCount(studyMinutes: number): number {
   return Math.max(1, Math.ceil(safe / 15));
 }
 
+export const MAX_STUDY_ROOM_MEMBERS = 4;
+
 /**
- * L字2層建築模型ディオラマ（左：1F本館大机＆小上がりラウンジ）のレイアウト座標を算出する。
+ * 3D/2D自習室に表示するメンバーを最大4名に絞り込み、
+ * かつ「本人が先頭（Room 1）・残りは studentId 昇順」の完全固定順序に並べる。
+ * ※ status / studySpot / rank が変化しても誰の席・個室・ソファ枠も絶対にずれないようにするため。
+ */
+export function selectDisplayRoomMembers(members: StudyRoomMember[]): StudyRoomMember[] {
+  if (members.length <= 1) return members.slice(0, MAX_STUDY_ROOM_MEMBERS);
+  const picked = [...members]
+    .sort((a, b) => {
+      if (a.isMe !== b.isMe) return a.isMe ? -1 : 1;
+      const aActive = a.status === 'running' || a.status === 'paused';
+      const bActive = b.status === 'running' || b.status === 'paused';
+      if (aActive !== bActive) return aActive ? -1 : 1;
+      if (a.studyMinutes !== b.studyMinutes) return b.studyMinutes - a.studyMinutes;
+      return a.studentId.localeCompare(b.studentId);
+    })
+    .slice(0, MAX_STUDY_ROOM_MEMBERS);
+
+  return picked.sort((a, b) => {
+    if (a.isMe !== b.isMe) return a.isMe ? -1 : 1;
+    return a.studentId.localeCompare(b.studentId);
+  });
+}
+
+/**
+ * L字2層建築模型ディオラマ（1.5倍サイズ・最大4名／4個室・ストレート階段・1F前面ラウンジ）のレイアウト座標を算出する。
  */
 export function computeRoomLayout(memberCount: number): RoomLayout {
-  const count = Math.max(1, memberCount);
+  const count = Math.max(1, Math.min(MAX_STUDY_ROOM_MEMBERS, memberCount));
 
-  let backCount = 0;
-  let frontCount = 0;
-  if (count === 1) {
-    backCount = 1;
-    frontCount = 0;
-  } else if (count === 2) {
-    backCount = 1;
-    frontCount = 1;
-  } else if (count === 3) {
-    backCount = 2;
-    frontCount = 1;
-  } else if (count === 4) {
-    backCount = 2;
-    frontCount = 2;
-  } else if (count === 5) {
-    backCount = 3;
-    frontCount = 2;
-  } else if (count === 6) {
-    backCount = 3;
-    frontCount = 3;
-  } else {
-    backCount = Math.ceil(count / 2);
-    frontCount = count - backCount;
-  }
+  const mainMinX = -7.80;
+  const mainMaxX = 1.30;
+  const mainMinZ = -2.20;
+  const mainMaxZ = 5.60;
+  const platformW = mainMaxX - mainMinX; // 9.10m
+  const platformD = mainMaxZ - mainMinZ; // 7.80m
 
-  const maxPerSide = Math.max(backCount, frontCount, 2);
-  const extraLeft = Math.max(0, Math.ceil(count / 2) - 3) * 1.06;
-  const mainMinX = -5.60 - extraLeft;
-  const mainMaxX = 0.85;
-  const mainMinZ = -1.60;
-  const mainMaxZ = 3.90;
-  const platformW = mainMaxX - mainMinX;
-  const platformD = mainMaxZ - mainMinZ;
+  const seatSpacing = 1.56;
+  const tableWidth = 3.60;
+  const tableDepth = 2.00;
+  const tableTopY = 0.76;
+  const tableCenterX = -4.65;
+  const tableCenterZ = 1.25;
 
-  const seatSpacing = 1.06;
-  const tableWidth = Math.max(2.90, maxPerSide * seatSpacing + 0.34);
-  const tableDepth = 1.52;
-  const tableTopY = 0.74;
-  const tableCenterX = mainMinX + 2.25 + extraLeft * 0.5;
-  const tableCenterZ = 2.15;
+  // 参考画像（media_1798528828669_c5ad5804.jpg）一致：1F手前中央のフラットなオープンラウンジ
+  const LOUNGE_ELEVATION = 0;
+  const loungeWidth = 3.20;
+  const loungeDepth = 2.35;
+  const loungeCenterX = -2.35;
+  const loungeCenterZ = 4.25;
 
-  const LOUNGE_ELEVATION = 0.26;
-  const loungeWidth = 2.65;
-  const loungeDepth = 1.78;
-  const loungeCenterX = -2.18;
-  const loungeCenterZ = -0.52;
+  const frontZ = tableCenterZ + tableDepth / 2 + 0.44; // 2.69
+  const backZ = tableCenterZ - tableDepth / 2 - 0.44;  // -0.19
 
-  const seats: CommunalSeatPosition[] = [];
-  const frontZ = tableCenterZ + tableDepth / 2 + 0.36;
-  const backZ = tableCenterZ - tableDepth / 2 - 0.36;
-
-  // 奥側（z < tableCenterZ, rotationY = Math.PI）
-  for (let i = 0; i < backCount; i += 1) {
-    const x =
-      count === 2
-        ? tableCenterX - seatSpacing * 0.52
-        : tableCenterX + (i - (backCount - 1) / 2) * seatSpacing;
-    seats.push({
-      x,
+  // 最大4席（奥2＋手前2）を常に均等・ゆとりある間隔で配置
+  const seatPresets: CommunalSeatPosition[] = [
+    {
+      x: tableCenterX - seatSpacing * 0.5,
       z: backZ,
       rotationY: Math.PI,
       side: 'back',
-      tableFocusX: x,
-      tableFocusZ: tableCenterZ - 0.44,
-      enterOffsetZ: 0.62,
-    });
-  }
-
-  // 手前側（z > tableCenterZ, rotationY = 0）
-  for (let i = 0; i < frontCount; i += 1) {
-    const x =
-      count === 2
-        ? tableCenterX + seatSpacing * 0.52
-        : tableCenterX + (i - (frontCount - 1) / 2) * seatSpacing;
-    seats.push({
-      x,
+      tableFocusX: tableCenterX - seatSpacing * 0.5,
+      tableFocusZ: tableCenterZ - 0.52,
+      enterOffsetZ: 0.68,
+    },
+    {
+      x: tableCenterX + seatSpacing * 0.5,
+      z: backZ,
+      rotationY: Math.PI,
+      side: 'back',
+      tableFocusX: tableCenterX + seatSpacing * 0.5,
+      tableFocusZ: tableCenterZ - 0.52,
+      enterOffsetZ: 0.68,
+    },
+    {
+      x: tableCenterX - seatSpacing * 0.5,
       z: frontZ,
       rotationY: 0,
       side: 'front',
-      tableFocusX: x,
-      tableFocusZ: tableCenterZ + 0.44,
-      enterOffsetZ: 0.62,
-    });
-  }
+      tableFocusX: tableCenterX - seatSpacing * 0.5,
+      tableFocusZ: tableCenterZ + 0.52,
+      enterOffsetZ: 0.68,
+    },
+    {
+      x: tableCenterX + seatSpacing * 0.5,
+      z: frontZ,
+      rotationY: 0,
+      side: 'front',
+      tableFocusX: tableCenterX + seatSpacing * 0.5,
+      tableFocusZ: tableCenterZ + 0.52,
+      enterOffsetZ: 0.68,
+    },
+  ];
+  const seats: CommunalSeatPosition[] = seatPresets.slice(0, count);
 
-  // 休憩スペースの着席スロット（小上がり +0.26m・L字ソファ奥翼＋左翼＋手前クッション）
+  // 休憩ソファの固定4スロット（seedIndex % 4 で専用割当し、他人の移動で絶対にずれない）
   const slots: LoungeSlot[] = [
-    { x: -2.55, z: -1.02, rotationY: Math.PI, seatY: 0.40 + LOUNGE_ELEVATION },
-    { x: -1.90, z: -1.02, rotationY: Math.PI, seatY: 0.40 + LOUNGE_ELEVATION },
-    { x: -1.25, z: -1.02, rotationY: Math.PI, seatY: 0.40 + LOUNGE_ELEVATION },
-    { x: -3.08, z: -0.35, rotationY: -Math.PI / 2, seatY: 0.40 + LOUNGE_ELEVATION },
-    { x: -3.08, z: 0.12, rotationY: -Math.PI / 2, seatY: 0.40 + LOUNGE_ELEVATION },
-    { x: -1.40, z: 0.18, rotationY: 0, seatY: 0.32 + LOUNGE_ELEVATION },
+    { x: -2.55, z: 3.56, rotationY: Math.PI, seatY: 0.41 },
+    { x: -1.65, z: 3.56, rotationY: Math.PI, seatY: 0.41 },
+    { x: -3.18, z: 4.14, rotationY: -Math.PI / 2, seatY: 0.41 },
+    { x: -3.18, z: 4.86, rotationY: -Math.PI / 2, seatY: 0.41 },
   ];
 
   return {
@@ -764,6 +768,31 @@ export function getJstClockParts(): { hour: number; minute: number; label: strin
   } catch {
     return { hour: 12, minute: 0, label: '12:00' };
   }
+}
+
+export interface StickyNotePalette {
+  bg: string;
+  bgDark: string;
+  border: string;
+  text: string;
+  textDark: string;
+  dot: string;
+  rotateDeg: number;
+}
+
+const STICKY_NOTE_PALETTES: readonly StickyNotePalette[] = [
+  { bg: '#FEF3B3', bgDark: '#4B4426', border: '#E8D270', text: '#423308', textDark: '#FEF9C3', dot: '#EAB308', rotateDeg: -1.6 }, // butter yellow
+  { bg: '#D1F5E1', bgDark: '#1F4434', border: '#8BD9B0', text: '#14452A', textDark: '#D1FAE5', dot: '#10B981', rotateDeg: 1.3 },  // mint
+  { bg: '#D6ECFF', bgDark: '#1E3A54', border: '#8EC5F7', text: '#163D5C', textDark: '#E0F2FE', dot: '#0EA5E9', rotateDeg: -1.2 }, // sky
+  { bg: '#FFE0D4', bgDark: '#4A2E25', border: '#F5B096', text: '#562418', textDark: '#FFEDD5', dot: '#F97316', rotateDeg: 1.5 },  // peach
+] as const;
+
+export function getStickyNotePalette(studentId: string): StickyNotePalette {
+  let hash = 0;
+  for (let i = 0; i < studentId.length; i += 1) {
+    hash = (hash * 31 + studentId.charCodeAt(i)) | 0;
+  }
+  return STICKY_NOTE_PALETTES[Math.abs(hash) % STICKY_NOTE_PALETTES.length];
 }
 
 export function formatStudyRoomEventLine(event: StudyRoomEvent): { time: string; text: string } {

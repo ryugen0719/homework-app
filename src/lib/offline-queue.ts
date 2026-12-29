@@ -1,3 +1,5 @@
+import type { StudySpot } from './study-desk';
+
 export type PendingSessionSavePayload = {
   action: 'session-save';
   date: string;
@@ -66,6 +68,8 @@ export interface OfflineLiveTimerSnapshot {
   isCapped: boolean;
   autoPausedReason?: 'stale' | 'capped' | null;
   offlineSince?: string | null;
+  studyNote?: string;
+  studySpot?: StudySpot;
 }
 
 export function hashTokenForStorage(token: string): string {

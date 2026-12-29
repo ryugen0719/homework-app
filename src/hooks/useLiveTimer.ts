@@ -8,7 +8,7 @@ import {
   useQuotaState,
 } from '../lib/quota-state';
 import { loadLocalTimer, saveLocalTimer } from '../lib/offline-queue';
-import type { StudySpot } from '../lib/study-desk';
+import { isRestSpot, type StudySpot } from '../lib/study-desk';
 
 export const LIVE_LAP_SECONDS = 30 * 60; // 30分 = 1周
 export const LIVE_MAX_SESSION_SEC = 4 * 60 * 60; // 4時間上限
@@ -347,17 +347,19 @@ export function useLiveTimer(
 
       if (action === 'start') {
         const cleanedNote = (studyNote || '').replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+        const nextSpot: StudySpot = studySpot || 'communal';
+        const rest = isRestSpot(nextSpot);
         next = {
-          status: 'running',
+          status: rest ? 'paused' : 'running',
           elapsedSec: 0,
           accumulatedSec: 0,
           startedAt: nowIso,
-          resumedAt: nowIso,
+          resumedAt: rest ? null : nowIso,
           lastHeartbeatAt: nowIso,
           isStale: false,
           isCapped: false,
           studyNote: Array.from(cleanedNote).slice(0, 24).join(''),
-          studySpot: studySpot || 'communal',
+          studySpot: nextSpot,
         };
       } else if (action === 'pause' && myTimer) {
         const currentSec = computeInterpolatedSec(myTimer, nowServerMs);
@@ -409,6 +411,7 @@ export function useLiveTimer(
             isStale: next.isStale,
             isCapped: next.isCapped,
             studyNote: next.studyNote || '',
+            studySpot: next.studySpot,
           };
           return updated;
         }
@@ -480,6 +483,7 @@ export function useLiveTimer(
                   isStale: nextTimer.isStale,
                   isCapped: nextTimer.isCapped,
                   studyNote: nextTimer.studyNote || '',
+                  studySpot: nextTimer.studySpot,
                 };
                 return updated;
               }
@@ -540,11 +544,38 @@ export function useLiveTimer(
       if (!myTimer || !token) return false;
       const prevTimer = myTimerRef.current;
       const prevMembers = rawMembersRef.current;
-      const optimistic: LiveTimerState = { ...myTimer, studySpot };
+      const nowIso = new Date().toISOString();
+      const nowServerMs = estimatedServerNowMs || Date.now();
+      const currentSec = computeInterpolatedSec(myTimer, nowServerMs);
+      const rest = isRestSpot(studySpot);
+      const isCapped = currentSec >= LIVE_MAX_SESSION_SEC;
+      const nextStatus: 'running' | 'paused' = rest || isCapped ? 'paused' : 'running';
+      const optimistic: LiveTimerState = {
+        ...myTimer,
+        status: nextStatus,
+        elapsedSec: currentSec,
+        accumulatedSec: currentSec,
+        resumedAt: nextStatus === 'running' ? nowIso : null,
+        lastHeartbeatAt: nowIso,
+        isCapped,
+        studySpot,
+      };
       setMyTimer(optimistic);
       saveLocalTimer(token, optimistic);
       setRawMembers((prev) =>
-        prev.map((m) => (m.isMe ? { ...m, studySpot } : m))
+        prev.map((m) =>
+          m.isMe
+            ? {
+                ...m,
+                status: optimistic.status,
+                elapsedSec: optimistic.elapsedSec,
+                accumulatedSec: optimistic.accumulatedSec,
+                resumedAt: optimistic.resumedAt,
+                isCapped: optimistic.isCapped,
+                studySpot,
+              }
+            : m
+        )
       );
       setTickNow(Date.now());
       if (isQuotaExceededNow()) return true;
@@ -557,7 +588,7 @@ export function useLiveTimer(
       if (!res.stale) rollbackLocal(prevTimer, prevMembers);
       return false;
     },
-    [myTimer, token, postAction, rollbackLocal]
+    [myTimer, token, estimatedServerNowMs, postAction, rollbackLocal]
   );
 
   const updateNote = useCallback(

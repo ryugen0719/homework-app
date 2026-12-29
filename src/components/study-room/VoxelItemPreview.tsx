@@ -87,6 +87,29 @@ export default function VoxelItemPreview({
     const pivot = new THREE.Group();
     scene.add(pivot);
 
+    let disposed = false;
+    const fitCameraToPivot = () => {
+      const box = new THREE.Box3().setFromObject(pivot);
+      const center = new THREE.Vector3();
+      const dims = new THREE.Vector3();
+      box.getCenter(center);
+      box.getSize(dims);
+      const maxDim = Math.max(dims.x, dims.y, dims.z, 0.12);
+      const dist = maxDim * 2.55;
+      camera.position.set(dist * 0.65, center.y + maxDim * 0.92, dist * 0.95);
+      camera.lookAt(0, center.y, 0);
+    };
+
+    const reduceMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
+    const onExternalModelLoaded = () => {
+      if (disposed) return;
+      fitCameraToPivot();
+      if (reduceMotion) renderer.render(scene, camera);
+    };
+
     let animatedNodes: ReturnType<typeof buildVoxelDeskItem>['animatedNodes'] = [];
     if (itemDef.slot === 'mat' && itemDef.matPattern) {
       const matGeo = new THREE.BoxGeometry(0.24, 0.016, 0.155);
@@ -108,31 +131,27 @@ export default function VoxelItemPreview({
         emissiveIntensity: 0.9,
         roughness: 0.25,
       });
-      const built = buildVoxelDeskLamp(itemDef.id, unitBoxGeo, metalMat, brassMat, bulbMat);
+      const built = buildVoxelDeskLamp(
+        itemDef.id,
+        unitBoxGeo,
+        metalMat,
+        brassMat,
+        bulbMat,
+        onExternalModelLoaded
+      );
       pivot.add(built.group);
       animatedNodes = built.animatedNodes;
     } else {
-      const built = buildVoxelDeskItem(itemDef.id, unitBoxGeo);
+      const built = buildVoxelDeskItem(itemDef.id, unitBoxGeo, onExternalModelLoaded);
       pivot.add(built.group);
       animatedNodes = built.animatedNodes;
     }
 
     // バウンディングボックスから自動で中央・距離フィット
-    const box = new THREE.Box3().setFromObject(pivot);
-    const center = new THREE.Vector3();
-    const dims = new THREE.Vector3();
-    box.getCenter(center);
-    box.getSize(dims);
-    const maxDim = Math.max(dims.x, dims.y, dims.z, 0.12);
-    const dist = maxDim * 2.55;
-    camera.position.set(dist * 0.65, center.y + maxDim * 0.92, dist * 0.95);
-    camera.lookAt(0, center.y, 0);
+    fitCameraToPivot();
 
     let rafId = 0;
     const startMs = performance.now();
-    const reduceMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
     const renderFrame = (nowMs: number) => {
       const tSec = (nowMs - startMs) * 0.001;
@@ -152,6 +171,7 @@ export default function VoxelItemPreview({
     rafId = window.requestAnimationFrame(renderFrame);
 
     return () => {
+      disposed = true;
       window.cancelAnimationFrame(rafId);
       disposeNonSharedObjectTree(pivot);
       pedestalGeo.dispose();
