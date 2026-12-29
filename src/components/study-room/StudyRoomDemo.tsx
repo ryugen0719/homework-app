@@ -446,8 +446,8 @@ export default function StudyRoomDemo() {
     <div
       role="group"
       aria-label="デモの時間帯を切り替え"
-      className={`inline-flex items-center gap-0.5 rounded-xl bg-white/88 dark:bg-[#1E293B]/88 p-0.5 shadow-sm backdrop-blur-md ${
-        compact ? 'text-[10px]' : 'text-[11px]'
+      className={`inline-flex w-full sm:w-auto items-center gap-0.5 rounded-xl bg-white/88 dark:bg-[#1E293B]/88 p-0.5 shadow-sm backdrop-blur-md overflow-x-auto ${
+        compact ? 'text-xs sm:text-[11px]' : 'text-xs'
       }`}
     >
       {DEMO_TIME_OPTIONS.map((opt) => {
@@ -458,7 +458,7 @@ export default function StudyRoomDemo() {
             type="button"
             onClick={() => setDemoTimeMode(opt.mode)}
             aria-pressed={active}
-            className={`px-2 py-1 rounded-lg font-bold transition-colors cursor-pointer whitespace-nowrap ${
+            className={`flex-1 sm:flex-initial min-h-[36px] sm:min-h-[30px] px-2.5 py-1.5 sm:py-1 rounded-lg font-bold transition-colors cursor-pointer whitespace-nowrap ${
               active
                 ? 'bg-[#536C80] text-white shadow-xs'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/10'
@@ -475,7 +475,7 @@ export default function StudyRoomDemo() {
     <div className="w-full space-y-3">
       {/* 埋め込みプレビューカード */}
       <div className="rounded-3xl border border-line bg-card p-3 sm:p-4 shadow-card space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+        <div className="flex items-center justify-between gap-2 px-1">
           <div className="flex items-center gap-2 min-w-0">
             <span className="inline-flex items-center gap-1 rounded-full bg-[#536C80]/12 text-[#536C80] dark:bg-[#DCE8EF]/15 dark:text-[#DCE8EF] px-2.5 py-0.5 text-[10px] font-extrabold tracking-wide shrink-0">
               <Sparkles size={11} aria-hidden="true" />
@@ -489,22 +489,23 @@ export default function StudyRoomDemo() {
           <button
             type="button"
             onClick={() => setExpanded(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#536C80] hover:bg-[#465C6E] text-white px-3 py-1.5 text-xs font-bold shadow-xs active:scale-95 transition-all cursor-pointer shrink-0"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#536C80] hover:bg-[#465C6E] text-white px-3 py-1.5 text-xs font-bold shadow-xs active:scale-95 transition-all cursor-pointer shrink-0 whitespace-nowrap"
           >
             <Maximize2 size={13} aria-hidden="true" />
-            <span>全画面で体験する</span>
+            <span className="sm:hidden">全画面</span>
+            <span className="hidden sm:inline">全画面で体験する</span>
           </button>
         </div>
 
-        <div className="flex items-center justify-between gap-2 px-1">
-          <p className="m-0 text-[11px] text-muted leading-snug">
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between px-1">
+          <p className="m-0 text-xs sm:text-[11px] text-muted leading-snug">
             サンプルデータで放課後図書室の3D空間を自由に回せます。
           </p>
           {renderTimeBar(true)}
         </div>
 
         {!expanded && (
-          <div className="relative h-[340px] sm:h-[400px] lg:h-[440px] w-full overflow-hidden rounded-2xl border border-line/70">
+          <div className="relative h-[370px] sm:h-[420px] lg:h-[460px] w-full overflow-hidden rounded-2xl border border-line/70">
             <StudyRoomSection
               groupName="放課後図書室（デモ）"
               periodLabel="今週（デモ）"
@@ -555,15 +556,15 @@ export default function StudyRoomDemo() {
         >
           {/* 非干渉デモ操作バー（昼はライトガラス／夜はダークガラスでHUDと調和） */}
           <div
-            className={`flex items-center justify-between gap-2 px-2.5 sm:px-3 py-1.5 sm:py-2 border-b shrink-0 z-50 backdrop-blur-md ${
+            className={`flex items-center justify-between gap-2 px-2.5 sm:px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 border-b shrink-0 z-50 backdrop-blur-md ${
               isDarkDemo
                 ? 'bg-[#1E2C3E]/90 border-white/10 text-white'
                 : 'bg-white/82 border-slate-900/8 text-slate-800'
             }`}
           >
-            <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+            <div className="flex flex-1 items-center gap-1.5 sm:gap-2 min-w-0 overflow-x-auto">
               <span
-                className={`inline-flex items-center gap-1 rounded-full px-1.5 sm:px-2 py-0.5 text-[10px] font-extrabold tracking-wide shrink-0 ${
+                className={`hidden sm:inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-extrabold tracking-wide shrink-0 ${
                   isDarkDemo
                     ? 'bg-white/12 text-[#DCE8EF]'
                     : 'bg-[#47627A]/12 text-[#3E556B]'
@@ -581,7 +582,7 @@ export default function StudyRoomDemo() {
                 setExpanded(false);
               }}
               aria-label="ログイン画面に戻る"
-              className={`inline-flex items-center gap-1 rounded-xl px-2.5 py-1 text-[11px] font-bold cursor-pointer transition-colors shrink-0 whitespace-nowrap ${
+              className={`inline-flex min-h-[36px] items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors shrink-0 whitespace-nowrap ${
                 isDarkDemo
                   ? 'bg-white/12 hover:bg-white/20 text-white'
                   : 'bg-slate-900/6 hover:bg-slate-900/12 text-slate-800'

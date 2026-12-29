@@ -5,16 +5,21 @@ import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowRightLeft,
   AtSign,
   CheckCircle2,
+  Compass,
   Eye,
   EyeOff,
+  Layers,
   LoaderCircle,
   Mail,
   Moon,
+  Play,
   QrCode,
   RefreshCw,
+  Sparkles,
   Sun,
   Users,
 } from 'lucide-react';
@@ -31,6 +36,25 @@ import {
 } from '../lib/firebase-client';
 import { APP_VERSION } from '../lib/release-notes';
 import QrCodeSvg from '../components/QrCodeSvg';
+import PublicMobileTabBar from '../components/PublicMobileTabBar';
+
+const APP_FEATURES = [
+  {
+    icon: Layers,
+    title: '2階建て3D自習室と場所連動タイマー',
+    body: '1F大机・2F個室で自動計測、ラウンジ・中庭で自動休憩。',
+  },
+  {
+    icon: Sparkles,
+    title: '教科ごとに集まる全54種のボクセル小物',
+    body: '勉強した教科の宝箱を開封して、2Fの自分の部屋を模様替えできます。',
+  },
+  {
+    icon: Users,
+    title: '友達招待・非公開ログ・マルチ端末対応',
+    body: '最大4人の招待制グループ。QRコードやIDログインにも対応しています。',
+  },
+] as const;
 
 export interface InvitePreview {
   valid: boolean;
@@ -452,60 +476,179 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
 
   return (
     <div className="relative flex min-h-screen flex-col bg-canvas text-ink">
-      {/* Minimal corner theme toggle */}
-      <button
-        type="button"
-        onClick={toggleTheme}
-        aria-label={isDark ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
-        className="fixed right-4 top-4 z-20 grid size-9 place-items-center rounded-full text-muted transition hover:bg-card-subtle hover:text-ink cursor-pointer"
-      >
-        {isDark ? <Sun size={17} /> : <Moon size={17} />}
-      </button>
-
-      {/* Centered major-service sign-in layout */}
-      <main className="flex flex-1 flex-col items-center justify-center px-4 py-12">
-        <div className="w-full max-w-[400px]">
-          {/* Brand icon & clear title */}
-          <div className="mb-7 flex flex-col items-center text-center">
-            <span className="mb-4 grid size-14 place-items-center rounded-[16px] border border-black/[0.06] bg-white shadow-[0_4px_16px_rgba(15,23,42,0.08)] dark:border-white/15">
-              <img src="/logo.png" alt="宿題ノート" width={36} height={36} className="object-contain" />
+      {/* Sticky Liquid Glass top bar */}
+      <header className="glass-bar sticky top-0 z-30 w-full">
+        <div className="mx-auto flex h-14 w-full max-w-[1080px] items-center justify-between gap-2 px-4 sm:px-6">
+          <Link
+            href="/about"
+            className="flex shrink-0 items-center gap-2.5 select-none transition hover:opacity-85"
+          >
+            <span className="grid size-8 shrink-0 place-items-center rounded-[10px] border border-black/[0.06] bg-white shadow-xs dark:border-white/15">
+              <img src="/logo.png" alt="" width={20} height={20} className="object-contain" />
             </span>
-            <h1 className="m-0 text-[22px] font-bold tracking-[-0.02em] text-ink sm:text-[24px]">
-              {screen === 'signup'
-                ? 'アカウントを作成'
-                : screen === 'id'
-                  ? 'ユーザーIDでログイン'
-                  : screen === 'device'
-                    ? '別の端末からログイン'
-                    : screen === 'verify'
-                      ? 'メールを確認してください'
-                      : screen === 'reset'
-                        ? 'パスワードを再設定'
-                        : '宿題ノートにログイン'}
+            <span className="text-[15px] font-bold tracking-tight text-ink">
+              宿題ノート
+            </span>
+          </Link>
+
+          <nav className="flex items-center gap-1.5 sm:gap-2">
+            <Link
+              href="/about"
+              className="inline-flex h-9 items-center justify-center rounded-xl px-2.5 sm:px-3 text-xs font-semibold text-muted transition hover:bg-card-subtle hover:text-ink"
+            >
+              <span className="sm:hidden">紹介</span>
+              <span className="hidden sm:inline">アプリ紹介</span>
+            </Link>
+            <Link
+              href="/demo"
+              className="inline-flex h-9 items-center justify-center gap-1 rounded-xl border border-primary/20 bg-primary-soft px-3 text-xs font-semibold text-primary-ink transition hover:opacity-90"
+            >
+              <Play size={12} aria-hidden="true" />
+              <span className="sm:hidden">デモ</span>
+              <span className="hidden sm:inline">3Dデモを試す</span>
+            </Link>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
+              className="grid size-10 shrink-0 place-items-center rounded-xl border border-line bg-card text-muted transition hover:bg-card-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer"
+            >
+              {isDark ? <Sun size={17} /> : <Moon size={17} />}
+            </button>
+          </nav>
+        </div>
+      </header>
+
+      {/* Split layout on desktop, prominent explanation + mobile-first card on phones */}
+      <main className="mx-auto flex w-full max-w-[1080px] flex-1 flex-col justify-center px-4 pb-24 pt-6 sm:px-6 md:pb-6 md:pt-6">
+        <div className="lg:grid lg:grid-cols-12 lg:items-center lg:gap-12">
+          {/* Desktop prominent app explanation */}
+          <section className="hidden lg:col-span-6 lg:block">
+            <Link
+              href="/changelog"
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-card px-3 py-1 text-xs font-semibold text-muted transition hover:border-line-strong hover:text-ink"
+            >
+              <span className="size-1.5 rounded-full bg-primary" aria-hidden="true" />
+              <span>v{APP_VERSION} 正式リリース · 登録無料</span>
+            </Link>
+
+            <h1 className="m-0 mt-5 text-4xl font-extrabold leading-[1.18] tracking-tight text-ink [text-wrap:balance]">
+              友達と集まる、3D自習室と学習ノート
             </h1>
-            {screen === 'main' && (
-              <p className="m-0 mt-1.5 text-sm text-muted">
-                毎日の学習記録と、友達と集まる3D自習室
-              </p>
-            )}
-          </div>
+            <p className="m-0 mt-4 text-[15px] leading-relaxed text-muted">
+              毎日の勉強記録が、そのまま2階建ての3D自習室に反映されます。最大4人の招待制グループで、ほどよい距離感のまま学習を続けられます。
+            </p>
 
-          {invitePreview?.valid && (
-            <div className="mb-5 flex items-center gap-3 rounded-2xl border border-primary/25 bg-primary-soft px-4 py-3">
-              <Users size={16} className="shrink-0 text-primary" />
-              <div className="min-w-0 text-xs">
-                <p className="m-0 truncate font-bold text-ink">
-                  「{invitePreview.groupName}」に招待されています
-                </p>
-                <p className="m-0 text-muted">
-                  現在 {invitePreview.memberCount} / {invitePreview.maxMembers} 人
-                </p>
-              </div>
+            <div className="mt-7 space-y-4">
+              {APP_FEATURES.map((feat) => {
+                const Icon = feat.icon;
+                return (
+                  <div key={feat.title} className="flex items-start gap-3.5">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary-ink">
+                      <Icon size={18} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="m-0 text-sm font-bold text-ink">{feat.title}</p>
+                      <p className="m-0 mt-0.5 text-[13px] leading-relaxed text-muted">
+                        {feat.body}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
-          )}
 
-          {/* Clean card container */}
-          <div className="rounded-[20px] border border-line bg-card-elevated p-6 shadow-[0_12px_40px_-24px_rgba(15,23,42,0.18)] sm:p-7">
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <Link
+                href="/demo"
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-primary/20 bg-primary-soft px-5 text-sm font-semibold text-primary-ink transition hover:opacity-90"
+              >
+                <Play size={14} aria-hidden="true" />
+                登録なしで3Dデモを体験
+              </Link>
+              <Link
+                href="/about"
+                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-card px-5 text-sm font-semibold text-ink transition hover:bg-card-subtle"
+              >
+                アプリの詳しい紹介を見る
+                <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </div>
+          </section>
+
+          {/* Right column: Sign-in Card (+ Mobile Quick Intro & Overview) */}
+          <div className="mx-auto w-full max-w-[420px] lg:col-span-6 lg:ml-auto lg:mr-0">
+            {/* Brand icon & clear title */}
+            <div className="mb-5 flex flex-col items-center text-center sm:mb-6">
+              <span className="mb-3 grid size-12 place-items-center rounded-[14px] border border-black/[0.06] bg-white shadow-[0_4px_16px_rgba(15,23,42,0.08)] sm:mb-4 sm:size-14 sm:rounded-[16px] dark:border-white/15">
+                <img src="/logo.png" alt="宿題ノート" width={34} height={34} className="object-contain" />
+              </span>
+              <h2 className="m-0 text-[22px] font-bold tracking-[-0.02em] text-ink sm:text-[24px]">
+                {screen === 'signup'
+                  ? 'アカウントを作成'
+                  : screen === 'id'
+                    ? 'ユーザーIDでログイン'
+                    : screen === 'device'
+                      ? '別の端末からログイン'
+                      : screen === 'verify'
+                        ? 'メールを確認してください'
+                        : screen === 'reset'
+                          ? 'パスワードを再設定'
+                          : '宿題ノートにログイン'}
+              </h2>
+              {screen === 'main' && (
+                <p className="m-0 mt-1 text-sm text-muted">
+                  毎日の学習記録と、友達と集まる3D自習室
+                </p>
+              )}
+            </div>
+
+            {/* Mobile-only quick intro strip */}
+            {screen === 'main' && (
+              <div className="mb-4 grid grid-cols-2 gap-2.5 lg:hidden">
+                <Link
+                  href="/about"
+                  className="flex min-h-[56px] items-center gap-2.5 rounded-2xl border border-line bg-card px-3.5 py-2.5 transition active:scale-[0.99] hover:bg-card-subtle"
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-card-subtle text-ink">
+                    <Compass size={16} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="m-0 truncate text-xs font-bold text-ink">アプリ紹介</p>
+                    <p className="m-0 truncate text-[11px] text-muted">機能を見る</p>
+                  </div>
+                </Link>
+                <Link
+                  href="/demo"
+                  className="flex min-h-[56px] items-center gap-2.5 rounded-2xl border border-primary/25 bg-primary-soft px-3.5 py-2.5 transition active:scale-[0.99] hover:opacity-90"
+                >
+                  <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-primary-fill text-white">
+                    <Play size={14} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="m-0 truncate text-xs font-bold text-ink">3Dデモを体験</p>
+                    <p className="m-0 truncate text-[11px] text-primary-ink">登録なしで試す</p>
+                  </div>
+                </Link>
+              </div>
+            )}
+
+            {invitePreview?.valid && (
+              <div className="mb-4 flex items-center gap-3 rounded-2xl border border-primary/25 bg-primary-soft px-4 py-3">
+                <Users size={16} className="shrink-0 text-primary" />
+                <div className="min-w-0 text-xs">
+                  <p className="m-0 truncate font-bold text-ink">
+                    「{invitePreview.groupName}」に招待されています
+                  </p>
+                  <p className="m-0 text-muted">
+                    現在 {invitePreview.memberCount} / {invitePreview.maxMembers} 人
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Clean card container */}
+            <div className="rounded-[22px] border border-line bg-card-elevated p-5 shadow-[0_12px_40px_-24px_rgba(15,23,42,0.18)] sm:p-7">
             {!firebaseReady && (
               <div className="mb-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
                 Firebase の環境変数が未設定です。
@@ -534,7 +677,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                   type="button"
                   onClick={() => void handleGoogleLogin()}
                   disabled={googleLoading || loading || !firebaseReady}
-                  className="flex h-11 w-full items-center justify-center gap-2.5 rounded-xl border border-line bg-white px-4 text-sm font-semibold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+                  className="flex h-12 w-full items-center justify-center gap-2.5 rounded-xl border border-line bg-white px-4 text-sm font-semibold text-slate-900 shadow-[0_1px_2px_rgba(15,23,42,0.05)] transition hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 sm:h-11 cursor-pointer"
                 >
                   {googleLoading ? <LoaderCircle size={16} className="animate-spin" /> : <GoogleMark />}
                   Google で続ける
@@ -558,7 +701,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@example.com"
-                      className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink outline-none transition focus:border-primary"
+                      className="h-12 w-full rounded-xl border border-line bg-canvas px-3.5 text-base text-ink outline-none transition focus:border-primary sm:h-11 sm:text-sm"
                       required
                     />
                   </div>
@@ -587,7 +730,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={screen === 'signup' ? '6文字以上' : 'パスワード'}
-                        className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 pr-10 text-sm text-ink outline-none transition focus:border-primary"
+                        className="h-12 w-full rounded-xl border border-line bg-canvas px-3.5 pr-11 text-base text-ink outline-none transition focus:border-primary sm:h-11 sm:text-sm"
                         required
                       />
                       <button
@@ -604,7 +747,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                   <button
                     type="submit"
                     disabled={loading || googleLoading || !firebaseReady}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover active:scale-[0.99] disabled:opacity-60 cursor-pointer"
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover active:scale-[0.99] disabled:opacity-60 sm:h-11 cursor-pointer"
                   >
                     {loading && <LoaderCircle size={16} className="animate-spin" />}
                     {screen === 'signup' ? 'アカウントを作成' : 'ログイン'}
@@ -617,7 +760,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                     <button
                       type="button"
                       onClick={() => goTo('id')}
-                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-line bg-card text-xs font-medium text-muted transition hover:bg-card-subtle hover:text-ink cursor-pointer"
+                      className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-card text-xs font-medium text-muted transition hover:bg-card-subtle hover:text-ink sm:h-9 sm:rounded-lg cursor-pointer"
                     >
                       <AtSign size={13} />
                       IDでログイン
@@ -625,7 +768,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                     <button
                       type="button"
                       onClick={() => goTo('device')}
-                      className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg border border-line bg-card text-xs font-medium text-muted transition hover:bg-card-subtle hover:text-ink cursor-pointer"
+                      className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-card text-xs font-medium text-muted transition hover:bg-card-subtle hover:text-ink sm:h-9 sm:rounded-lg cursor-pointer"
                     >
                       <QrCode size={13} />
                       別端末コード
@@ -657,7 +800,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                       value={loginId}
                       onChange={(e) => setLoginId(e.target.value.replace(/^@+/, ''))}
                       placeholder="your_id"
-                      className="h-11 w-full rounded-xl border border-line bg-canvas pl-8 pr-3.5 text-sm text-ink outline-none transition focus:border-primary"
+                      className="h-12 w-full rounded-xl border border-line bg-canvas pl-8 pr-3.5 text-base text-ink outline-none transition focus:border-primary sm:h-11 sm:text-sm"
                       required
                     />
                   </div>
@@ -675,7 +818,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                       value={idPassword}
                       onChange={(e) => setIdPassword(e.target.value)}
                       placeholder="8文字以上・英数混在"
-                      className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 pr-10 text-sm text-ink outline-none transition focus:border-primary"
+                      className="h-12 w-full rounded-xl border border-line bg-canvas px-3.5 pr-11 text-base text-ink outline-none transition focus:border-primary sm:h-11 sm:text-sm"
                       required
                     />
                     <button
@@ -692,7 +835,7 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                 <button
                   type="submit"
                   disabled={loading}
-                  className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                  className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover disabled:opacity-60 sm:h-11 cursor-pointer"
                 >
                   {loading && <LoaderCircle size={16} className="animate-spin" />}
                   ログイン
@@ -825,13 +968,13 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@example.com"
-                      className="h-11 w-full rounded-xl border border-line bg-canvas px-3.5 text-sm text-ink outline-none transition focus:border-primary"
+                      className="h-12 w-full rounded-xl border border-line bg-canvas px-3.5 text-base text-ink outline-none transition focus:border-primary sm:h-11 sm:text-sm"
                       required
                     />
                     <button
                       type="submit"
                       disabled={loading}
-                      className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover disabled:opacity-60 cursor-pointer"
+                      className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover disabled:opacity-60 sm:h-11 cursor-pointer"
                     >
                       {loading && <LoaderCircle size={16} className="animate-spin" />}
                       再設定メールを送る
@@ -896,11 +1039,43 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
               </p>
             )}
           </div>
+            {/* Mobile-only feature overview card */}
+            <section className="mt-6 rounded-[22px] border border-line bg-card p-5 lg:hidden">
+              <h3 className="m-0 text-sm font-bold tracking-tight text-ink">
+                宿題ノートでできること
+              </h3>
+              <ul className="m-0 mt-3 list-none divide-y divide-line/60 p-0">
+                {APP_FEATURES.map((feat) => {
+                  const Icon = feat.icon;
+                  return (
+                    <li key={feat.title} className="flex items-start gap-3 py-3 first:pt-1 last:pb-1">
+                      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-primary-soft text-primary-ink">
+                        <Icon size={17} aria-hidden="true" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="m-0 text-xs font-bold text-ink">{feat.title}</p>
+                        <p className="m-0 mt-0.5 text-[12px] leading-relaxed text-muted">
+                          {feat.body}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <Link
+                href="/about"
+                className="mt-4 flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border border-line bg-canvas text-xs font-semibold text-ink transition hover:bg-card-subtle"
+              >
+                アプリの詳細を詳しく見る
+                <ArrowRight size={14} aria-hidden="true" />
+              </Link>
+            </section>
+          </div>
         </div>
       </main>
 
-      {/* Calm footer with showcase, demo, and version links */}
-      <footer className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 pb-6 pt-2 text-center text-[11px] text-muted">
+      {/* Calm desktop footer with showcase, demo, and version links */}
+      <footer className="hidden flex-wrap items-center justify-center gap-x-3 gap-y-1 pb-6 pt-2 text-center text-[11px] text-muted md:flex">
         <Link href="/about" className="hover:text-ink hover:underline">
           アプリ紹介
         </Link>
@@ -909,10 +1084,16 @@ export default function LoginView({ inviteCode, invitePreview, onAuthenticated }
           デモを体験
         </Link>
         <span aria-hidden="true">·</span>
+        <Link href="/desk-gallery" className="hover:text-ink hover:underline">
+          アイテム図鑑
+        </Link>
+        <span aria-hidden="true">·</span>
         <Link href="/changelog" className="hover:text-ink hover:underline">
           宿題ノート v{APP_VERSION} · 更新情報
         </Link>
       </footer>
+
+      <PublicMobileTabBar active="login" />
     </div>
   );
 }

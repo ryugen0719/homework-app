@@ -3314,15 +3314,16 @@ export default function StudyRoom3D({
       const projH = (bldgW * sinA + bldgD * cosA) * Math.sin(ISO_ELEVATION) + 4.4;
 
       const isPortrait = aspect < 0.9;
-      const widthPad = isPortrait ? 0.48 : 0.44;
-      const heightPad = isPortrait ? 0.50 : 0.46;
+      const isNarrow = aspect < 1.35;
+      const widthPad = isPortrait ? 0.52 : isNarrow ? 0.49 : 0.44;
+      const heightPad = isPortrait ? 0.52 : 0.46;
 
       const neededHalfHForHeight = projH * heightPad;
       const neededHalfHForWidth = (projW * widthPad) / Math.max(0.36, aspect);
       baseFrustumHalfH = clamp(
         Math.max(neededHalfHForHeight, neededHalfHForWidth, 4.2),
         4.2,
-        isPortrait ? 22.0 : 12.2
+        isNarrow ? 22.0 : 13.0
       );
       baseCamDist = baseFrustumHalfH / Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV / 2));
 

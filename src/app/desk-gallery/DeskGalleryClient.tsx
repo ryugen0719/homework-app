@@ -23,6 +23,7 @@ import {
   disposeNonSharedObjectTree,
 } from '../../components/study-room/deskItemBuilders';
 import { useVoxelThumbnails } from '../../components/study-room/voxelThumbnailCache';
+import PublicMobileTabBar from '../../components/PublicMobileTabBar';
 
 const VoxelItemPreview = dynamic(
   () => import('../../components/study-room/VoxelItemPreview'),
@@ -164,15 +165,15 @@ export default function DeskGalleryClient() {
   const progressCount = Object.keys(thumbs).length;
 
   return (
-    <div className="min-h-screen bg-[#F2F5F8] dark:bg-[#161F2D] text-slate-900 dark:text-slate-50">
+    <div className="min-h-screen bg-[#F2F5F8] dark:bg-[#161F2D] pb-24 md:pb-10 text-slate-900 dark:text-slate-50">
       <header className="sticky top-0 z-20 border-b border-slate-200/80 dark:border-white/10 bg-white/90 dark:bg-[#1D293B]/90 backdrop-blur-md">
         <div className="mx-auto max-w-6xl px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-white/10 px-3 py-1.5 text-xs font-bold hover:opacity-80 transition-opacity"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-xl bg-slate-100 dark:bg-white/10 px-3 py-1.5 text-xs font-bold hover:opacity-80 transition-opacity"
             >
-              <ArrowLeft size={14} />
+              <ArrowLeft size={14} className="shrink-0" />
               <span>戻る</span>
             </Link>
             <div>
@@ -396,6 +397,8 @@ export default function DeskGalleryClient() {
           </div>
         </div>
       )}
+
+      <PublicMobileTabBar active="gallery" />
     </div>
   );
 }

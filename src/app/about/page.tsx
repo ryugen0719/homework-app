@@ -9,7 +9,9 @@ import {
   BookOpen,
   Coffee,
   DoorClosed,
+  Gift,
   Lock,
+  MapPin,
   Moon,
   ShieldCheck,
   Sun,
@@ -18,6 +20,7 @@ import {
 } from 'lucide-react';
 import StudyRoomLoader from '../../components/study-room/StudyRoomLoader';
 import { useVoxelThumbnails } from '../../components/study-room/voxelThumbnailCache';
+import PublicMobileTabBar from '../../components/PublicMobileTabBar';
 import type { ZoomCommand } from '../../components/study-room/StudyRoom3D';
 import type { StudyRoomMember } from '../../components/study-room/types';
 import { DESK_ITEMS, type StudySpot } from '../../lib/study-desk';
@@ -212,6 +215,27 @@ const FEATURED_CATEGORY_LABELS: Record<string, string> = {
   math: '数学',
 };
 
+const HOW_IT_WORKS = [
+  {
+    step: 'STEP 1',
+    icon: MapPin,
+    title: '場所を選んで勉強スタート',
+    body: '1F大机や2F個室に入るとタイマーが開始。ラウンジや中庭に移動するだけで休憩モードに切り替わります。',
+  },
+  {
+    step: 'STEP 2',
+    icon: Gift,
+    title: '教科ごとの宝箱から小物を獲得',
+    body: '記録した教科に応じて全54種のボクセル小物が解放。獲得したアイテムで2Fの自分だけの部屋を飾れます。',
+  },
+  {
+    step: 'STEP 3',
+    icon: Users,
+    title: '友達とほどよい距離感で継続',
+    body: '6文字の招待リンクで最大4人が同じ空間へ。公開範囲の切り替えやスマホ・PC間の移行もかんたんです。',
+  },
+] as const;
+
 const HIGHLIGHTS = [
   {
     icon: Users,
@@ -287,13 +311,19 @@ export default function AboutPage() {
           <nav className="flex items-center gap-1.5 sm:gap-2">
             <Link
               href="/demo"
-              className="hidden rounded-xl px-3 py-1.5 text-xs font-semibold text-muted transition hover:bg-card-subtle hover:text-ink sm:inline-flex"
+              className="hidden rounded-xl px-3 py-1.5 text-xs font-semibold text-muted transition hover:bg-card-subtle hover:text-ink md:inline-flex"
             >
               デモを体験
             </Link>
             <Link
-              href="/changelog"
+              href="/desk-gallery"
               className="hidden rounded-xl px-3 py-1.5 text-xs font-semibold text-muted transition hover:bg-card-subtle hover:text-ink md:inline-flex"
+            >
+              アイテム図鑑
+            </Link>
+            <Link
+              href="/changelog"
+              className="hidden rounded-xl px-3 py-1.5 text-xs font-semibold text-muted transition hover:bg-card-subtle hover:text-ink lg:inline-flex"
             >
               更新情報
             </Link>
@@ -301,9 +331,9 @@ export default function AboutPage() {
               type="button"
               onClick={toggleTheme}
               aria-label={theme === 'dark' ? 'ライトモードに切り替え' : 'ダークモードに切り替え'}
-              className="grid size-9 shrink-0 place-items-center rounded-xl border border-line bg-card text-muted transition hover:bg-card-subtle hover:text-ink cursor-pointer"
+              className="grid size-10 shrink-0 place-items-center rounded-xl border border-line bg-card text-muted transition hover:bg-card-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary cursor-pointer"
             >
-              {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
+              {theme === 'dark' ? <Sun size={17} /> : <Moon size={17} />}
             </button>
             <Link
               href="/"
@@ -317,32 +347,40 @@ export default function AboutPage() {
 
       <main className="mx-auto w-full max-w-[1200px] px-4 sm:px-6">
         {/* Section 1: Hero */}
-        <section className="pb-14 pt-12 sm:pb-20 sm:pt-16">
+        <section className="pb-12 pt-8 sm:pb-16 sm:pt-14 lg:pb-20 lg:pt-16">
           <div className="max-w-2xl">
-            <h1 className="m-0 text-3xl font-extrabold leading-[1.15] tracking-tight text-ink sm:text-5xl">
+            <h1 className="m-0 text-[28px] font-extrabold leading-[1.18] tracking-tight text-ink [text-wrap:balance] sm:text-5xl">
               友達と集まる、3D自習室と学習ノート
             </h1>
-            <p className="m-0 mt-4 text-sm font-medium text-muted sm:text-[15px]">
-              最大4人の2階建て3D空間 · 全54種のデスク小物 · スマホ／iPad／PC対応
-            </p>
-            <div className="mt-7 flex flex-wrap items-center gap-3">
+            <div className="mt-4 flex flex-wrap gap-2">
+              <span className="inline-flex items-center rounded-full border border-line bg-card px-3 py-1 text-xs font-medium text-muted">
+                最大4人の2階建て3D空間
+              </span>
+              <span className="inline-flex items-center rounded-full border border-line bg-card px-3 py-1 text-xs font-medium text-muted">
+                全54種のボクセル小物
+              </span>
+              <span className="inline-flex items-center rounded-full border border-line bg-card px-3 py-1 text-xs font-medium text-muted">
+                スマホ・iPad・PC対応
+              </span>
+            </div>
+            <div className="mt-6 flex flex-col gap-2.5 sm:mt-7 sm:flex-row sm:items-center sm:gap-3">
               <Link
                 href="/"
-                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-primary-fill px-6 text-sm font-semibold text-white transition hover:bg-primary-hover"
+                className="inline-flex h-12 w-full items-center justify-center gap-1.5 rounded-xl bg-primary-fill px-6 text-sm font-semibold text-white transition hover:bg-primary-hover sm:h-11 sm:w-auto"
               >
                 無料ではじめる
                 <ArrowRight size={15} />
               </Link>
               <Link
                 href="/demo"
-                className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-card px-5 text-sm font-semibold text-ink transition hover:bg-card-subtle"
+                className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-line bg-card px-5 text-sm font-semibold text-ink transition hover:bg-card-subtle sm:h-11 sm:w-auto"
               >
                 登録なしでデモを体験
               </Link>
             </div>
           </div>
 
-          <div className="mt-9 h-[340px] w-full overflow-hidden rounded-[24px] border border-line bg-card shadow-sm sm:mt-11 sm:h-[440px] lg:h-[520px]">
+          <div className="mt-7 h-[270px] w-full overflow-hidden rounded-[22px] border border-line bg-card shadow-sm sm:mt-11 sm:h-[440px] sm:rounded-[24px] lg:h-[520px]">
             <StudyRoom3D
               members={HERO_MEMBERS}
               timeMode={heroTimeMode}
@@ -354,6 +392,44 @@ export default function AboutPage() {
               canControl={false}
               compact
             />
+          </div>
+        </section>
+
+        {/* Section 2: 3-Step Explanation */}
+        <section className="border-t border-line/70 py-12 sm:py-16 lg:py-20">
+          <div className="max-w-xl">
+            <h2 className="m-0 text-2xl font-extrabold tracking-tight text-ink [text-wrap:balance] sm:text-3xl">
+              勉強が続く、3つの仕組み
+            </h2>
+            <p className="m-0 mt-2.5 text-sm leading-relaxed text-muted sm:text-[15px]">
+              記録をつけるだけで、空間・アイテム・友達とのつながりが自然に育っていきます。
+            </p>
+          </div>
+          <div className="mt-7 grid grid-cols-1 gap-3.5 md:grid-cols-3 md:gap-5">
+            {HOW_IT_WORKS.map((item) => {
+              const Icon = item.icon;
+              return (
+                <div
+                  key={item.step}
+                  className="rounded-[22px] border border-line bg-card p-5 sm:p-6"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="grid size-10 place-items-center rounded-xl bg-primary-soft text-primary-ink">
+                      <Icon size={18} aria-hidden="true" />
+                    </span>
+                    <span className="font-mono text-[11px] font-bold tracking-wider text-muted">
+                      {item.step}
+                    </span>
+                  </div>
+                  <h3 className="m-0 mt-4 text-base font-bold tracking-tight text-ink">
+                    {item.title}
+                  </h3>
+                  <p className="m-0 mt-2 text-sm leading-relaxed text-muted">
+                    {item.body}
+                  </p>
+                </div>
+              );
+            })}
           </div>
         </section>
 
@@ -389,7 +465,7 @@ export default function AboutPage() {
                         key={spot.id}
                         type="button"
                         onClick={() => setSelectedSpot(spot.id)}
-                        className={`flex flex-col items-start gap-2 rounded-2xl border p-3.5 text-left transition cursor-pointer ${
+                        className={`flex min-h-[88px] flex-col items-start justify-between gap-2 rounded-2xl border p-3.5 text-left transition cursor-pointer ${
                           active
                             ? 'border-primary bg-primary-soft text-ink shadow-xs'
                             : 'border-line bg-card text-muted hover:bg-card-subtle hover:text-ink'
@@ -450,23 +526,23 @@ export default function AboutPage() {
         <section className="border-t border-line/70 py-14 sm:py-20">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="max-w-xl">
-              <h2 className="m-0 text-2xl font-extrabold tracking-tight text-ink sm:text-3xl">
-                勉強した教科の分だけ、机が育つ
+              <h2 className="m-0 text-2xl font-extrabold tracking-tight text-ink [text-wrap:balance] sm:text-3xl">
+                教科ごとに集まる、全54種のボクセル小物
               </h2>
               <p className="m-0 mt-2.5 text-sm leading-relaxed text-muted sm:text-[15px]">
-                国語・数学・英語・理科・社会など教科ごとに異なる全54種のボクセル小物を収録。獲得したアイテムは2Fの個人部屋に自由に配置できます。
+                国語・数学・英語・理科・社会など教科ごとに異なるアイテムを収録。獲得した小物は2Fの個人部屋に自由に配置できます。
               </p>
             </div>
-            <div className="flex shrink-0 items-center gap-4 text-sm font-semibold">
+            <div className="flex shrink-0 flex-wrap items-center gap-4 text-sm font-semibold">
               <Link
                 href="/desk-gallery"
-                className="text-primary hover:underline"
+                className="inline-flex min-h-[44px] items-center text-primary hover:underline"
               >
                 全54種を見る
               </Link>
               <Link
                 href="/demo"
-                className="text-muted hover:text-ink hover:underline"
+                className="inline-flex min-h-[44px] items-center text-muted hover:text-ink hover:underline"
               >
                 模様替えを試す
               </Link>
@@ -540,17 +616,17 @@ export default function AboutPage() {
             <p className="m-0 mx-auto mt-3 max-w-lg text-sm leading-relaxed text-muted">
               Google・メールアドレスですぐに開始できます。まずは登録なしのデモで雰囲気を確かめることもできます。
             </p>
-            <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
+            <div className="mt-7 flex flex-col items-center justify-center gap-2.5 sm:flex-row sm:gap-3">
               <Link
                 href="/"
-                className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl bg-primary-fill px-6 text-sm font-semibold text-white transition hover:bg-primary-hover"
+                className="inline-flex h-12 w-full items-center justify-center gap-1.5 rounded-xl bg-primary-fill px-6 text-sm font-semibold text-white transition hover:bg-primary-hover sm:h-11 sm:w-auto"
               >
                 無料ではじめる
                 <ArrowRight size={15} />
               </Link>
               <Link
                 href="/demo"
-                className="inline-flex h-11 items-center justify-center rounded-xl border border-line bg-card px-5 text-sm font-semibold text-ink transition hover:bg-card-subtle"
+                className="inline-flex h-12 w-full items-center justify-center rounded-xl border border-line bg-card px-5 text-sm font-semibold text-ink transition hover:bg-card-subtle sm:h-11 sm:w-auto"
               >
                 デモを体験
               </Link>
@@ -559,7 +635,7 @@ export default function AboutPage() {
         </section>
       </main>
 
-      <footer className="border-t border-line/70 py-8">
+      <footer className="border-t border-line/70 pb-24 pt-8 md:pb-8">
         <div className="mx-auto flex w-full max-w-[1200px] flex-col items-center justify-between gap-3 px-4 text-xs text-muted sm:flex-row sm:px-6">
           <span>宿題ノート v{APP_VERSION}</span>
           <div className="flex flex-wrap items-center justify-center gap-4">
@@ -578,6 +654,8 @@ export default function AboutPage() {
           </div>
         </div>
       </footer>
+
+      <PublicMobileTabBar active="about" />
     </div>
   );
 }

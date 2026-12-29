@@ -1904,7 +1904,15 @@ export default function Home() {
                     <span>ログアウト</span>
                   </button>
                 </div>
-                <div className="border-t border-line/60 px-3 py-1.5 text-center">
+                <div className="flex items-center justify-center gap-2.5 border-t border-line/60 px-3 py-1.5 text-center">
+                  <Link
+                    href="/about"
+                    onClick={() => setAccountMenuOpen(false)}
+                    className="text-[11px] font-medium text-muted transition hover:text-ink hover:underline"
+                  >
+                    アプリ紹介
+                  </Link>
+                  <span className="text-[11px] text-muted" aria-hidden="true">·</span>
                   <Link
                     href="/changelog"
                     onClick={() => setAccountMenuOpen(false)}
