@@ -30,7 +30,6 @@ import {
   getMilestoneThresholdsForCategory,
   getUnlockConditionLabel,
   isPropPlacementSlot,
-  isWallPlacementSlot,
   type DeskChestCategory,
   type DeskItemDef,
   type DeskProgressView,
@@ -1043,8 +1042,9 @@ export default function DeskCustomizeDrawer({
         const isUnlocked = unlockedSet.has(previewItem.id);
         const compatibleSlots = getCompatibleSlotsForItem(previewItem);
         const equippedSlot = findEquippedSlotForItem(progress?.equipped, previewItem.id);
-        const isWall = previewItem.slot === 'wall' || isWallPlacementSlot(previewItem.slot);
-        const isProp = !isWall && isPropPlacementSlot(previewItem.slot);
+        const isWall = previewItem.slot === 'wall';
+        const nonWallSlot: DeskSlotId | null = previewItem.slot === 'wall' ? null : previewItem.slot;
+        const isProp = nonWallSlot !== null && isPropPlacementSlot(nonWallSlot);
         const hasMultiSlots = isWall || isProp;
 
         return (
@@ -1077,7 +1077,7 @@ export default function DeskCustomizeDrawer({
                   className="inline-block rounded-full px-2.5 py-0.5 text-[10px] font-bold text-white"
                   style={{ backgroundColor: getCategoryColor(previewItem.category) }}
                 >
-                  {getCategoryLabel(previewItem.category)} · {isWall ? '壁飾り' : isProp ? '小物' : getDeskSlotMeta(previewItem.slot).shortLabel}
+                  {getCategoryLabel(previewItem.category)} · {isWall ? '壁飾り' : isProp ? '小物' : nonWallSlot ? getDeskSlotMeta(nonWallSlot).shortLabel : ''}
                 </span>
                 <h4 className="m-0 text-[15px] font-bold">{previewItem.name}</h4>
                 <p className={`m-0 text-xs leading-relaxed ${mutedText}`}>
@@ -1123,17 +1123,18 @@ export default function DeskCustomizeDrawer({
                       type="button"
                       disabled={busy}
                       onClick={() => {
-                        handleSelectSlot(previewItem.slot);
-                        handlePlaceItem(previewItem.slot, equippedSlot === previewItem.slot ? null : previewItem.id);
+                        if (!nonWallSlot) return;
+                        handleSelectSlot(nonWallSlot);
+                        handlePlaceItem(nonWallSlot, equippedSlot === nonWallSlot ? null : previewItem.id);
                         setPreviewItem(null);
                       }}
                       className={`w-full rounded-xl py-2.5 text-xs font-bold cursor-pointer text-white ${
-                        equippedSlot === previewItem.slot
+                        nonWallSlot && equippedSlot === nonWallSlot
                           ? 'bg-emerald-600 hover:bg-emerald-700'
                           : 'bg-[#3E5870] hover:bg-[#32485C]'
                       }`}
                     >
-                      {equippedSlot === previewItem.slot ? '外す' : '飾る'}
+                      {nonWallSlot && equippedSlot === nonWallSlot ? '外す' : '飾る'}
                     </button>
                   )}
                 </div>
@@ -1149,8 +1150,9 @@ export default function DeskCustomizeDrawer({
 
       {/* 宝箱開封リビールモーダル */}
       {revealedItem && (() => {
-        const isWall = revealedItem.slot === 'wall' || isWallPlacementSlot(revealedItem.slot);
-        const isProp = !isWall && isPropPlacementSlot(revealedItem.slot);
+        const isWall = revealedItem.slot === 'wall';
+        const nonWallSlot: DeskSlotId | null = revealedItem.slot === 'wall' ? null : revealedItem.slot;
+        const isProp = nonWallSlot !== null && isPropPlacementSlot(nonWallSlot);
         const targetSlots = isWall ? WALL_PLACEMENT_SLOTS : PROP_PLACEMENT_SLOTS;
         return (
           <div
@@ -1217,8 +1219,9 @@ export default function DeskCustomizeDrawer({
                     type="button"
                     disabled={busy}
                     onClick={() => {
-                      handleSelectSlot(revealedItem.slot);
-                      handlePlaceItem(revealedItem.slot, revealedItem.id);
+                      if (!nonWallSlot) return;
+                      handleSelectSlot(nonWallSlot);
+                      handlePlaceItem(nonWallSlot, revealedItem.id);
                       setRevealedItemId(null);
                     }}
                     className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white py-2 text-xs font-bold cursor-pointer"

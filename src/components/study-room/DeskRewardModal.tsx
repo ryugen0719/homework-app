@@ -12,7 +12,6 @@ import {
   getCategoryLabel,
   getDeskItemById,
   isPropPlacementSlot,
-  isWallPlacementSlot,
   type DeskChestCategory,
   type DeskRewardDelta,
   type DeskSlotId,
@@ -157,9 +156,10 @@ export default function DeskRewardModal({
               const def = getDeskItemById(id);
               if (!def) return null;
               const equippedSlot = equippedSlotByItem[def.id] ?? null;
-              const isWall = def.slot === 'wall' || isWallPlacementSlot(def.slot);
-              const isProp = !isWall && isPropPlacementSlot(def.slot);
-              const defaultSlot: DeskSlotId = isWall ? 'wallLeft' : def.slot;
+              const isWall = def.slot === 'wall';
+              const nonWallSlot: DeskSlotId | null = def.slot === 'wall' ? null : def.slot;
+              const isProp = nonWallSlot !== null && isPropPlacementSlot(nonWallSlot);
+              const defaultSlot: DeskSlotId = nonWallSlot ?? 'wallLeft';
               const quickSlots = isWall ? WALL_PLACEMENT_SLOTS : PROP_PLACEMENT_SLOTS;
 
               return (
