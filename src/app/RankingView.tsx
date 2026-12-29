@@ -1214,7 +1214,7 @@ function RankingView({
 
   return (
     <div className="relative h-full w-full overflow-hidden">
-      {/* メイン主役：画面全体の3Dボクセル自習室（2D軽量切替対応） */}
+      {/* メイン主役：画面全体の3Dボクセル自習室 */}
       <StudyRoomSection
         groupName={group.name}
         periodLabel={periodRangeText}

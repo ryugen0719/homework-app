@@ -1329,13 +1329,14 @@ export default function ProfileModal({
           </div>
         ) : mode === 'avatar' ? (
           /* 自習室キャラクターカスタマイズモード */
-          <div className="px-4 sm:px-5 pt-3.5 pb-5 space-y-3.5">
-            <p className="m-0 text-center text-[11px] text-muted">
-              保存すると3D自習室の自分の姿にすぐ反映されます
-            </p>
-
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-line bg-card-subtle/60 py-3">
-              <VoxelAvatarPreview config={avatarDraft} size={108} />
+          <div className="px-4 sm:px-5 pt-2 pb-5 space-y-3.5">
+            <div className="sticky top-[56px] z-10 -mx-4 sm:-mx-5 px-4 sm:px-5 pt-2 pb-3 bg-card-elevated/95 backdrop-blur-md">
+              <div className="flex flex-col items-center justify-center rounded-2xl bg-card-subtle/75 py-3">
+                <VoxelAvatarPreview config={avatarDraft} size={108} />
+                <p className="m-0 mt-1 text-[11px] font-medium text-muted">
+                  保存すると3D自習室の自分の姿にすぐ反映されます
+                </p>
+              </div>
             </div>
 
             <div className="space-y-3">
@@ -1348,10 +1349,10 @@ export default function ProfileModal({
                       key={opt.value}
                       type="button"
                       onClick={() => setAvatarDraft((prev) => ({ ...prev, hairStyle: opt.value }))}
-                      className={`py-1.5 px-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer truncate ${
+                      className={`py-2 px-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer truncate ${
                         avatarDraft.hairStyle === opt.value
-                          ? 'bg-primary text-white border-primary shadow-subtle'
-                          : 'bg-card border-line text-ink hover:border-primary/40'
+                          ? 'bg-primary text-white shadow-subtle'
+                          : 'bg-card-subtle text-ink hover:bg-line/45'
                       }`}
                     >
                       {opt.label}
@@ -1372,8 +1373,8 @@ export default function ProfileModal({
                         type="button"
                         aria-label={`髪の色: ${c.label}`}
                         onClick={() => setAvatarDraft((prev) => ({ ...prev, hairColor: c.hex }))}
-                        className={`size-8 rounded-full border-2 transition-transform cursor-pointer grid place-items-center ${
-                          active ? 'scale-110 border-primary ring-2 ring-primary/25' : 'border-white shadow-sm hover:scale-105'
+                        className={`size-8 rounded-full transition-transform cursor-pointer grid place-items-center ${
+                          active ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-card-elevated' : 'shadow-sm hover:scale-105'
                         }`}
                         style={{ backgroundColor: c.hex }}
                       >
@@ -1393,10 +1394,10 @@ export default function ProfileModal({
                       key={opt.value}
                       type="button"
                       onClick={() => setAvatarDraft((prev) => ({ ...prev, outfitStyle: opt.value }))}
-                      className={`py-1.5 px-1 rounded-xl text-[11px] font-bold border transition-all cursor-pointer truncate ${
+                      className={`py-2 px-1 rounded-xl text-[11px] font-bold transition-all cursor-pointer truncate ${
                         avatarDraft.outfitStyle === opt.value
-                          ? 'bg-primary text-white border-primary shadow-subtle'
-                          : 'bg-card border-line text-ink hover:border-primary/40'
+                          ? 'bg-primary text-white shadow-subtle'
+                          : 'bg-card-subtle text-ink hover:bg-line/45'
                       }`}
                     >
                       {opt.label}
@@ -1417,8 +1418,8 @@ export default function ProfileModal({
                         type="button"
                         aria-label={`服の色: ${c.label}`}
                         onClick={() => setAvatarDraft((prev) => ({ ...prev, outfitColor: c.hex }))}
-                        className={`size-8 rounded-full border-2 transition-transform cursor-pointer grid place-items-center ${
-                          active ? 'scale-110 border-ink ring-2 ring-primary/25' : 'border-white shadow-sm hover:scale-105'
+                        className={`size-8 rounded-full transition-transform cursor-pointer grid place-items-center ${
+                          active ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-card-elevated' : 'shadow-sm hover:scale-105'
                         }`}
                         style={{ backgroundColor: c.hex }}
                       >
@@ -1442,8 +1443,8 @@ export default function ProfileModal({
                           type="button"
                           aria-label={`肌の色: ${t.label}`}
                           onClick={() => setAvatarDraft((prev) => ({ ...prev, skinTone: t.value }))}
-                          className={`size-8 rounded-full border-2 transition-transform cursor-pointer grid place-items-center ${
-                            active ? 'scale-110 border-primary ring-2 ring-primary/25' : 'border-line hover:scale-105'
+                          className={`size-8 rounded-full transition-transform cursor-pointer grid place-items-center ${
+                            active ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-card-elevated' : 'shadow-sm hover:scale-105'
                           }`}
                           style={{ backgroundColor: t.hex }}
                         >
@@ -1461,10 +1462,10 @@ export default function ProfileModal({
                     role="switch"
                     aria-checked={avatarDraft.glasses}
                     onClick={() => setAvatarDraft((prev) => ({ ...prev, glasses: !prev.glasses }))}
-                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold border transition-all cursor-pointer ${
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition-all cursor-pointer ${
                       avatarDraft.glasses
-                        ? 'bg-primary text-white border-primary'
-                        : 'bg-card border-line text-muted hover:text-ink'
+                        ? 'bg-primary text-white'
+                        : 'bg-card-subtle text-muted hover:text-ink'
                     }`}
                   >
                     {avatarDraft.glasses ? 'あり' : 'なし'}
@@ -1474,17 +1475,17 @@ export default function ProfileModal({
             </div>
 
             {error && (
-              <p className="text-xs font-semibold text-danger bg-danger/10 border border-danger/20 rounded-xl px-3 py-2">
+              <p className="text-xs font-semibold text-danger bg-danger/10 rounded-xl px-3 py-2">
                 {error}
               </p>
             )}
 
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-line/60">
+            <div className="flex items-center justify-between gap-2 pt-3">
               <button
                 type="button"
                 disabled={savingAvatar}
                 onClick={() => void handleResetAvatarDefault()}
-                className="px-3 py-2 text-[11px] font-bold rounded-full border border-line text-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                className="px-3 py-2 text-[11px] font-bold rounded-full text-muted hover:bg-card-subtle hover:text-ink cursor-pointer disabled:opacity-50"
               >
                 初期設定に戻す
               </button>
@@ -1493,7 +1494,7 @@ export default function ProfileModal({
                   type="button"
                   onClick={resetEditDraft}
                   disabled={savingAvatar}
-                  className="px-3.5 py-2 text-xs font-bold rounded-full border border-line text-muted hover:text-ink cursor-pointer disabled:opacity-50"
+                  className="px-3.5 py-2 text-xs font-bold rounded-full bg-card-subtle text-muted hover:text-ink cursor-pointer disabled:opacity-50"
                 >
                   キャンセル
                 </button>

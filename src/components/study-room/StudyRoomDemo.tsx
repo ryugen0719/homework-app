@@ -22,9 +22,11 @@ import {
   type StudySpot,
 } from '../../lib/study-desk';
 import { formatDuration } from '../../lib/format-duration';
+import type { VoxelAvatarConfig } from '../../lib/avatar-config';
 import { useModalBackgroundLock } from '../../hooks/useModalBackgroundLock';
 
 const DeskCustomizeDrawer = dynamic(() => import('./DeskCustomizeDrawer'), { ssr: false });
+const AvatarCustomizeModal = dynamic(() => import('./AvatarCustomizeModal'), { ssr: false });
 
 const DEMO_TIME_OPTIONS: ReadonlyArray<{ mode: StudyRoomTimeMode; label: string }> = [
   { mode: 'morning', label: '朝' },
@@ -215,6 +217,10 @@ export default function StudyRoomDemo() {
   const [demoTimeMode, setDemoTimeMode] = useState<StudyRoomTimeMode>('day');
   const [demoRaceOpen, setDemoRaceOpen] = useState(false);
   const [demoCustomizeOpen, setDemoCustomizeOpen] = useState(false);
+  const [demoAvatarOpen, setDemoAvatarOpen] = useState(false);
+  const [demoAvatarConfig, setDemoAvatarConfig] = useState<VoxelAvatarConfig>(() => ({
+    ...BASE_DEMO_MEMBERS[0].avatarConfig!,
+  }));
   const [selectedEditSlot, setSelectedEditSlot] = useState<DeskSlotId>('leftProp');
   const [demoEquipped, setDemoEquipped] = useState<DeskEquipped>({
     mat: 'sp_mat_starry',
@@ -314,14 +320,15 @@ export default function StudyRoomDemo() {
     if (!expanded) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (demoRaceOpen) setDemoRaceOpen(false);
+        if (demoAvatarOpen) setDemoAvatarOpen(false);
+        else if (demoRaceOpen) setDemoRaceOpen(false);
         else if (demoCustomizeOpen) setDemoCustomizeOpen(false);
         else setExpanded(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [expanded, demoRaceOpen, demoCustomizeOpen]);
+  }, [expanded, demoAvatarOpen, demoRaceOpen, demoCustomizeOpen]);
 
   const members = useMemo<StudyRoomMember[]>(() => {
     return BASE_DEMO_MEMBERS.map((m) => {
@@ -340,6 +347,7 @@ export default function StudyRoomDemo() {
           liveElapsedSec: liveSec,
           startedAt: myStatus === 'idle' ? undefined : startedIso,
           studyNote: myStatus === 'idle' ? '' : myNote,
+          avatarConfig: demoAvatarConfig,
           deskConfig: {
             level: 4,
             totalMinutes: 640,
@@ -363,7 +371,7 @@ export default function StudyRoomDemo() {
       }
       return { ...m };
     });
-  }, [baseEpochMs, myStatus, mySpot, myNote, elapsedTick, myAccumulatedSec, myResumedTick, demoEquipped, myRoomStatus]);
+  }, [baseEpochMs, myStatus, mySpot, myNote, elapsedTick, myAccumulatedSec, myResumedTick, demoAvatarConfig, demoEquipped, myRoomStatus]);
 
   const demoProgress = useMemo<DeskProgressView>(() => {
     const unlockedSet = new Set(demoUnlocked);
@@ -639,13 +647,14 @@ export default function StudyRoomDemo() {
               overrideTimeMode={demoTimeMode}
               isDemo
               showControls
-              paused={demoRaceOpen}
+              paused={demoRaceOpen || demoAvatarOpen}
               customizingDesk={demoCustomizeOpen}
               selectedEditSlot={demoCustomizeOpen ? selectedEditSlot : null}
               onSelectEditSlot={setSelectedEditSlot}
               pendingChestCount={demoProgress.totalPendingChests}
               myRoomStatus={myRoomStatus}
               onToggleCustomizeDesk={() => setDemoCustomizeOpen((v) => !v)}
+              onOpenAvatarCustomize={() => setDemoAvatarOpen(true)}
               onSetRoomStatus={(st: { preset?: RoomStatusPresetId; text?: string } | null) => {
                 setMyRoomStatus(
                   st
@@ -704,6 +713,17 @@ export default function StudyRoomDemo() {
                 setDemoPendingChests((prev) => ({ ...prev, [category]: Math.max(0, (prev[category] || 0) - 1) }));
                 return won.id;
               }}
+            />
+            <AvatarCustomizeModal
+              open={demoAvatarOpen}
+              initialConfig={demoAvatarConfig}
+              onClose={() => setDemoAvatarOpen(false)}
+              onSaveCustom={(next) => {
+                setDemoAvatarConfig(
+                  next ? { ...next } : { ...BASE_DEMO_MEMBERS[0].avatarConfig! }
+                );
+              }}
+              onSaved={() => {}}
             />
           </div>
         </div>

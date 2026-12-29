@@ -11,7 +11,7 @@ const QUICK_LINKS = [
   {
     href: '/demo',
     label: '3D自習室を体験',
-    description: '登録なしで放課後図書室をのぞけます',
+    description: '登録なしでそのまま試せます',
     icon: Compass,
   },
   {
@@ -85,7 +85,7 @@ export default function NotFoundView() {
       </header>
 
       <main className="relative z-10 flex flex-1 items-center justify-center px-4 py-12 sm:px-6 sm:py-16">
-        <div className="w-full max-w-lg text-center">
+        <div className="w-full max-w-xl text-center">
           <div className="mx-auto mb-5 grid size-14 place-items-center rounded-2xl bg-card shadow-[0_10px_30px_-16px_rgba(15,23,42,0.18)]">
             <img
               src="/logo.png"
@@ -142,10 +142,10 @@ export default function NotFoundView() {
                     <Icon size={17} strokeWidth={1.9} aria-hidden="true" />
                   </span>
                   <div className="min-w-0 flex-1">
-                    <p className="m-0 text-xs font-bold text-ink truncate">
+                    <p className="m-0 text-xs font-bold text-ink">
                       {item.label}
                     </p>
-                    <p className="m-0 mt-0.5 text-[11px] text-muted truncate">
+                    <p className="m-0 mt-0.5 text-[11px] leading-snug text-muted">
                       {item.description}
                     </p>
                   </div>

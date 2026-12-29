@@ -6,7 +6,6 @@ import {
   Aperture,
   Armchair,
   BookOpen,
-  Box,
   Briefcase,
   Check,
   ChevronUp,
@@ -22,7 +21,6 @@ import {
   Footprints,
   HelpCircle,
   Home,
-  LayoutGrid,
   MapPin,
   Maximize2,
   MessageCircle,
@@ -127,11 +125,6 @@ const StudyRoom3D = dynamic(() => import('./StudyRoom3D'), {
   ),
 });
 
-const StudyRoom2D = dynamic(() => import('./StudyRoom2D'), {
-  ssr: false,
-  loading: () => <StudyRoomLoader label="自習室を読み込んでいます" />,
-});
-
 const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; shortLabel: string }> = [
   { id: 'overview', label: '俯瞰', shortLabel: '俯瞰' },
   { id: 'personal', label: '個人ルーム', shortLabel: '個室' },
@@ -145,7 +138,6 @@ const CAMERA_PRESETS: Array<{ id: CameraPresetId; label: string; shortLabel: str
 ];
 
 const STORAGE_KEY_DOF = 'homework_study_room_dof_v2';
-const STORAGE_KEY_PREFER_2D = 'homework_study_room_2d_v1';
 const WEATHER_REFRESH_COOLDOWN_MS = 5 * 60_000;
 
 function readStoredBool(key: string, fallback: boolean): boolean {
@@ -272,7 +264,6 @@ function StudyRoomSection({
   onOpenRaceSheet,
 }: StudyRoomSectionProps) {
   const [webglUnsupported, setWebglUnsupported] = useState(false);
-  const [prefer2D, setPrefer2D] = useState<boolean>(() => readStoredBool(STORAGE_KEY_PREFER_2D, false));
   const [isPc, setIsPc] = useState(false);
   const [dofEnabled, setDofEnabled] = useState<boolean>(() => {
     const defaultDof =
@@ -281,18 +272,6 @@ function StudyRoomSection({
     return readStoredBool(STORAGE_KEY_DOF, defaultDof);
   });
   const lastWeatherFetchRef = useRef<number>(0);
-
-  const toggle2DMode = () => {
-    setPrefer2D((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(STORAGE_KEY_PREFER_2D, String(next));
-      } catch {
-        // ignore storage errors
-      }
-      return next;
-    });
-  };
 
   useEffect(() => {
     const mq = window.matchMedia('(pointer: fine) and (min-width: 768px)');
@@ -723,7 +702,7 @@ function StudyRoomSection({
   const displayMembers = useMemo(() => selectDisplayRoomMembers(members), [members]);
   const runningCount = displayMembers.filter((m) => m.status === 'running').length;
   const pausedCount = displayMembers.filter((m) => m.status === 'paused').length;
-  const effective3D = !webglUnsupported && !prefer2D;
+  const effective3D = !webglUnsupported;
   const effectiveTimeMode = overrideTimeMode ?? timeMode;
   const preset = TIME_PRESETS[effectiveTimeMode];
   const isDark = preset.isDarkSurface;
@@ -977,13 +956,30 @@ function StudyRoomSection({
           }}
         />
       ) : (
-        <StudyRoom2D
-          members={displayMembers}
-          timeMode={effectiveTimeMode}
-          enterTrigger={enterTrigger}
-          focusedStudentId={focusedStudentId}
-          onSelectStudent={setFocusedStudentId}
-        />
+        <div
+          className={`flex h-full w-full items-center justify-center p-6 ${
+            isDark ? 'bg-[#1E2C3E] text-slate-100' : 'bg-[#EEF2F6] text-slate-800'
+          }`}
+        >
+          <div
+            className={`w-full max-w-sm rounded-3xl px-6 py-7 text-center shadow-lg ${
+              isDark ? 'bg-white/8 text-slate-100' : 'bg-white/90 text-slate-800'
+            }`}
+          >
+            <p className="m-0 text-sm font-extrabold">3D自習室を表示できません</p>
+            <p className={`m-0 mt-2 text-xs leading-relaxed ${mutedTextClass}`}>
+              このブラウザまたは端末では WebGL が利用できないため、3D自習室を描画できません。ブラウザのハードウェアアクセラレーションを有効にするか、別のブラウザでお試しください。
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-5 inline-flex items-center justify-center gap-1.5 rounded-full bg-[#3E5870] px-5 py-2 text-xs font-bold text-white transition hover:bg-[#334A5F] cursor-pointer"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>再読み込み</span>
+            </button>
+          </div>
+        </div>
       )}
 
       {/* 上部フローティング HUD */}
@@ -1133,7 +1129,7 @@ function StudyRoomSection({
             onClick={() => setTopMoreOpen((v) => !v)}
             aria-expanded={topMoreOpen}
             aria-label="表示設定"
-            title="表示設定（時間帯・2D/3D・被写界深度・没入）"
+            title="表示設定（時間帯・ミニチュアぼかし・没入）"
             className={`grid size-8 place-items-center rounded-xl sm:backdrop-blur-md cursor-pointer transition-colors ${
               topMoreOpen ? 'bg-[#3E5870] text-white' : surfaceClass
             }`}
@@ -1155,20 +1151,6 @@ function StudyRoomSection({
                 </span>
                 {!isDemo && <span className={`font-numbers ${mutedTextClass}`}>{clockLabel}</span>}
               </div>
-
-              {!webglUnsupported && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    toggle2DMode();
-                    setTopMoreOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
-                >
-                  {effective3D ? <LayoutGrid size={13} /> : <Box size={13} />}
-                  <span>{effective3D ? '2D軽量モードへ' : '3D表示に戻す'}</span>
-                </button>
-              )}
 
               {effective3D && !compact && (
                 <button
@@ -1201,7 +1183,7 @@ function StudyRoomSection({
                 </button>
               )}
 
-              {!isDemo && (onOpenAvatarCustomize || onOpenGroupManage || onToggleRankingOptOut) && (
+              {(onOpenAvatarCustomize || (!isDemo && (onOpenGroupManage || onToggleRankingOptOut))) && (
                 <div className={`mt-1.5 space-y-1 border-t pt-1.5 ${isDark ? 'border-white/10' : 'border-slate-900/10'}`}>
                   <p className={`m-0 px-2.5 py-0.5 text-[10px] font-bold ${mutedTextClass}`}>
                     自習室設定
@@ -1219,7 +1201,7 @@ function StudyRoomSection({
                       <span>キャラクター設定</span>
                     </button>
                   )}
-                  {onOpenGroupManage && (
+                  {!isDemo && onOpenGroupManage && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1232,7 +1214,7 @@ function StudyRoomSection({
                       <span>メンバー・友達招待</span>
                     </button>
                   )}
-                  {onToggleRankingOptOut && (
+                  {!isDemo && onToggleRankingOptOut && (
                     <button
                       type="button"
                       disabled={togglingRankingOptOut}
@@ -1364,7 +1346,11 @@ function StudyRoomSection({
               <button
                 type="button"
                 onClick={exitFirstPerson}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900/80 dark:bg-white/18 text-white text-[11px] font-bold hover:opacity-90 active:scale-95 transition-all cursor-pointer whitespace-nowrap"
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold active:scale-95 transition-all cursor-pointer whitespace-nowrap ${
+                  isDark
+                    ? 'bg-white/18 text-white hover:bg-white/28'
+                    : 'bg-slate-900/85 text-white hover:bg-slate-900'
+                }`}
               >
                 <X size={12} />
                 <span>俯瞰に戻る</span>

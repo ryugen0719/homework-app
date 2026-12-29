@@ -20,6 +20,7 @@ interface AvatarCustomizeModalProps {
   initialConfig?: VoxelAvatarConfig;
   onClose: () => void;
   onSaved: (nextConfig?: VoxelAvatarConfig, message?: string) => void;
+  onSaveCustom?: (nextConfig: VoxelAvatarConfig | null) => Promise<void> | void;
 }
 
 export default function AvatarCustomizeModal({
@@ -27,12 +28,22 @@ export default function AvatarCustomizeModal({
   initialConfig,
   onClose,
   onSaved,
+  onSaveCustom,
 }: AvatarCustomizeModalProps) {
   const [avatarDraft, setAvatarDraft] = useState<VoxelAvatarConfig>(() =>
     resolveAvatarConfig(initialConfig, true, 0)
   );
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+
+  const [prevOpen, setPrevOpen] = useState(open);
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    if (open) {
+      setAvatarDraft(resolveAvatarConfig(initialConfig, true, 0));
+      setError('');
+    }
+  }
 
   useModalBackgroundLock(open);
 
@@ -42,6 +53,13 @@ export default function AvatarCustomizeModal({
     setSaving(true);
     setError('');
     try {
+      if (onSaveCustom) {
+        await onSaveCustom(avatarDraft);
+        playAppSound('heart');
+        onSaved(avatarDraft, 'キャラクターを更新しました');
+        onClose();
+        return;
+      }
       const res = await fetch('/api/students', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -66,6 +84,14 @@ export default function AvatarCustomizeModal({
     setSaving(true);
     setError('');
     try {
+      if (onSaveCustom) {
+        await onSaveCustom(null);
+        playAppSound('unclasp');
+        setAvatarDraft(resolveAvatarConfig(undefined, true, 0));
+        onSaved(undefined, 'キャラクターを初期設定に戻しました');
+        onClose();
+        return;
+      }
       const res = await fetch('/api/students', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -92,40 +118,47 @@ export default function AvatarCustomizeModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="avatar-customize-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-3 backdrop-blur-sm sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[440px] max-h-[88vh] overflow-y-auto rounded-[24px] border border-line bg-card-elevated shadow-2xl"
+        className="flex w-full max-w-[440px] max-h-[88dvh] flex-col overflow-hidden rounded-[26px] bg-card-elevated shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-line/70 bg-card-elevated/95 px-5 py-3.5 backdrop-blur-sm">
-          <div className="flex items-center gap-2">
-            <span className="grid size-8 place-items-center rounded-xl bg-primary-soft text-primary">
-              <Shirt size={16} />
-            </span>
-            <h2 id="avatar-customize-title" className="m-0 text-sm font-extrabold text-ink sm:text-base">
-              キャラクター設定
-            </h2>
+        {/* 固定ヘッダー＋上部ピン留めキャラクタープレビュー */}
+        <div className="shrink-0 bg-card-elevated pb-3 shadow-[0_8px_18px_-16px_rgba(15,23,42,0.28)] relative z-10">
+          <div className="flex items-center justify-between gap-2 px-5 pt-4 pb-2">
+            <div className="flex items-center gap-2">
+              <span className="grid size-8 place-items-center rounded-xl bg-primary-soft text-primary">
+                <Shirt size={16} />
+              </span>
+              <h2 id="avatar-customize-title" className="m-0 text-sm font-extrabold text-ink sm:text-base">
+                キャラクター設定
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="閉じる"
+              className="grid size-8 place-items-center rounded-full bg-card-subtle text-ink transition hover:bg-line/60 cursor-pointer"
+            >
+              <X size={15} />
+            </button>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="閉じる"
-            className="grid size-8 place-items-center rounded-full bg-card-subtle text-ink transition hover:bg-line/60 cursor-pointer"
-          >
-            <X size={15} />
-          </button>
-        </div>
 
-        <div className="space-y-4 px-5 pb-5 pt-4">
-          <div className="flex flex-col items-center justify-center rounded-2xl border border-line/70 bg-card-subtle/45 py-4">
-            <VoxelAvatarPreview config={avatarDraft} size={112} />
-            <p className="m-0 mt-2 text-[11px] font-medium text-muted">
-              3D自習室に表示される自分のアバター
+          <div
+            data-testid="avatar-preview-pinned"
+            className="mx-5 flex flex-col items-center justify-center rounded-2xl bg-card-subtle/75 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]"
+          >
+            <VoxelAvatarPreview config={avatarDraft} size={116} />
+            <p className="m-0 mt-1.5 text-[11px] font-medium text-muted">
+              3D自習室に表示されるアバター
             </p>
           </div>
+        </div>
 
+        {/* スクロール可能な編集オプション */}
+        <div className="flex-1 min-h-0 overflow-y-auto px-5 pb-4 pt-3 space-y-4">
           {/* 髪型 */}
           <div>
             <p className="m-0 mb-1.5 text-[11px] font-bold text-muted">髪型</p>
@@ -135,10 +168,10 @@ export default function AvatarCustomizeModal({
                   key={opt.value}
                   type="button"
                   onClick={() => setAvatarDraft((prev) => ({ ...prev, hairStyle: opt.value }))}
-                  className={`truncate rounded-xl border px-1 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                  className={`truncate rounded-xl px-1 py-2 text-[11px] font-bold transition cursor-pointer ${
                     avatarDraft.hairStyle === opt.value
-                      ? 'border-primary bg-primary-fill text-white shadow-subtle'
-                      : 'border-line bg-card text-ink hover:border-primary/40'
+                      ? 'bg-primary-fill text-white shadow-subtle'
+                      : 'bg-card-subtle text-ink hover:bg-line/45'
                   }`}
                 >
                   {opt.label}
@@ -159,8 +192,8 @@ export default function AvatarCustomizeModal({
                     type="button"
                     aria-label={`髪の色: ${c.label}`}
                     onClick={() => setAvatarDraft((prev) => ({ ...prev, hairColor: c.hex }))}
-                    className={`grid size-8 place-items-center rounded-full border-2 transition-transform cursor-pointer ${
-                      active ? 'scale-110 border-primary ring-2 ring-primary/25' : 'border-white shadow-sm hover:scale-105'
+                    className={`grid size-8 place-items-center rounded-full transition-transform cursor-pointer ${
+                      active ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-card-elevated' : 'shadow-sm hover:scale-105'
                     }`}
                     style={{ backgroundColor: c.hex }}
                   >
@@ -180,10 +213,10 @@ export default function AvatarCustomizeModal({
                   key={opt.value}
                   type="button"
                   onClick={() => setAvatarDraft((prev) => ({ ...prev, outfitStyle: opt.value }))}
-                  className={`truncate rounded-xl border px-1 py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                  className={`truncate rounded-xl px-1 py-2 text-[11px] font-bold transition cursor-pointer ${
                     avatarDraft.outfitStyle === opt.value
-                      ? 'border-primary bg-primary-fill text-white shadow-subtle'
-                      : 'border-line bg-card text-ink hover:border-primary/40'
+                      ? 'bg-primary-fill text-white shadow-subtle'
+                      : 'bg-card-subtle text-ink hover:bg-line/45'
                   }`}
                 >
                   {opt.label}
@@ -204,8 +237,8 @@ export default function AvatarCustomizeModal({
                     type="button"
                     aria-label={`服の色: ${c.label}`}
                     onClick={() => setAvatarDraft((prev) => ({ ...prev, outfitColor: c.hex }))}
-                    className={`grid size-8 place-items-center rounded-full border-2 transition-transform cursor-pointer ${
-                      active ? 'scale-110 border-ink ring-2 ring-primary/25' : 'border-white shadow-sm hover:scale-105'
+                    className={`grid size-8 place-items-center rounded-full transition-transform cursor-pointer ${
+                      active ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-card-elevated' : 'shadow-sm hover:scale-105'
                     }`}
                     style={{ backgroundColor: c.hex }}
                   >
@@ -229,8 +262,8 @@ export default function AvatarCustomizeModal({
                       type="button"
                       aria-label={`肌の色: ${t.label}`}
                       onClick={() => setAvatarDraft((prev) => ({ ...prev, skinTone: t.value }))}
-                      className={`grid size-8 place-items-center rounded-full border-2 transition-transform cursor-pointer ${
-                        active ? 'scale-110 border-primary ring-2 ring-primary/25' : 'border-line hover:scale-105'
+                      className={`grid size-8 place-items-center rounded-full transition-transform cursor-pointer ${
+                        active ? 'scale-110 ring-2 ring-primary ring-offset-2 ring-offset-card-elevated' : 'shadow-sm hover:scale-105'
                       }`}
                       style={{ backgroundColor: t.hex }}
                     >
@@ -248,10 +281,10 @@ export default function AvatarCustomizeModal({
                 role="switch"
                 aria-checked={avatarDraft.glasses}
                 onClick={() => setAvatarDraft((prev) => ({ ...prev, glasses: !prev.glasses }))}
-                className={`rounded-full border px-3.5 py-1.5 text-xs font-bold transition cursor-pointer ${
+                className={`rounded-full px-4 py-1.5 text-xs font-bold transition cursor-pointer ${
                   avatarDraft.glasses
-                    ? 'border-primary bg-primary-fill text-white'
-                    : 'border-line bg-card text-muted hover:text-ink'
+                    ? 'bg-primary-fill text-white'
+                    : 'bg-card-subtle text-muted hover:text-ink'
                 }`}
               >
                 {avatarDraft.glasses ? 'あり' : 'なし'}
@@ -260,41 +293,43 @@ export default function AvatarCustomizeModal({
           </div>
 
           {error && (
-            <p className="m-0 rounded-xl border border-error/30 bg-error-soft px-3 py-2 text-xs font-semibold text-error-ink">
+            <p className="m-0 rounded-xl bg-error-soft px-3 py-2 text-xs font-semibold text-error-ink">
               {error}
             </p>
           )}
+        </div>
 
-          <div className="flex items-center justify-between gap-2 border-t border-line/60 pt-3">
+        {/* 固定フッター */}
+        <div className="shrink-0 flex items-center justify-between gap-2 bg-card-elevated px-4 sm:px-5 py-3.5 shadow-[0_-8px_20px_-16px_rgba(15,23,42,0.2)]">
+          <button
+            type="button"
+            onClick={() => void handleReset()}
+            disabled={saving}
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-2 text-xs font-semibold text-muted transition hover:bg-card-subtle hover:text-ink disabled:opacity-50 cursor-pointer"
+          >
+            <RotateCcw size={13} className="shrink-0" />
+            <span className="sm:hidden">初期化</span>
+            <span className="hidden sm:inline">初期設定に戻す</span>
+          </button>
+
+          <div className="flex shrink-0 items-center gap-2">
             <button
               type="button"
-              onClick={() => void handleReset()}
+              onClick={onClose}
               disabled={saving}
-              className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-xs font-semibold text-muted transition hover:bg-card-subtle hover:text-ink disabled:opacity-50 cursor-pointer"
+              className="whitespace-nowrap rounded-full bg-card-subtle px-3.5 sm:px-4 py-2 text-xs font-bold text-muted transition hover:text-ink cursor-pointer"
             >
-              <RotateCcw size={13} />
-              初期設定に戻す
+              キャンセル
             </button>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onClose}
-                disabled={saving}
-                className="rounded-full border border-line px-4 py-2 text-xs font-bold text-muted transition hover:text-ink cursor-pointer"
-              >
-                キャンセル
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleSave()}
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-full bg-primary-fill px-5 py-2 text-xs font-bold text-white shadow-subtle transition hover:bg-primary-hover active:scale-95 disabled:opacity-50 cursor-pointer"
-              >
-                {saving ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}
-                <span>保存する</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => void handleSave()}
+              disabled={saving}
+              className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary-fill px-4 sm:px-5 py-2 text-xs font-bold text-white shadow-subtle transition hover:bg-primary-hover active:scale-95 disabled:opacity-50 cursor-pointer"
+            >
+              {saving ? <LoaderCircle size={14} className="animate-spin shrink-0" /> : <Check size={14} className="shrink-0" />}
+              <span>保存する</span>
+            </button>
           </div>
         </div>
       </div>
