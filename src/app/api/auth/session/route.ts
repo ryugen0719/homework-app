@@ -10,11 +10,14 @@ import {
   buildClearSessionCookie,
   buildSessionCookie,
   createSessionToken,
+  getStudentSessionVersion,
+  isSessionVersionValid,
   readSavedAccountsFromRequest,
   readSessionFromRequest,
   removeSavedAccount,
   upsertSavedAccount,
   verifyFirebaseIdToken,
+  verifySameOrigin,
 } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import {
@@ -72,55 +75,75 @@ async function tryJoinByInviteCode(
 
   const targetDoc = groupQuery.docs[0];
   const targetId = targetDoc.id;
-  const targetData = targetDoc.data() || {};
 
   if (params.currentGroupId === targetId) {
     return { status: 'skipped' };
   }
 
-  const expiresAt = typeof targetData.inviteExpiresAt === 'string' ? Date.parse(targetData.inviteExpiresAt) : NaN;
-  if (!Number.isNaN(expiresAt) && Date.now() > expiresAt) {
-    return { status: 'skipped' };
-  }
-
-  const targetMembersSnap = await targetDoc.ref.collection('members').get();
-  const activeTargetCount = targetMembersSnap.docs.filter((d) => d.data()?.status !== 'suspended').length;
-  if (activeTargetCount >= MAX_MEMBERS_PER_GROUP) {
-    return { status: 'skipped' };
-  }
-
-  if (params.currentGroupId && params.autoOnlyIfSolo) {
-    const currentMembersSnap = await db
-      .collection('groups')
-      .doc(params.currentGroupId)
-      .collection('members')
-      .get();
-    const activeCurrentCount = currentMembersSnap.docs.filter((d) => d.data()?.status !== 'suspended').length;
-    if (activeCurrentCount > 1) {
-      return { status: 'needs_confirm' };
-    }
-  }
-
   const now = new Date().toISOString();
-  if (params.currentGroupId) {
-    await removeMemberFromGroup(db, params.currentGroupId, params.studentId);
-  }
+  const txResult = await db.runTransaction(async (tx) => {
+    const targetGroupSnap = await tx.get(targetDoc.ref);
+    if (!targetGroupSnap.exists) {
+      return { status: 'skipped' as const };
+    }
+    const targetData = targetGroupSnap.data() || {};
+    if (targetData.inviteCode !== params.inviteCode) {
+      return { status: 'skipped' as const };
+    }
 
-  await targetDoc.ref.collection('members').doc(params.studentId).set({
-    studentId: params.studentId,
-    role: 'member',
-    displayName: params.displayName,
-    color: params.color,
-    icon: params.icon,
-    ...(params.avatarUrl ? { avatarUrl: params.avatarUrl } : {}),
-    status: 'active',
-    joinedAt: now,
+    const expiresAt =
+      typeof targetData.inviteExpiresAt === 'string' ? Date.parse(targetData.inviteExpiresAt) : NaN;
+    if (!Number.isNaN(expiresAt) && Date.now() > expiresAt) {
+      return { status: 'skipped' as const };
+    }
+
+    const targetMembersSnap = await tx.get(targetDoc.ref.collection('members'));
+    const activeTargetCount = targetMembersSnap.docs.filter(
+      (d) => d.data()?.status !== 'suspended' && d.id !== params.studentId
+    ).length;
+    if (activeTargetCount >= MAX_MEMBERS_PER_GROUP) {
+      return { status: 'skipped' as const };
+    }
+
+    if (params.currentGroupId && params.autoOnlyIfSolo) {
+      const currentMembersSnap = await tx.get(
+        db.collection('groups').doc(params.currentGroupId).collection('members')
+      );
+      const activeCurrentCount = currentMembersSnap.docs.filter(
+        (d) => d.data()?.status !== 'suspended'
+      ).length;
+      if (activeCurrentCount > 1) {
+        return { status: 'needs_confirm' as const };
+      }
+    }
+
+    tx.set(targetDoc.ref.collection('members').doc(params.studentId), {
+      studentId: params.studentId,
+      role: 'member',
+      displayName: params.displayName,
+      color: params.color,
+      icon: params.icon,
+      ...(params.avatarUrl ? { avatarUrl: params.avatarUrl } : {}),
+      status: 'active',
+      joinedAt: now,
+    });
+
+    tx.set(
+      db.collection('students').doc(params.studentId),
+      { groupId: targetId, updatedAt: now },
+      { merge: true }
+    );
+
+    return { status: 'joined' as const, groupId: targetId };
   });
 
-  await db.collection('students').doc(params.studentId).set(
-    { groupId: targetId, updatedAt: now },
-    { merge: true }
-  );
+  if (txResult.status !== 'joined') {
+    return txResult;
+  }
+
+  if (params.currentGroupId && params.currentGroupId !== targetId) {
+    await removeMemberFromGroup(db, params.currentGroupId, params.studentId);
+  }
 
   invalidateUserGroupCache(params.studentId);
   invalidateAuthCache(params.studentId);
@@ -139,7 +162,7 @@ export async function GET(request: Request) {
     if (savedEntries.length > 0) {
       try {
         const db = database();
-        const accounts = await hydrateSavedAccounts(db, savedEntries, null);
+        const accounts = await hydrateSavedAccounts(db, savedEntries, null, { maskSensitive: true });
         return jsonWithCookies({ authenticated: false, accounts }, 200);
       } catch (error) {
         if (isFirestoreQuotaError(error)) return quotaExceededResponse();
@@ -151,6 +174,21 @@ export async function GET(request: Request) {
   try {
     const db = database();
     const session = readSessionFromRequest(request);
+    const studentSnap = await db.collection('students').doc(auth.studentId).get();
+    if (
+      !studentSnap.exists ||
+      studentSnap.data()?.status === 'suspended' ||
+      (session && !isSessionVersionValid(session, studentSnap.data()))
+    ) {
+      invalidateAuthCache(auth.uid);
+      const cleaned = removeSavedAccount(savedEntries, auth.studentId);
+      const accounts = await hydrateSavedAccounts(db, cleaned, null, { maskSensitive: true });
+      return jsonWithCookies({ authenticated: false, accounts }, 200, [
+        buildClearSessionCookie(),
+        buildAccountsVaultCookie(cleaned),
+      ]);
+    }
+
     const payload = await buildAuthenticatedSessionPayload(db, {
       uid: auth.uid,
       accountId: auth.studentId,
@@ -158,6 +196,7 @@ export async function GET(request: Request) {
       provider: session?.provider || 'unknown',
       groupId: auth.groupId,
       savedEntries,
+      prefetchedStudentSnap: studentSnap,
     });
     return jsonWithCookies(payload, 200);
   } catch (error) {
@@ -167,6 +206,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return jsonWithCookies({ error: '不正な送信元からのリクエストです' }, 403);
+  }
+
   let body: { idToken?: unknown; inviteCode?: unknown };
   try {
     body = (await request.json()) as { idToken?: unknown; inviteCode?: unknown };
@@ -188,7 +231,7 @@ export async function POST(request: Request) {
     return jsonWithCookies({ error: '認証を確認できませんでした。もう一度お試しください' }, 401);
   }
 
-  if (verified.provider === 'password' && !verified.emailVerified) {
+  if (!verified.emailVerified) {
     return jsonWithCookies(
       {
         error: '確認メールのリンクをクリックしてからログインしてください',
@@ -207,6 +250,7 @@ export async function POST(request: Request) {
     let accountId = verified.uid;
     let groupId = '';
     let joinResult: 'joined' | 'needs_confirm' | 'skipped' | undefined;
+    let sessionVersion = 0;
 
     if (authUserSnap.exists) {
       const authData = authUserSnap.data() || {};
@@ -223,6 +267,7 @@ export async function POST(request: Request) {
       if (sData.status === 'suspended') {
         return jsonWithCookies({ error: 'このアカウントは利用停止中です' }, 403);
       }
+      sessionVersion = getStudentSessionVersion(sData);
 
       groupId = await resolveUserGroupId(db, accountId);
 
@@ -258,32 +303,55 @@ export async function POST(request: Request) {
       const colorIndex = verified.uid.charCodeAt(0) % DEFAULT_STUDENT_COLORS.length;
       const color = DEFAULT_STUDENT_COLORS[colorIndex];
       const icon = DEFAULT_STUDENT_ICONS[0];
+      const studentRef = db.collection('students').doc(accountId);
 
-      await authUserRef.set({
-        uid: verified.uid,
-        accountId,
-        email: verified.email,
-        provider: verified.provider,
-        createdAt: now,
-        lastLoginAt: now,
+      const created = await db.runTransaction(async (tx) => {
+        const existingAuth = await tx.get(authUserRef);
+        if (existingAuth.exists) {
+          const existingData = existingAuth.data() || {};
+          const existingAccountId =
+            typeof existingData.accountId === 'string' && existingData.accountId
+              ? existingData.accountId
+              : verified.uid;
+          const existingStudentSnap = await tx.get(db.collection('students').doc(existingAccountId));
+          return {
+            alreadyExisted: true as const,
+            accountId: existingAccountId,
+            sv: existingStudentSnap.exists ? getStudentSessionVersion(existingStudentSnap.data()) : 0,
+          };
+        }
+
+        tx.set(authUserRef, {
+          uid: verified.uid,
+          accountId,
+          email: verified.email,
+          provider: verified.provider,
+          createdAt: now,
+          lastLoginAt: now,
+        });
+
+        tx.set(studentRef, {
+          id: accountId,
+          authUid: verified.uid,
+          email: verified.email,
+          name: initialName,
+          displayName: initialName,
+          color,
+          icon,
+          avatarUrl: '',
+          status: 'active',
+          rankingOptOut: false,
+          schoolLevel: 'high_school',
+          onboardingCompleted: false,
+          createdAt: now,
+          updatedAt: now,
+        });
+
+        return { alreadyExisted: false as const, accountId, sv: 0 };
       });
 
-      await db.collection('students').doc(accountId).set({
-        id: accountId,
-        authUid: verified.uid,
-        email: verified.email,
-        name: initialName,
-        displayName: initialName,
-        color,
-        icon,
-        avatarUrl: '',
-        status: 'active',
-        rankingOptOut: false,
-        schoolLevel: 'high_school',
-        onboardingCompleted: false,
-        createdAt: now,
-        updatedAt: now,
-      });
+      accountId = created.accountId;
+      sessionVersion = created.sv;
 
       if (inviteCode) {
         const joined = await tryJoinByInviteCode(db, {
@@ -295,20 +363,22 @@ export async function POST(request: Request) {
           avatarUrl: '',
           autoOnlyIfSolo: false,
         });
+        joinResult = joined.status;
         if (joined.status === 'joined') {
           groupId = joined.groupId;
-          joinResult = 'joined';
         }
       }
 
       if (!groupId) {
-        groupId = await createPersonalGroup(db, {
-          studentId: accountId,
-          displayName: initialName,
-          color,
-          icon,
-          avatarUrl: '',
-        });
+        groupId = created.alreadyExisted
+          ? await resolveUserGroupId(db, accountId)
+          : await createPersonalGroup(db, {
+              studentId: accountId,
+              displayName: initialName,
+              color,
+              icon,
+              avatarUrl: '',
+            });
       }
     }
 
@@ -318,6 +388,7 @@ export async function POST(request: Request) {
       accountId,
       email: verified.email,
       provider: verified.provider,
+      sv: sessionVersion,
     });
     const existingSaved = readSavedAccountsFromRequest(request);
     const nextSaved = upsertSavedAccount(existingSaved, {
@@ -325,6 +396,7 @@ export async function POST(request: Request) {
       accountId,
       email: verified.email,
       provider: verified.provider,
+      sv: sessionVersion,
     });
     const payload = await buildAuthenticatedSessionPayload(db, {
       uid: verified.uid,
@@ -352,6 +424,10 @@ export async function POST(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return jsonWithCookies({ error: '不正な送信元からのリクエストです' }, 403);
+  }
+
   const session = readSessionFromRequest(request);
   const clearAll = new URL(request.url).searchParams.get('all') === '1';
   if (session) {
@@ -375,7 +451,7 @@ export async function DELETE(request: Request) {
   if (nextSaved.length > 0) {
     try {
       const db = database();
-      accounts = await hydrateSavedAccounts(db, nextSaved, null);
+      accounts = await hydrateSavedAccounts(db, nextSaved, null, { maskSensitive: true });
     } catch {
       accounts = [];
     }

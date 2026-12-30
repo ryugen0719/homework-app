@@ -1,12 +1,15 @@
+import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import {
   buildAccountsVaultCookie,
   buildSessionCookie,
   createSessionToken,
+  getStudentSessionVersion,
   readSavedAccountsFromRequest,
   readSessionFromRequest,
   removeSavedAccount,
   upsertSavedAccount,
+  verifySameOrigin,
 } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import {
@@ -30,6 +33,14 @@ import {
 import { checkRateLimit } from '../../../../lib/login-rate-limit';
 
 const MAX_RECOVERY_ATTEMPTS = 5;
+const MAX_LEGACY_PASSWORD_ATTEMPTS = 5;
+const LEGACY_LOCK_DURATION_MS = 15 * 60 * 1000;
+
+function timingSafeStringEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+}
 
 function normalizeRecoveryCode(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -46,6 +57,13 @@ export async function GET(request: Request) {
   const { auth, quotaResponse } = await authenticateOrQuota(request);
   if (quotaResponse) return quotaResponse;
   if (!auth) return respond({ error: '認証が必要です' }, 401);
+
+  if (process.env.DISABLE_LEGACY_ACCOUNT_LIST === 'true') {
+    return respond(
+      { error: '旧アカウント一覧の取得は無効化されています', accounts: [] },
+      403
+    );
+  }
 
   try {
     const db = database();
@@ -87,6 +105,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return respond({ error: '不正な送信元からのリクエストです' }, 403);
+  }
+
   const rl = checkRateLimit(request, 'migrate-legacy', 15, 15 * 60 * 1000);
   if (!rl.allowed) {
     return respond(
@@ -133,21 +155,18 @@ export async function POST(request: Request) {
 
   try {
     const db = database();
-    let matchedDoc: FirebaseFirestore.QueryDocumentSnapshot | FirebaseFirestore.DocumentSnapshot | undefined;
+    let targetLegacyId = '';
 
     if (legacyStudentId) {
-      const snap = await db.collection('students').doc(legacyStudentId).get();
-      if (snap.exists && snap.id !== auth.studentId) {
-        const data = snap.data() || {};
-        if (!data.authUid && data.status !== 'suspended') {
-          matchedDoc = snap;
-        }
+      if (legacyStudentId.includes('/') || legacyStudentId === auth.studentId) {
+        return respond({ error: '一致する旧アカウントが見つからないか、すでに引き継ぎ済みです' }, 404);
       }
+      targetLegacyId = legacyStudentId;
     } else {
       const targetLower = legacyName.toLowerCase();
       const studentsSnap = await db.collection('students').get();
 
-      matchedDoc = studentsSnap.docs.find((doc) => {
+      const matchedDoc = studentsSnap.docs.find((doc) => {
         if (doc.id === auth.studentId) return false;
         const data = doc.data() || {};
         if (data.authUid) return false; // Already linked to a Firebase account
@@ -156,84 +175,185 @@ export async function POST(request: Request) {
         const displayName = typeof data.displayName === 'string' ? data.displayName.trim().toLowerCase() : '';
         return name === targetLower || displayName === targetLower;
       });
+      if (matchedDoc) {
+        targetLegacyId = matchedDoc.id;
+      }
     }
 
-    if (!matchedDoc) {
+    if (!targetLegacyId) {
       return respond({ error: '一致する旧アカウントが見つからないか、すでに引き継ぎ済みです' }, 404);
     }
 
-    const legacyData = matchedDoc.data() || {};
-    const recoveryRef = db.collection('legacyRecoveryCodes').doc(matchedDoc.id);
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const legacyRef = db.collection('students').doc(targetLegacyId);
+    const recoveryRef = db.collection('legacyRecoveryCodes').doc(targetLegacyId);
+    const authUserRef = db.collection('authUsers').doc(auth.uid);
 
-    if (normalizedRecoveryCode) {
-      const codeSnap = await recoveryRef.get();
-      if (!codeSnap.exists) {
-        return respond({ error: '引き継ぎコードが正しくないか、有効期限が切れています' }, 401);
+    const txOutcome = await db.runTransaction(async (tx) => {
+      const legacySnap = await tx.get(legacyRef);
+      const codeSnap = normalizedRecoveryCode ? await tx.get(recoveryRef) : null;
+
+      if (!legacySnap.exists || legacySnap.id === auth.studentId) {
+        return {
+          ok: false as const,
+          status: 404,
+          error: '一致する旧アカウントが見つからないか、すでに引き継ぎ済みです',
+        };
       }
-      const codeData = codeSnap.data() || {};
-      const expiresAt = typeof codeData.expiresAt === 'string' ? codeData.expiresAt : '';
-      const expired = !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || Date.now() > Date.parse(expiresAt);
-      const prevAttempts = Number(codeData.failedAttempts) || 0;
 
-      if (codeData.usedAt || expired || prevAttempts >= MAX_RECOVERY_ATTEMPTS) {
-        await recoveryRef.delete().catch(() => undefined);
-        return respond({ error: '引き継ぎコードが正しくないか、有効期限が切れています' }, 401);
+      const legacyData = legacySnap.data() || {};
+      if (legacyData.authUid || legacyData.status === 'suspended') {
+        return {
+          ok: false as const,
+          status: 404,
+          error: '一致する旧アカウントが見つからないか、すでに引き継ぎ済みです',
+        };
       }
 
-      const codeOk =
-        typeof codeData.codeHash === 'string' &&
-        typeof codeData.codeSalt === 'string' &&
-        verifyPassword(normalizedRecoveryCode, codeData.codeHash, codeData.codeSalt);
-
-      if (!codeOk) {
-        const nextAttempts = prevAttempts + 1;
-        if (nextAttempts >= MAX_RECOVERY_ATTEMPTS) {
-          await recoveryRef.delete().catch(() => undefined);
-        } else {
-          await recoveryRef.set({ failedAttempts: nextAttempts }, { merge: true }).catch(() => undefined);
+      if (normalizedRecoveryCode) {
+        if (!codeSnap?.exists) {
+          return {
+            ok: false as const,
+            status: 401,
+            error: '引き継ぎコードが正しくないか、有効期限が切れています',
+          };
         }
-        return respond({ error: '引き継ぎコードが正しくないか、有効期限が切れています' }, 401);
-      }
-    } else {
-      let passwordOk = false;
-      if (typeof legacyData.passwordHash === 'string' && typeof legacyData.passwordSalt === 'string') {
-        passwordOk = verifyPassword(legacyPassword, legacyData.passwordHash, legacyData.passwordSalt);
-      } else if (typeof legacyData.passwordPlain === 'string') {
-        passwordOk = legacyPassword === legacyData.passwordPlain;
+        const codeData = codeSnap.data() || {};
+        const expiresAt = typeof codeData.expiresAt === 'string' ? codeData.expiresAt : '';
+        const expired =
+          !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || nowMs > Date.parse(expiresAt);
+        const prevAttempts = Number(codeData.failedAttempts) || 0;
+
+        if (codeData.usedAt || expired || prevAttempts >= MAX_RECOVERY_ATTEMPTS) {
+          tx.delete(recoveryRef);
+          return {
+            ok: false as const,
+            status: 401,
+            error: '引き継ぎコードが正しくないか、有効期限が切れています',
+          };
+        }
+
+        const codeOk =
+          typeof codeData.codeHash === 'string' &&
+          typeof codeData.codeSalt === 'string' &&
+          verifyPassword(normalizedRecoveryCode, codeData.codeHash, codeData.codeSalt);
+
+        if (!codeOk) {
+          const nextAttempts = prevAttempts + 1;
+          if (nextAttempts >= MAX_RECOVERY_ATTEMPTS) {
+            tx.delete(recoveryRef);
+          } else {
+            tx.set(recoveryRef, { failedAttempts: nextAttempts }, { merge: true });
+          }
+          return {
+            ok: false as const,
+            status: 401,
+            error: '引き継ぎコードが正しくないか、有効期限が切れています',
+          };
+        }
       } else {
-        passwordOk = legacyPassword === '1234';
+        const lockedUntilIso =
+          typeof legacyData.legacyLockedUntil === 'string' ? legacyData.legacyLockedUntil : null;
+        if (lockedUntilIso && nowMs < Date.parse(lockedUntilIso)) {
+          return {
+            ok: false as const,
+            status: 429,
+            error: '連続して失敗したため一時的にロックされています。15分ほど待ってからお試しください。',
+          };
+        }
+
+        let passwordOk = false;
+        if (
+          typeof legacyData.passwordHash === 'string' &&
+          typeof legacyData.passwordSalt === 'string' &&
+          legacyData.passwordHash &&
+          legacyData.passwordSalt
+        ) {
+          passwordOk = verifyPassword(legacyPassword, legacyData.passwordHash, legacyData.passwordSalt);
+        } else if (typeof legacyData.passwordPlain === 'string' && legacyData.passwordPlain.length > 0) {
+          passwordOk = timingSafeStringEqual(legacyPassword, legacyData.passwordPlain);
+        } else {
+          passwordOk = false;
+        }
+
+        if (!passwordOk) {
+          const nextAttempts = (Number(legacyData.legacyFailedAttempts) || 0) + 1;
+          if (nextAttempts >= MAX_LEGACY_PASSWORD_ATTEMPTS) {
+            tx.set(
+              legacyRef,
+              {
+                legacyFailedAttempts: 0,
+                legacyLockedUntil: new Date(nowMs + LEGACY_LOCK_DURATION_MS).toISOString(),
+                updatedAt: now,
+              },
+              { merge: true }
+            );
+            return {
+              ok: false as const,
+              status: 429,
+              error: '連続して5回失敗したため、安全のため15分間ロックしました。',
+            };
+          }
+          tx.set(
+            legacyRef,
+            {
+              legacyFailedAttempts: nextAttempts,
+              updatedAt: now,
+            },
+            { merge: true }
+          );
+          return {
+            ok: false as const,
+            status: 401,
+            error: 'パスワードが正しくありません',
+          };
+        }
       }
 
-      if (!passwordOk) {
-        return respond({ error: 'パスワードが正しくありません' }, 401);
-      }
+      tx.set(
+        authUserRef,
+        {
+          accountId: targetLegacyId,
+          linkedLegacyStudentId: targetLegacyId,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+
+      tx.set(
+        legacyRef,
+        {
+          authUid: auth.uid,
+          email: auth.email,
+          onboardingCompleted: true,
+          legacyFailedAttempts: 0,
+          legacyLockedUntil: null,
+          updatedAt: now,
+        },
+        { merge: true }
+      );
+
+      tx.delete(recoveryRef);
+
+      return {
+        ok: true as const,
+        legacyId: targetLegacyId,
+        displayName:
+          (typeof legacyData.displayName === 'string' && legacyData.displayName) ||
+          (typeof legacyData.name === 'string' && legacyData.name) ||
+          'ユーザー',
+        sv: getStudentSessionVersion(legacyData),
+      };
+    });
+
+    if (!txOutcome.ok) {
+      return respond({ error: txOutcome.error }, txOutcome.status);
     }
 
-    const now = new Date().toISOString();
-    const legacyId = matchedDoc.id;
+    const legacyId = txOutcome.legacyId;
     const oldTempStudentId = auth.studentId;
     const oldTempGroupId = auth.groupId;
-
-    await db.collection('authUsers').doc(auth.uid).set(
-      {
-        accountId: legacyId,
-        linkedLegacyStudentId: legacyId,
-        updatedAt: now,
-      },
-      { merge: true }
-    );
-
-    await db.collection('students').doc(legacyId).set(
-      {
-        authUid: auth.uid,
-        email: auth.email,
-        onboardingCompleted: true,
-        updatedAt: now,
-      },
-      { merge: true }
-    );
-
-    await recoveryRef.delete().catch(() => undefined);
 
     const legacyGroupId = await resolveUserGroupId(db, legacyId);
 
@@ -278,16 +398,17 @@ export async function POST(request: Request) {
       await db.collection('students').doc(oldTempStudentId).delete().catch(() => undefined);
     }
 
-    // Count total restored days (including root days/ for default-student)
-    const legacyDaysSnap = await db.collection('students').doc(legacyId).collection('days').get();
-    const restoredDayIds = new Set<string>(
-      legacyDaysSnap.docs.filter((d) => validDate(d.id)).map((d) => d.id)
-    );
+    // Count total restored days via aggregation query (including root days/ for default-student)
+    const legacyDaysCountSnap = await db
+      .collection('students')
+      .doc(legacyId)
+      .collection('days')
+      .count()
+      .get();
+    let restoredDaysCount = legacyDaysCountSnap.data().count;
     if (legacyId === 'default-student') {
-      const rootDaysSnap = await db.collection('days').get();
-      for (const d of rootDaysSnap.docs) {
-        if (validDate(d.id)) restoredDayIds.add(d.id);
-      }
+      const rootDaysCountSnap = await db.collection('days').count().get();
+      restoredDaysCount = Math.max(restoredDaysCount, rootDaysCountSnap.data().count);
     }
 
     invalidateAuthCache(auth.uid);
@@ -306,6 +427,7 @@ export async function POST(request: Request) {
       accountId: legacyId,
       email: auth.email,
       provider,
+      sv: txOutcome.sv,
     });
     const existingSaved = readSavedAccountsFromRequest(request);
     const cleanedSaved =
@@ -317,6 +439,7 @@ export async function POST(request: Request) {
       accountId: legacyId,
       email: auth.email,
       provider,
+      sv: txOutcome.sv,
     });
 
     return respond(
@@ -324,8 +447,8 @@ export async function POST(request: Request) {
         ok: true,
         accountId: legacyId,
         groupId: legacyGroupId,
-        displayName: (legacyData.displayName as string) || (legacyData.name as string) || 'ユーザー',
-        restoredDaysCount: restoredDayIds.size,
+        displayName: txOutcome.displayName,
+        restoredDaysCount,
       },
       200,
       [buildSessionCookie(refreshedToken), buildAccountsVaultCookie(nextSaved)]

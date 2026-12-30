@@ -4,7 +4,8 @@ export const SESSION_COOKIE_NAME = 'hw_session';
 export const ACCOUNTS_COOKIE_NAME = 'hw_accounts';
 export const LEGACY_GATE_COOKIE_NAME = 'hw_gate';
 export const MAX_SAVED_ACCOUNTS = 5;
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+export const VAULT_MAX_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000; // 90 days absolute cap
 const SESSION_TTL_SEC = Math.floor(SESSION_TTL_MS / 1000);
 
 export type SessionPayload = {
@@ -14,7 +15,11 @@ export type SessionPayload = {
   provider: string;
   ver: 1;
   exp: number;
+  sv?: number;
+  maxExp?: number;
 };
+
+export type SessionInput = Omit<SessionPayload, 'ver' | 'exp'>;
 
 export type VerifiedFirebaseUser = {
   uid: string;
@@ -25,16 +30,106 @@ export type VerifiedFirebaseUser = {
   photoURL: string;
 };
 
+let warnedFallbackSessionSecret = false;
+
 function getSessionSecret(): string {
-  const secret =
-    process.env.SESSION_SECRET ||
-    process.env.GATE_SESSION_SECRET ||
-    process.env.TEACHER_TOKEN ||
-    process.env.FIREBASE_PRIVATE_KEY;
-  if (!secret) {
+  const dedicated = process.env.SESSION_SECRET || process.env.GATE_SESSION_SECRET;
+  if (dedicated) {
+    return dedicated;
+  }
+  const fallbackSource = process.env.TEACHER_TOKEN || process.env.FIREBASE_PRIVATE_KEY;
+  if (!fallbackSource) {
     throw new Error('Session secret is not configured');
   }
-  return secret;
+  if (!warnedFallbackSessionSecret) {
+    warnedFallbackSessionSecret = true;
+    console.warn(
+      '[auth-session] SESSION_SECRET is not set; using HMAC domain-separated fallback secret. Set SESSION_SECRET in environment variables.'
+    );
+  }
+  return crypto
+    .createHmac('sha256', fallbackSource)
+    .update('studynote-session-v1')
+    .digest('hex');
+}
+
+export function getStudentSessionVersion(
+  studentData: Record<string, unknown> | undefined | null
+): number {
+  const raw = studentData?.sessionVersion;
+  return typeof raw === 'number' && Number.isInteger(raw) && raw >= 0 ? raw : 0;
+}
+
+export function isSessionVersionValid(
+  session: Pick<SessionPayload, 'sv'>,
+  studentData: Record<string, unknown> | undefined | null
+): boolean {
+  const expected = getStudentSessionVersion(studentData);
+  const actual =
+    typeof session.sv === 'number' && Number.isInteger(session.sv) && session.sv >= 0
+      ? session.sv
+      : 0;
+  return actual === expected;
+}
+
+export function verifySameOrigin(request: Request): boolean {
+  const method = request.method.toUpperCase();
+  if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') {
+    return true;
+  }
+
+  const expectedOrigins = new Set<string>();
+  try {
+    expectedOrigins.add(new URL(request.url).origin);
+  } catch {
+    // ignore malformed request URL
+  }
+
+  const hostHeader = request.headers.get('x-forwarded-host') || request.headers.get('host');
+  if (hostHeader) {
+    const cleanHost = hostHeader.split(',')[0]?.trim();
+    if (cleanHost) {
+      const protoHeader = request.headers.get('x-forwarded-proto');
+      const proto = protoHeader
+        ? protoHeader.split(',')[0]?.trim()
+        : process.env.NODE_ENV === 'production'
+          ? 'https'
+          : 'http';
+      try {
+        expectedOrigins.add(new URL(`${proto}://${cleanHost}`).origin);
+      } catch {
+        // ignore invalid host/proto
+      }
+    }
+  }
+
+  const secFetchSite = request.headers.get('sec-fetch-site')?.trim().toLowerCase();
+  if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+    return false;
+  }
+
+  const origin = request.headers.get('origin')?.trim();
+  if (origin) {
+    if (origin === 'null') return false;
+    try {
+      const parsedOrigin = new URL(origin).origin;
+      return expectedOrigins.has(parsedOrigin);
+    } catch {
+      return false;
+    }
+  }
+
+  const referer = request.headers.get('referer')?.trim();
+  if (referer) {
+    try {
+      const parsedReferer = new URL(referer).origin;
+      return expectedOrigins.has(parsedReferer);
+    } catch {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 function signPayload(encodedPayload: string): string {
@@ -44,14 +139,27 @@ function signPayload(encodedPayload: string): string {
     .digest('base64url');
 }
 
-export function createSessionToken(payload: Omit<SessionPayload, 'ver' | 'exp'>): string {
+export function createSessionToken(payload: SessionInput): string {
+  const now = Date.now();
+  const maxExp =
+    typeof payload.maxExp === 'number' && Number.isFinite(payload.maxExp)
+      ? Math.min(payload.maxExp, now + VAULT_MAX_LIFETIME_MS)
+      : now + VAULT_MAX_LIFETIME_MS;
+  const exp = Math.min(now + SESSION_TTL_MS, maxExp);
+  const sv =
+    typeof payload.sv === 'number' && Number.isInteger(payload.sv) && payload.sv >= 0
+      ? payload.sv
+      : 0;
+
   const full: SessionPayload = {
     uid: payload.uid,
     accountId: payload.accountId,
     email: payload.email.trim().toLowerCase(),
     provider: payload.provider,
     ver: 1,
-    exp: Date.now() + SESSION_TTL_MS,
+    exp,
+    sv,
+    maxExp,
   };
   const encoded = Buffer.from(JSON.stringify(full), 'utf8').toString('base64url');
   const sig = signPayload(encoded);
@@ -87,7 +195,19 @@ export function verifySessionToken(
     ) {
       return { ok: false };
     }
-    if (Date.now() > parsed.exp) {
+    const now = Date.now();
+    if (now > parsed.exp) {
+      return { ok: false };
+    }
+    if (parsed.maxExp !== undefined) {
+      if (typeof parsed.maxExp !== 'number' || !Number.isFinite(parsed.maxExp) || now > parsed.maxExp) {
+        return { ok: false };
+      }
+    }
+    if (
+      parsed.sv !== undefined &&
+      (typeof parsed.sv !== 'number' || !Number.isInteger(parsed.sv) || parsed.sv < 0)
+    ) {
       return { ok: false };
     }
 
@@ -100,6 +220,8 @@ export function verifySessionToken(
         provider: parsed.provider,
         ver: 1,
         exp: parsed.exp,
+        ...(typeof parsed.sv === 'number' ? { sv: parsed.sv } : { sv: 0 }),
+        ...(typeof parsed.maxExp === 'number' ? { maxExp: parsed.maxExp } : {}),
       },
     };
   } catch {
@@ -169,15 +291,29 @@ function sanitizeVaultEntries(raw: unknown): SessionPayload[] {
       continue;
     }
     if (now > p.exp) continue;
+    if (p.maxExp !== undefined) {
+      if (typeof p.maxExp !== 'number' || !Number.isFinite(p.maxExp) || now > p.maxExp) {
+        continue;
+      }
+    }
+    if (p.sv !== undefined && (typeof p.sv !== 'number' || !Number.isInteger(p.sv) || p.sv < 0)) {
+      continue;
+    }
     if (seen.has(p.accountId)) continue;
     seen.add(p.accountId);
+    const effectiveMaxExp =
+      typeof p.maxExp === 'number'
+        ? Math.min(p.maxExp, now + VAULT_MAX_LIFETIME_MS)
+        : undefined;
     out.push({
       uid: p.uid,
       accountId: p.accountId,
       email: p.email.trim().toLowerCase(),
       provider: p.provider,
       ver: 1,
-      exp: p.exp,
+      exp: effectiveMaxExp !== undefined ? Math.min(p.exp, effectiveMaxExp) : p.exp,
+      sv: typeof p.sv === 'number' ? p.sv : 0,
+      ...(effectiveMaxExp !== undefined ? { maxExp: effectiveMaxExp } : {}),
     });
     if (out.length >= MAX_SAVED_ACCOUNTS) break;
   }
@@ -232,15 +368,28 @@ export function readSavedAccountsFromRequest(request: Request): SessionPayload[]
 
 export function upsertSavedAccount(
   existing: SessionPayload[],
-  next: Omit<SessionPayload, 'ver' | 'exp'>
+  next: SessionInput
 ): SessionPayload[] {
+  const now = Date.now();
+  const maxExp =
+    typeof next.maxExp === 'number' && Number.isFinite(next.maxExp)
+      ? Math.min(next.maxExp, now + VAULT_MAX_LIFETIME_MS)
+      : now + VAULT_MAX_LIFETIME_MS;
+  const exp = Math.min(now + SESSION_TTL_MS, maxExp);
+  const sv =
+    typeof next.sv === 'number' && Number.isInteger(next.sv) && next.sv >= 0
+      ? next.sv
+      : 0;
+
   const fresh: SessionPayload = {
     uid: next.uid,
     accountId: next.accountId,
     email: next.email.trim().toLowerCase(),
     provider: next.provider,
     ver: 1,
-    exp: Date.now() + SESSION_TTL_MS,
+    exp,
+    sv,
+    maxExp,
   };
   return sanitizeVaultEntries([
     fresh,

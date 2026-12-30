@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { FieldPath } from 'firebase-admin/firestore';
+import { isFirestoreQuotaError } from '../../../../../lib/firestore-quota';
 import {
   database,
   offsetDateJst,
@@ -225,7 +226,11 @@ export async function GET(request: Request) {
     const studentRef = db.collection('students').doc(studentId);
 
     const [syncsSnap, daysSnap, tombstonesSnap] = await Promise.all([
-      db.collection('studyquest_syncs').where('studyQuestUid', '==', uid).get(),
+      db
+        .collection('studyquest_syncs')
+        .where('studyQuestUid', '==', uid)
+        .where('studentId', '==', studentId)
+        .get(),
       studentRef
         .collection('days')
         .where(FieldPath.documentId(), '>=', startDate)
@@ -249,6 +254,7 @@ export async function GET(request: Request) {
 
     for (const doc of syncsSnap.docs) {
       const d = (doc.data() || {}) as Record<string, unknown>;
+      if (typeof d.studentId === 'string' && d.studentId !== studentId) continue;
       const sessionId = typeof d.sessionId === 'string' ? d.sessionId : '';
       const recordId = typeof d.recordId === 'string' ? d.recordId : '';
       const deletedAt = typeof d.deletedAt === 'string' ? d.deletedAt : undefined;
@@ -373,6 +379,17 @@ export async function GET(request: Request) {
         err.status
       );
     }
+    if (isFirestoreQuotaError(err)) {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        {
+          error: '現在アクセスが集中しています。少し待ってからお試しください。',
+          code: 'firestore_quota_exceeded',
+        },
+        503
+      );
+    }
     return corsJson(
       request,
       ALLOW_METHODS,
@@ -394,7 +411,7 @@ export async function POST(request: Request) {
   try {
     const auth = await authenticateLinkedStudent(request);
     if (!auth.ok) return auth.errorResponse;
-    const { db, uid, studentId, teacherId } = auth;
+    const { db, uid, studentId } = auth;
 
     let body: Record<string, unknown>;
     try {
@@ -465,7 +482,7 @@ export async function POST(request: Request) {
     const endedAt = sanitizeIsoTimestamp(body.endedAt);
     const clearLiveTimer = Boolean(body.clearLiveTimer);
 
-    const dedupRef = db.collection('studyquest_syncs').doc(`${uid}_${recordId}`);
+    const dedupRef = db.collection('studyquest_syncs').doc(`${uid}_${studentId}_${recordId}`);
     const studentRef = db.collection('students').doc(studentId);
     const dayRef = studentRef.collection('days').doc(date);
     const liveTimerRef = studentRef.collection('liveTimer').doc('current');
@@ -474,7 +491,7 @@ export async function POST(request: Request) {
       const dedupSnap = await tx.get(dedupRef);
       if (dedupSnap.exists) {
         const existing = (dedupSnap.data() || {}) as Record<string, unknown>;
-        if (!existing.deletedAt) {
+        if (!existing.deletedAt && (!existing.studentId || existing.studentId === studentId)) {
           if (clearLiveTimer) {
             tx.delete(liveTimerRef);
           }
@@ -595,6 +612,17 @@ export async function POST(request: Request) {
         err.status
       );
     }
+    if (isFirestoreQuotaError(err)) {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        {
+          error: '現在アクセスが集中しています。少し待ってからお試しください。',
+          code: 'firestore_quota_exceeded',
+        },
+        503
+      );
+    }
     return corsJson(
       request,
       ALLOW_METHODS,
@@ -616,7 +644,7 @@ export async function PATCH(request: Request) {
   try {
     const auth = await authenticateLinkedStudent(request);
     if (!auth.ok) return auth.errorResponse;
-    const { db, uid, studentId, teacherId } = auth;
+    const { db, uid, studentId } = auth;
 
     let body: Record<string, unknown>;
     try {
@@ -681,11 +709,24 @@ export async function PATCH(request: Request) {
       );
     }
 
-    const dedupRef = recordId
-      ? db.collection('studyquest_syncs').doc(`${uid}_${recordId}`)
+    const scopedDedupRef = recordId
+      ? db.collection('studyquest_syncs').doc(`${uid}_${studentId}_${recordId}`)
       : null;
-    const dedupSnap = dedupRef ? await dedupRef.get() : null;
-    const dedupData = dedupSnap?.exists ? (dedupSnap.data() || {}) as Record<string, unknown> : null;
+    const scopedDedupSnap = scopedDedupRef ? await scopedDedupRef.get() : null;
+    const dedupRef = scopedDedupRef;
+    let dedupData: Record<string, unknown> | null = scopedDedupSnap?.exists
+      ? ((scopedDedupSnap.data() || {}) as Record<string, unknown>)
+      : null;
+
+    if (recordId && !dedupData) {
+      const legacyDedupSnap = await db.collection('studyquest_syncs').doc(`${uid}_${recordId}`).get();
+      if (legacyDedupSnap.exists) {
+        const legacyData = (legacyDedupSnap.data() || {}) as Record<string, unknown>;
+        if (legacyData.studentId === studentId) {
+          dedupData = legacyData;
+        }
+      }
+    }
 
     const targetSessionId =
       bodySessionId ||
@@ -843,6 +884,17 @@ export async function PATCH(request: Request) {
         err.status
       );
     }
+    if (isFirestoreQuotaError(err)) {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        {
+          error: '現在アクセスが集中しています。少し待ってからお試しください。',
+          code: 'firestore_quota_exceeded',
+        },
+        503
+      );
+    }
     return corsJson(
       request,
       ALLOW_METHODS,
@@ -864,7 +916,7 @@ export async function DELETE(request: Request) {
   try {
     const auth = await authenticateLinkedStudent(request);
     if (!auth.ok) return auth.errorResponse;
-    const { db, uid, studentId, teacherId } = auth;
+    const { db, uid, studentId } = auth;
 
     const url = new URL(request.url);
     let recordId = sanitizeExternalRecordId(url.searchParams.get('recordId'));
@@ -895,11 +947,28 @@ export async function DELETE(request: Request) {
       );
     }
 
-    const dedupRef = recordId
-      ? db.collection('studyquest_syncs').doc(`${uid}_${recordId}`)
+    const scopedDedupRef = recordId
+      ? db.collection('studyquest_syncs').doc(`${uid}_${studentId}_${recordId}`)
       : null;
-    const dedupSnap = dedupRef ? await dedupRef.get() : null;
-    const dedupData = dedupSnap?.exists ? (dedupSnap.data() || {}) as Record<string, unknown> : null;
+    const scopedDedupSnap = scopedDedupRef ? await scopedDedupRef.get() : null;
+    let dedupRef = scopedDedupRef;
+    let dedupSnap = scopedDedupSnap;
+    let dedupData: Record<string, unknown> | null = scopedDedupSnap?.exists
+      ? ((scopedDedupSnap.data() || {}) as Record<string, unknown>)
+      : null;
+
+    if (recordId && !dedupData) {
+      const legacyDedupRef = db.collection('studyquest_syncs').doc(`${uid}_${recordId}`);
+      const legacyDedupSnap = await legacyDedupRef.get();
+      if (legacyDedupSnap.exists) {
+        const legacyData = (legacyDedupSnap.data() || {}) as Record<string, unknown>;
+        if (legacyData.studentId === studentId) {
+          dedupRef = legacyDedupRef;
+          dedupSnap = legacyDedupSnap;
+          dedupData = legacyData;
+        }
+      }
+    }
 
     const targetSessionId =
       bodySessionId ||
@@ -991,6 +1060,17 @@ export async function DELETE(request: Request) {
         ALLOW_METHODS,
         { error: err.message, code: err.code },
         err.status
+      );
+    }
+    if (isFirestoreQuotaError(err)) {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        {
+          error: '現在アクセスが集中しています。少し待ってからお試しください。',
+          code: 'firestore_quota_exceeded',
+        },
+        503
       );
     }
     return corsJson(

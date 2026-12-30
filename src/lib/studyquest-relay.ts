@@ -7,6 +7,9 @@ const DEFAULT_STUDYQUEST_ORIGINS = [
   'https://kotedai-study-quest.firebaseapp.com',
   'https://quest-study.web.app',
   'https://quest-study.firebaseapp.com',
+];
+
+const DEV_STUDYQUEST_ORIGINS = [
   'http://localhost:3000',
   'http://127.0.0.1:3000',
 ];
@@ -29,6 +32,11 @@ export class RelayHttpError extends Error {
 
 export function getAllowedStudyQuestOrigins(): Set<string> {
   const allowed = new Set<string>(DEFAULT_STUDYQUEST_ORIGINS);
+  if (process.env.NODE_ENV !== 'production') {
+    for (const devOrigin of DEV_STUDYQUEST_ORIGINS) {
+      allowed.add(devOrigin);
+    }
+  }
   const rawExtra = process.env.STUDYQUEST_ALLOWED_ORIGINS || '';
   rawExtra
     .split(/[,\s\n]+/)
@@ -304,10 +312,19 @@ export async function verifyStudyQuestBearerToken(
       ? firebaseClaim.sign_in_provider
       : 'unknown';
 
+  const isAnonymous = signInProvider === 'anonymous';
+  if (isAnonymous) {
+    throw new RelayHttpError(
+      403,
+      '匿名ログインでは宿題ノート連携を利用できません。Google またはメールでログインしてください。',
+      'anonymous_not_allowed'
+    );
+  }
+
   return {
     uid: sub,
     signInProvider,
-    isAnonymous: signInProvider === 'anonymous',
+    isAnonymous: false,
   };
 }
 

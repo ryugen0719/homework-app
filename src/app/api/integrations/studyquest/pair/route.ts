@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { verifySameOrigin } from '../../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../../lib/firestore-quota';
 import { authenticateOrQuota, database } from '../../../../../lib/homework-server';
+import { checkRateLimit } from '../../../../../lib/login-rate-limit';
 import { PAIR_CODE_TTL_MS } from '../../../../../lib/studyquest-relay';
 
 const STUDYQUEST_WEB_URL = 'https://kotedai-study-quest.web.app';
@@ -15,6 +17,18 @@ function json(data: unknown, status = 200) {
  * Study Quest 側でコードを入力するか、ワンタップリンクを開くと連携が完了する。
  */
 export async function POST(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return json({ error: '不正な送信元からのリクエストです' }, 403);
+  }
+
+  const rl = checkRateLimit(request, 'studyquest-pair-create', 20, 10 * 60 * 1000);
+  if (!rl.allowed) {
+    return json(
+      { error: 'ペアリングコードの発行回数が上限に達しました。少し待ってからお試しください。' },
+      429
+    );
+  }
+
   const { auth, quotaResponse } = await authenticateOrQuota(request);
   if (quotaResponse) return quotaResponse;
   if (!auth || auth.role !== 'student') return json({ error: '認証できません' }, 401);
@@ -81,7 +95,7 @@ export async function POST(request: Request) {
       code,
       expiresAt,
       integrationEnabled: true,
-      studyQuestPairUrl: `${STUDYQUEST_WEB_URL}/settings?hwPair=${code}`,
+      studyQuestPairUrl: `${STUDYQUEST_WEB_URL}/settings#hwPair=${code}`,
     });
   } catch (error) {
     if (isFirestoreQuotaError(error)) return quotaExceededResponse();

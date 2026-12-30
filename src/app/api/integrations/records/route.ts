@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import { database, isStudentDate, resolveUserGroupId, sessionsFromDay, validDate } from '../../../../lib/homework-server';
 import { syncBoardPostUpsert } from '../../../../lib/board-server';
 import { applyDeskSessionChange } from '../../../../lib/desk-server';
+import { invalidateRankingCache } from '../../../../lib/server-cache';
 
 const todayJst = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Tokyo' }).format(new Date());
 function respond(message: string, status: number) {
@@ -60,8 +62,10 @@ export async function POST(request: Request) {
     } catch {
       // ignore desk sync failure
     }
+    invalidateRankingCache(groupId);
     return NextResponse.json({ ok: true, id, date }, { status: 201, headers: { 'Cache-Control': 'no-store' } });
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return respond('記録を保存できませんでした', 503);
   }
 }

@@ -5,8 +5,10 @@ import {
   buildClearLegacyGateCookie,
   buildSessionCookie,
   createSessionToken,
+  getStudentSessionVersion,
   readSavedAccountsFromRequest,
   upsertSavedAccount,
+  verifySameOrigin,
 } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import {
@@ -31,6 +33,10 @@ function jsonWithCookies(data: unknown, status = 200, cookies: string[] = []) {
 }
 
 export async function POST(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return jsonWithCookies({ error: '不正な送信元からのリクエストです' }, 403);
+  }
+
   const rl = checkRateLimit(request, 'login-id', 15, 15 * 60 * 1000);
   if (!rl.allowed) {
     return jsonWithCookies(
@@ -56,82 +62,101 @@ export async function POST(request: Request) {
   try {
     const db = database();
     const idRef = db.collection('loginIds').doc(loginId);
-    const idSnap = await idRef.get();
-    if (!idSnap.exists) {
-      return jsonWithCookies({ error: GENERIC_AUTH_ERROR }, 401);
-    }
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
 
-    const idData = idSnap.data() || {};
-    const lockedUntilIso = typeof idData.lockedUntil === 'string' ? idData.lockedUntil : null;
-    if (lockedUntilIso && Date.now() < Date.parse(lockedUntilIso)) {
-      return jsonWithCookies(
-        { error: '連続して失敗したため一時的にロックされています。15分ほど待ってからお試しください。' },
-        429
-      );
-    }
+    const authOutcome = await db.runTransaction(async (tx) => {
+      const idSnap = await tx.get(idRef);
+      if (!idSnap.exists) {
+        return { ok: false as const, status: 401, error: GENERIC_AUTH_ERROR };
+      }
 
-    const accountId = typeof idData.accountId === 'string' ? idData.accountId : '';
-    const uid = typeof idData.uid === 'string' && idData.uid ? idData.uid : accountId;
-    if (!accountId) {
-      return jsonWithCookies({ error: GENERIC_AUTH_ERROR }, 401);
-    }
+      const idData = idSnap.data() || {};
+      const lockedUntilIso = typeof idData.lockedUntil === 'string' ? idData.lockedUntil : null;
+      if (lockedUntilIso && nowMs < Date.parse(lockedUntilIso)) {
+        return {
+          ok: false as const,
+          status: 429,
+          error: '連続して失敗したため一時的にロックされています。15分ほど待ってからお試しください。',
+        };
+      }
 
-    const studentSnap = await db.collection('students').doc(accountId).get();
-    if (!studentSnap.exists) {
-      return jsonWithCookies({ error: GENERIC_AUTH_ERROR }, 401);
-    }
+      const accountId = typeof idData.accountId === 'string' ? idData.accountId : '';
+      const uid = typeof idData.uid === 'string' && idData.uid ? idData.uid : accountId;
+      if (!accountId) {
+        return { ok: false as const, status: 401, error: GENERIC_AUTH_ERROR };
+      }
 
-    const student = studentSnap.data() || {};
-    if (student.status === 'suspended') {
-      return jsonWithCookies({ error: 'このアカウントは利用停止中です' }, 403);
-    }
+      const studentSnap = await tx.get(db.collection('students').doc(accountId));
+      if (!studentSnap.exists) {
+        return { ok: false as const, status: 401, error: GENERIC_AUTH_ERROR };
+      }
 
-    const hash = typeof student.loginPasswordHash === 'string' ? student.loginPasswordHash : '';
-    const salt = typeof student.loginPasswordSalt === 'string' ? student.loginPasswordSalt : '';
-    const passwordOk = Boolean(hash && salt && verifyPassword(password, hash, salt));
+      const student = studentSnap.data() || {};
+      if (student.status === 'suspended') {
+        return { ok: false as const, status: 403, error: 'このアカウントは利用停止中です' };
+      }
 
-    const now = new Date().toISOString();
-    if (!passwordOk) {
-      const nextAttempts = (Number(idData.failedAttempts) || 0) + 1;
-      if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
-        await idRef.set(
-          {
-            failedAttempts: 0,
-            lockedUntil: new Date(Date.now() + LOCK_DURATION_MS).toISOString(),
-            updatedAt: now,
-          },
+      const hash = typeof student.loginPasswordHash === 'string' ? student.loginPasswordHash : '';
+      const salt = typeof student.loginPasswordSalt === 'string' ? student.loginPasswordSalt : '';
+      const passwordOk = Boolean(hash && salt && verifyPassword(password, hash, salt));
+
+      if (!passwordOk) {
+        const nextAttempts = (Number(idData.failedAttempts) || 0) + 1;
+        if (nextAttempts >= MAX_FAILED_ATTEMPTS) {
+          tx.set(
+            idRef,
+            {
+              failedAttempts: 0,
+              lockedUntil: new Date(nowMs + LOCK_DURATION_MS).toISOString(),
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+          return {
+            ok: false as const,
+            status: 429,
+            error: '連続して5回失敗したため、安全のため15分間ロックしました。',
+          };
+        }
+        tx.set(idRef, { failedAttempts: nextAttempts, updatedAt: nowIso }, { merge: true });
+        return { ok: false as const, status: 401, error: GENERIC_AUTH_ERROR };
+      }
+
+      if ((Number(idData.failedAttempts) || 0) > 0 || lockedUntilIso) {
+        tx.set(
+          idRef,
+          { failedAttempts: 0, lockedUntil: null, updatedAt: nowIso },
           { merge: true }
         );
-        return jsonWithCookies(
-          { error: '連続して5回失敗したため、安全のため15分間ロックしました。' },
-          429
-        );
       }
-      await idRef.set(
-        { failedAttempts: nextAttempts, updatedAt: now },
-        { merge: true }
-      );
-      return jsonWithCookies({ error: GENERIC_AUTH_ERROR }, 401);
+
+      return {
+        ok: true as const,
+        accountId,
+        uid,
+        idEmail: typeof idData.email === 'string' ? idData.email : '',
+        studentEmail: typeof student.email === 'string' ? student.email : '',
+        sv: getStudentSessionVersion(student),
+      };
+    });
+
+    if (!authOutcome.ok) {
+      return jsonWithCookies({ error: authOutcome.error }, authOutcome.status);
     }
 
-    // Success: reset failure counters
-    if ((Number(idData.failedAttempts) || 0) > 0 || lockedUntilIso) {
-      await idRef.set(
-        { failedAttempts: 0, lockedUntil: null, updatedAt: now },
-        { merge: true }
-      );
-    }
-
+    const { accountId, uid, idEmail, studentEmail, sv } = authOutcome;
     const groupId = await resolveUserGroupId(db, accountId);
     const authUserSnap = await db.collection('authUsers').doc(uid).get();
     const authUser = authUserSnap.exists ? authUserSnap.data() || {} : {};
-    const email = (authUser.email as string) || (idData.email as string) || (student.email as string) || '';
+    const email = (authUser.email as string) || idEmail || studentEmail || '';
 
     const sessionToken = createSessionToken({
       uid,
       accountId,
       email,
       provider: 'login-id',
+      sv,
     });
     const existingSaved = readSavedAccountsFromRequest(request);
     const nextSaved = upsertSavedAccount(existingSaved, {
@@ -139,6 +164,7 @@ export async function POST(request: Request) {
       accountId,
       email,
       provider: 'login-id',
+      sv,
     });
     const payload = await buildAuthenticatedSessionPayload(db, {
       uid,

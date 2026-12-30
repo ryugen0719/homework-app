@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { verifySameOrigin } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import {
   authenticateOrQuota,
@@ -8,6 +9,7 @@ import {
   DEFAULT_STUDENT_ICONS,
   hashPassword,
 } from '../../../../lib/homework-server';
+import { checkRateLimit } from '../../../../lib/login-rate-limit';
 
 const RECOVERY_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const RECOVERY_CODE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -124,35 +126,77 @@ export async function GET(request: Request) {
     }
 
     const memberIdSet = new Set<string>(membersSnap.docs.map((d) => d.id));
-    const [studentsSnap, codesSnap] = await Promise.all([
-      db.collection('students').get(),
-      db.collection('legacyRecoveryCodes').get(),
-    ]);
+    const studentDocsById = new Map<string, FirebaseFirestore.DocumentSnapshot>();
 
-    const codeByStudentId = new Map<string, FirebaseFirestore.DocumentData>();
-    for (const cDoc of codesSnap.docs) {
-      codeByStudentId.set(cDoc.id, cDoc.data() || {});
+    if (isAdmin) {
+      const studentsSnap = await db.collection('students').get();
+      for (const doc of studentsSnap.docs) {
+        studentDocsById.set(doc.id, doc);
+      }
+    } else {
+      const groupTeacherId =
+        typeof groupData.teacherId === 'string' ? groupData.teacherId.trim() : '';
+      const scopedQueries: Promise<FirebaseFirestore.QuerySnapshot>[] = [
+        db.collection('students').where('groupId', '==', auth.groupId).get(),
+      ];
+      if (groupTeacherId) {
+        scopedQueries.push(db.collection('students').where('teacherId', '==', groupTeacherId).get());
+      }
+      const querySnaps = await Promise.all(scopedQueries);
+      for (const snap of querySnaps) {
+        for (const doc of snap.docs) {
+          studentDocsById.set(doc.id, doc);
+        }
+      }
+
+      const missingMemberIds = Array.from(memberIdSet).filter(
+        (id) => id !== auth.studentId && !studentDocsById.has(id)
+      );
+      if (missingMemberIds.length > 0) {
+        const extraSnaps = await db.getAll(
+          ...missingMemberIds.map((id) => db.collection('students').doc(id))
+        );
+        for (const snap of extraSnaps) {
+          if (snap.exists) {
+            studentDocsById.set(snap.id, snap);
+          }
+        }
+      }
     }
 
-    const accounts = studentsSnap.docs
-      .filter((doc) => {
-        const data = doc.data() || {};
-        const displayName =
-          (typeof data.displayName === 'string' && data.displayName.trim()) ||
-          (typeof data.name === 'string' && data.name.trim()) ||
-          '';
-        if (!displayName) return false;
-        return isManageableLegacyTarget({
-          isAdmin,
-          isGroupOwner,
-          authStudentId: auth.studentId,
-          authGroupId: auth.groupId,
-          groupData,
-          memberIdSet,
-          legacyId: doc.id,
-          legacyData: data,
-        });
-      })
+    const candidateDocs = Array.from(studentDocsById.values()).filter((doc) => {
+      if (!doc.exists) return false;
+      const data = doc.data() || {};
+      const displayName =
+        (typeof data.displayName === 'string' && data.displayName.trim()) ||
+        (typeof data.name === 'string' && data.name.trim()) ||
+        '';
+      if (!displayName) return false;
+      return isManageableLegacyTarget({
+        isAdmin,
+        isGroupOwner,
+        authStudentId: auth.studentId,
+        authGroupId: auth.groupId,
+        groupData,
+        memberIdSet,
+        legacyId: doc.id,
+        legacyData: data,
+      });
+    });
+
+    const codeByStudentId = new Map<string, FirebaseFirestore.DocumentData>();
+    if (candidateDocs.length > 0) {
+      const codeSnaps = await db.getAll(
+        ...candidateDocs.map((doc) => db.collection('legacyRecoveryCodes').doc(doc.id))
+      );
+      for (const cDoc of codeSnaps) {
+        if (cDoc.exists) {
+          codeByStudentId.set(cDoc.id, cDoc.data() || {});
+        }
+      }
+    }
+
+    const accounts = candidateDocs
       .map((doc) => {
         const data = doc.data() || {};
         const displayName =
@@ -180,6 +224,20 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return respond({ error: '不正な送信元からのリクエストです' }, 403);
+  }
+
+  const rl = checkRateLimit(request, 'legacy-recovery-issue', 20, 15 * 60 * 1000);
+  if (!rl.allowed) {
+    return respond(
+      {
+        error: `発行回数が上限に達しました。${Math.ceil(rl.retryAfterSec / 60)}分ほど待ってからお試しください。`,
+      },
+      429
+    );
+  }
+
   const { auth, quotaResponse } = await authenticateOrQuota(request);
   if (quotaResponse) return quotaResponse;
   if (!auth) return respond({ error: '認証が必要です' }, 401);

@@ -6,8 +6,10 @@ import {
   buildClearLegacyGateCookie,
   buildSessionCookie,
   createSessionToken,
+  getStudentSessionVersion,
   readSavedAccountsFromRequest,
   upsertSavedAccount,
+  verifySameOrigin,
 } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import {
@@ -38,6 +40,14 @@ function normalizeSixDigits(raw: unknown): string {
 }
 
 export async function GET(request: Request) {
+  const rl = checkRateLimit(request, 'device-lookup', 20, 10 * 60 * 1000);
+  if (!rl.allowed) {
+    return jsonWithCookies(
+      { valid: false, error: '試行回数が多すぎます。しばらく待ってからお試しください。' },
+      429
+    );
+  }
+
   const { auth, quotaResponse } = await authenticateOrQuota(request);
   if (quotaResponse) return quotaResponse;
   if (!auth) return jsonWithCookies({ error: '認証が必要です' }, 401);
@@ -79,6 +89,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return jsonWithCookies({ error: '不正な送信元からのリクエストです' }, 403);
+  }
+
   let body: Record<string, unknown>;
   try {
     body = (await request.json()) as Record<string, unknown>;
@@ -118,7 +132,12 @@ export async function POST(request: Request) {
           break;
         }
       }
-      if (!code) code = String(crypto.randomInt(100000, 1000000));
+      if (!code) {
+        return jsonWithCookies(
+          { error: 'ログインコードの発行に失敗しました。もう一度お試しください。' },
+          503
+        );
+      }
 
       const expiresAt = new Date(nowMs + DEVICE_CODE_TTL_MS).toISOString();
       const deviceLabel = describeDeviceFromUserAgent(request.headers.get('user-agent'));
@@ -137,6 +156,14 @@ export async function POST(request: Request) {
     }
 
     if (action === 'approve') {
+      const rl = checkRateLimit(request, 'device-approve', 15, 10 * 60 * 1000);
+      if (!rl.allowed) {
+        return jsonWithCookies(
+          { error: '試行回数が多すぎます。しばらく待ってからお試しください。' },
+          429
+        );
+      }
+
       const { auth, quotaResponse } = await authenticateOrQuota(request);
       if (quotaResponse) return quotaResponse;
       if (!auth) return jsonWithCookies({ error: '先にこの端末でログインしてください' }, 401);
@@ -161,28 +188,52 @@ export async function POST(request: Request) {
       }
 
       const docRef = snap.docs[0].ref;
-      const docData = snap.docs[0].data() || {};
-      const expiresAt = typeof docData.expiresAt === 'string' ? docData.expiresAt : '';
-      if (!expiresAt || nowMs > Date.parse(expiresAt)) {
-        await docRef.set({ status: 'expired', updatedAt: nowIso }, { merge: true }).catch(() => undefined);
+      const approveOutcome = await db.runTransaction(async (tx) => {
+        const txSnap = await tx.get(docRef);
+        if (!txSnap.exists) {
+          return { state: 'not_found' as const };
+        }
+        const txData = txSnap.data() || {};
+        if (txData.status !== 'pending' || txData.code !== code) {
+          return { state: 'not_found' as const };
+        }
+        const expiresAt = typeof txData.expiresAt === 'string' ? txData.expiresAt : '';
+        const expMs = expiresAt ? Date.parse(expiresAt) : Number.NaN;
+        if (!expiresAt || Number.isNaN(expMs) || nowMs > expMs) {
+          tx.set(docRef, { status: 'expired', updatedAt: nowIso }, { merge: true });
+          return { state: 'expired' as const };
+        }
+        tx.set(
+          docRef,
+          {
+            status: 'approved',
+            approvedUid: auth.uid,
+            approvedAccountId: auth.studentId,
+            approvedEmail: auth.email,
+            approvedAt: nowIso,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+        return {
+          state: 'approved' as const,
+          deviceLabel: (txData.deviceLabel as string) || 'Web ブラウザ',
+        };
+      });
+
+      if (approveOutcome.state === 'not_found') {
+        return jsonWithCookies(
+          { error: '有効なログインコードが見つかりません。コードの期限切れを確認してください。' },
+          404
+        );
+      }
+      if (approveOutcome.state === 'expired') {
         return jsonWithCookies({ error: 'コードの有効期限が切れています。再発行してください。' }, 410);
       }
 
-      await docRef.set(
-        {
-          status: 'approved',
-          approvedUid: auth.uid,
-          approvedAccountId: auth.studentId,
-          approvedEmail: auth.email,
-          approvedAt: nowIso,
-          updatedAt: nowIso,
-        },
-        { merge: true }
-      );
-
       return jsonWithCookies({
         ok: true,
-        deviceLabel: (docData.deviceLabel as string) || 'Web ブラウザ',
+        deviceLabel: approveOutcome.deviceLabel,
       });
     }
 
@@ -243,12 +294,19 @@ export async function POST(request: Request) {
         return jsonWithCookies({ status: 'pending' });
       }
 
+      const studentSnap = await db.collection('students').doc(outcome.accountId).get();
+      if (!studentSnap.exists || studentSnap.data()?.status === 'suspended') {
+        return jsonWithCookies({ status: 'expired' });
+      }
+      const sv = getStudentSessionVersion(studentSnap.data());
+
       const groupId = await resolveUserGroupId(db, outcome.accountId);
       const token = createSessionToken({
         uid: outcome.uid,
         accountId: outcome.accountId,
         email: outcome.email,
         provider: 'device-code',
+        sv,
       });
       const existingSaved = readSavedAccountsFromRequest(request);
       const nextSaved = upsertSavedAccount(existingSaved, {
@@ -256,6 +314,7 @@ export async function POST(request: Request) {
         accountId: outcome.accountId,
         email: outcome.email,
         provider: 'device-code',
+        sv,
       });
       const sessionPayload = await buildAuthenticatedSessionPayload(db, {
         uid: outcome.uid,
@@ -264,6 +323,7 @@ export async function POST(request: Request) {
         provider: 'device-code',
         groupId,
         savedEntries: nextSaved,
+        prefetchedStudentSnap: studentSnap,
       });
 
       return jsonWithCookies(

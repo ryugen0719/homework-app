@@ -9,10 +9,15 @@ import {
   buildClearSessionCookie,
   buildSessionCookie,
   createSessionToken,
+  getStudentSessionVersion,
+  isSessionVersionValid,
   readSavedAccountsFromRequest,
   readSessionFromRequest,
   removeSavedAccount,
+  SESSION_TTL_MS,
   upsertSavedAccount,
+  VAULT_MAX_LIFETIME_MS,
+  verifySameOrigin,
 } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import { database, resolveUserGroupId } from '../../../../lib/homework-server';
@@ -27,6 +32,10 @@ function jsonWithCookies(data: unknown, status = 200, cookies: string[] = []) {
 }
 
 export async function POST(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return jsonWithCookies({ error: '不正な送信元からのリクエストです' }, 403);
+  }
+
   let body: { action?: unknown; accountId?: unknown };
   try {
     body = (await request.json()) as { action?: unknown; accountId?: unknown };
@@ -55,7 +64,46 @@ export async function POST(request: Request) {
         );
       }
 
-      const studentSnap = await db.collection('students').doc(target.accountId).get();
+      const now = Date.now();
+      const preservedMaxExp =
+        typeof target.maxExp === 'number' && Number.isFinite(target.maxExp)
+          ? target.maxExp
+          : Math.min(target.exp + (VAULT_MAX_LIFETIME_MS - SESSION_TTL_MS), now + VAULT_MAX_LIFETIME_MS);
+      if (now >= preservedMaxExp) {
+        const cleaned = removeSavedAccount(savedEntries, target.accountId);
+        return jsonWithCookies(
+          { error: 'セッションの有効期限が切れました。再度ログインしてください。' },
+          401,
+          [buildAccountsVaultCookie(cleaned)]
+        );
+      }
+
+      const [authUserSnap, studentSnap] = await Promise.all([
+        db.collection('authUsers').doc(target.uid).get(),
+        db.collection('students').doc(target.accountId).get(),
+      ]);
+
+      if (!authUserSnap.exists) {
+        const cleaned = removeSavedAccount(savedEntries, target.accountId);
+        return jsonWithCookies(
+          { error: '認証情報が見つかりません。再度ログインしてください。' },
+          401,
+          [buildAccountsVaultCookie(cleaned)]
+        );
+      }
+
+      const authUserData = authUserSnap.data() || {};
+      const boundAccountId =
+        typeof authUserData.accountId === 'string' ? authUserData.accountId.trim() : '';
+      if (!boundAccountId || boundAccountId !== target.accountId) {
+        const cleaned = removeSavedAccount(savedEntries, target.accountId);
+        return jsonWithCookies(
+          { error: 'アカウントの紐付けが変更されました。再度ログインしてください。' },
+          401,
+          [buildAccountsVaultCookie(cleaned)]
+        );
+      }
+
       if (!studentSnap.exists) {
         const cleaned = removeSavedAccount(savedEntries, target.accountId);
         return jsonWithCookies(
@@ -75,18 +123,40 @@ export async function POST(request: Request) {
         );
       }
 
+      if (!isSessionVersionValid(target, studentData)) {
+        const cleaned = removeSavedAccount(savedEntries, target.accountId);
+        return jsonWithCookies(
+          { error: 'セッションが無効化されました。再度ログインしてください。' },
+          401,
+          [buildAccountsVaultCookie(cleaned)]
+        );
+      }
+
+      const dbEmail =
+        (typeof authUserData.email === 'string' && authUserData.email.trim()) ||
+        (typeof studentData.email === 'string' && studentData.email.trim()) ||
+        '';
+      const dbProvider =
+        (typeof authUserData.provider === 'string' && authUserData.provider.trim()) ||
+        target.provider;
+      const sv = getStudentSessionVersion(studentData);
+
       const groupId = await resolveUserGroupId(db, target.accountId);
       const nextSaved = upsertSavedAccount(savedEntries, {
         uid: target.uid,
         accountId: target.accountId,
-        email: target.email,
-        provider: target.provider,
+        email: dbEmail,
+        provider: dbProvider,
+        sv,
+        maxExp: preservedMaxExp,
       });
       const sessionToken = createSessionToken({
         uid: target.uid,
         accountId: target.accountId,
-        email: target.email,
-        provider: target.provider,
+        email: dbEmail,
+        provider: dbProvider,
+        sv,
+        maxExp: preservedMaxExp,
       });
 
       if (currentSession?.uid) {
@@ -97,10 +167,11 @@ export async function POST(request: Request) {
       const payload = await buildAuthenticatedSessionPayload(db, {
         uid: target.uid,
         accountId: target.accountId,
-        email: target.email,
-        provider: target.provider,
+        email: dbEmail,
+        provider: dbProvider,
         groupId,
         savedEntries: nextSaved,
+        prefetchedStudentSnap: studentSnap,
       });
 
       return jsonWithCookies(
@@ -120,7 +191,7 @@ export async function POST(request: Request) {
 
       if (removingActive && currentSession) {
         invalidateAuthCache(currentSession.uid);
-        const accounts = await hydrateSavedAccounts(db, nextSaved, null);
+        const accounts = await hydrateSavedAccounts(db, nextSaved, null, { maskSensitive: true });
         return jsonWithCookies(
           { ok: true, authenticated: false, accounts },
           200,
@@ -132,7 +203,9 @@ export async function POST(request: Request) {
         );
       }
 
-      const accounts = await hydrateSavedAccounts(db, nextSaved, currentSession?.accountId ?? null);
+      const accounts = await hydrateSavedAccounts(db, nextSaved, currentSession?.accountId ?? null, {
+        maskSensitive: !currentSession,
+      });
       return jsonWithCookies(
         { ok: true, authenticated: Boolean(currentSession), accounts },
         200,

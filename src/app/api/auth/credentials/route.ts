@@ -1,5 +1,6 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { NextResponse } from 'next/server';
+import { verifySameOrigin } from '../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
 import { authenticateOrQuota, database, hashPassword } from '../../../../lib/homework-server';
 import {
@@ -34,6 +35,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
+  if (!verifySameOrigin(request)) {
+    return json({ error: '不正な送信元からのリクエストです' }, 403);
+  }
+
   const { auth, quotaResponse } = await authenticateOrQuota(request);
   if (quotaResponse) return quotaResponse;
   if (!auth) return json({ error: '認証が必要です' }, 401);

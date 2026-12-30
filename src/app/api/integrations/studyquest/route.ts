@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
+import { isFirestoreQuotaError } from '../../../../lib/firestore-quota';
 import { database } from '../../../../lib/homework-server';
+import { checkRateLimit } from '../../../../lib/login-rate-limit';
 import {
   corsJson,
   getCorsCheck,
@@ -64,6 +66,17 @@ export async function GET(request: Request) {
         err.status
       );
     }
+    if (isFirestoreQuotaError(err)) {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        {
+          error: '現在アクセスが集中しています。少し待ってからお試しください。',
+          code: 'firestore_quota_exceeded',
+        },
+        503
+      );
+    }
     return corsJson(
       request,
       ALLOW_METHODS,
@@ -79,8 +92,38 @@ export async function POST(request: Request) {
     return corsJson(request, ALLOW_METHODS, { error: '許可されていないオリジンです' }, 403);
   }
 
+  const rlIp = checkRateLimit(request, 'studyquest-pair', 10, 15 * 60 * 1000);
+  if (!rlIp.allowed) {
+    return corsJson(
+      request,
+      ALLOW_METHODS,
+      {
+        error: `試行回数が多すぎます。${Math.ceil(rlIp.retryAfterSec / 60)}分ほど待ってからお試しください。`,
+        code: 'rate_limited',
+      },
+      429
+    );
+  }
+
   try {
     const verified = await verifyStudyQuestBearerToken(request);
+    const rlUid = checkRateLimit(
+      request,
+      `studyquest-pair-uid:${verified.uid}`,
+      10,
+      15 * 60 * 1000
+    );
+    if (!rlUid.allowed) {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        {
+          error: `試行回数が多すぎます。${Math.ceil(rlUid.retryAfterSec / 60)}分ほど待ってからお試しください。`,
+          code: 'rate_limited',
+        },
+        429
+      );
+    }
 
     let body: Record<string, unknown>;
     try {
@@ -253,6 +296,17 @@ export async function POST(request: Request) {
         err.status
       );
     }
+    if (isFirestoreQuotaError(err)) {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        {
+          error: '現在アクセスが集中しています。少し待ってからお試しください。',
+          code: 'firestore_quota_exceeded',
+        },
+        503
+      );
+    }
     return corsJson(
       request,
       ALLOW_METHODS,
@@ -293,6 +347,17 @@ export async function DELETE(request: Request) {
         ALLOW_METHODS,
         { error: err.message, code: err.code },
         err.status
+      );
+    }
+    if (isFirestoreQuotaError(err)) {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        {
+          error: '現在アクセスが集中しています。少し待ってからお試しください。',
+          code: 'firestore_quota_exceeded',
+        },
+        503
       );
     }
     return corsJson(

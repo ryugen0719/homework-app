@@ -1,4 +1,4 @@
-import type { SessionPayload } from './auth-session';
+import { isSessionVersionValid, type SessionPayload } from './auth-session';
 import {
   DEFAULT_STUDENT_COLORS,
   DEFAULT_STUDENT_ICONS,
@@ -18,16 +18,38 @@ export interface SavedAccountSummary {
   isActive: boolean;
 }
 
+function maskEmail(email: string): string {
+  const trimmed = email.trim();
+  if (!trimmed) return '';
+  const atIndex = trimmed.indexOf('@');
+  if (atIndex <= 0) return '***';
+  const local = trimmed.slice(0, atIndex);
+  const domain = trimmed.slice(atIndex + 1);
+  if (!domain) return `${local[0]}***`;
+  const prefix = local.length <= 2 ? local[0] : local.slice(0, 2);
+  return `${prefix}***@${domain}`;
+}
+
+function maskLoginId(loginId: string | null): string | null {
+  if (!loginId) return null;
+  const trimmed = loginId.trim();
+  if (!trimmed) return null;
+  if (trimmed.length <= 2) return `${trimmed[0]}***`;
+  return `${trimmed.slice(0, 2)}***${trimmed.slice(-1)}`;
+}
+
 export async function hydrateSavedAccounts(
   db: FirebaseFirestore.Firestore,
   entries: SessionPayload[],
-  activeAccountId?: string | null
+  activeAccountId?: string | null,
+  options?: { maskSensitive?: boolean }
 ): Promise<SavedAccountSummary[]> {
   if (entries.length === 0) return [];
   const snaps = await Promise.all(
     entries.map((entry) => db.collection('students').doc(entry.accountId).get())
   );
 
+  const maskSensitive = Boolean(options?.maskSensitive);
   const out: SavedAccountSummary[] = [];
   for (let i = 0; i < entries.length; i += 1) {
     const entry = entries[i];
@@ -35,11 +57,15 @@ export async function hydrateSavedAccounts(
     if (!snap.exists) continue;
     const student = snap.data() || {};
     if (student.status === 'suspended') continue;
+    if (!isSessionVersionValid(entry, student)) continue;
+    const rawEmail = (student.email as string) || entry.email || '';
+    const rawLoginId =
+      typeof student.loginId === 'string' && student.loginId ? student.loginId : null;
     out.push({
       accountId: entry.accountId,
       displayName: (student.displayName as string) || (student.name as string) || 'ユーザー',
-      email: (student.email as string) || entry.email || '',
-      loginId: typeof student.loginId === 'string' && student.loginId ? student.loginId : null,
+      email: maskSensitive ? maskEmail(rawEmail) : rawEmail,
+      loginId: maskSensitive ? maskLoginId(rawLoginId) : rawLoginId,
       provider: entry.provider || 'unknown',
       color: (student.color as string) || DEFAULT_STUDENT_COLORS[0],
       icon: (student.icon as string) || DEFAULT_STUDENT_ICONS[0],
@@ -59,12 +85,15 @@ export async function buildAuthenticatedSessionPayload(
     provider: string;
     groupId: string;
     savedEntries: SessionPayload[];
+    prefetchedStudentSnap?: FirebaseFirestore.DocumentSnapshot;
   }
 ) {
-  const { uid, accountId, email, provider, groupId, savedEntries } = params;
+  const { uid, accountId, email, provider, groupId, savedEntries, prefetchedStudentSnap } = params;
   const [authUserSnap, studentSnap, groupSnap, membersSnap, accounts] = await Promise.all([
     db.collection('authUsers').doc(uid).get(),
-    db.collection('students').doc(accountId).get(),
+    prefetchedStudentSnap
+      ? Promise.resolve(prefetchedStudentSnap)
+      : db.collection('students').doc(accountId).get(),
     db.collection('groups').doc(groupId).get(),
     db.collection('groups').doc(groupId).collection('members').get(),
     hydrateSavedAccounts(db, savedEntries, accountId),

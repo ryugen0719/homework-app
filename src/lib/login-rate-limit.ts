@@ -17,14 +17,39 @@ function getRateMap(): Map<string, RateBucket> {
   return globalRateStore.__hwLoginRateLimits;
 }
 
+function sanitizeIpCandidate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let candidate = raw.trim();
+  if (!candidate) return null;
+  if (candidate.startsWith('[')) {
+    const end = candidate.indexOf(']');
+    if (end > 1) candidate = candidate.slice(1, end);
+  } else if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(candidate)) {
+    candidate = candidate.slice(0, candidate.lastIndexOf(':'));
+  }
+  if (!/^[0-9a-fA-F:.]{2,64}$/.test(candidate)) return null;
+  return candidate.slice(0, 64);
+}
+
 export function getClientIp(request: Request): string {
+  const vercelFwd = request.headers.get('x-vercel-forwarded-for');
+  if (vercelFwd) {
+    const first = sanitizeIpCandidate(vercelFwd.split(',')[0]);
+    if (first) return first;
+  }
+
+  const realIp = sanitizeIpCandidate(request.headers.get('x-real-ip'));
+  if (realIp) return realIp;
+
   const fwd = request.headers.get('x-forwarded-for');
   if (fwd) {
-    const first = fwd.split(',')[0]?.trim();
-    if (first) return first.slice(0, 64);
+    const parts = fwd.split(',');
+    for (let i = parts.length - 1; i >= 0; i -= 1) {
+      const candidate = sanitizeIpCandidate(parts[i]);
+      if (candidate) return candidate;
+    }
   }
-  const realIp = request.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp.slice(0, 64);
+
   return 'unknown';
 }
 
