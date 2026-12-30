@@ -40,6 +40,7 @@ import LivePresencePill from '../components/LivePresencePill';
 import LiveStudyBar from '../components/LiveStudyBar';
 import SubjectBadge from '../components/SubjectBadge';
 import AppTitle from '../components/AppTitle';
+import PageLoadingView from '../components/PageLoadingView';
 import BoardView from '../components/BoardView';
 import { useLiveTimer } from '../hooks/useLiveTimer';
 import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
@@ -1845,11 +1846,7 @@ export default function Home() {
   };
 
   if (sessionState === 'loading') {
-    return (
-      <div className="min-h-screen grid place-items-center bg-canvas text-muted">
-        <LoaderCircle size={26} className="animate-spin text-primary" aria-label="読み込み中" />
-      </div>
-    );
+    return <PageLoadingView label="自習室を読み込んでいます" />;
   }
 
   if (sessionState === 'unauthenticated' || !token) {

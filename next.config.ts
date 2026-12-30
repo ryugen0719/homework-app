@@ -2,8 +2,6 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
-  cacheComponents: true,
-  partialPrefetching: true,
   experimental: {
     optimizePackageImports: ["motion/react", "firebase/auth", "@radix-ui/react-dialog"],
   },
@@ -21,7 +19,7 @@ const nextConfig: NextConfig = {
         permanent: true,
       },
       {
-        source: "/:path((?!api/).+)",
+        source: "/:path((?!api/|_next/).+)",
         has: [
           {
             type: "host",

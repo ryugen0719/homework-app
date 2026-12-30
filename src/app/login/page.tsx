@@ -1,33 +1,33 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import LoginView, {
   type SavedAccountSummary,
   type SessionPayloadResponse,
 } from '../LoginView';
-import StudyRoomLoader from '../../components/study-room/StudyRoomLoader';
+import PageLoadingView from '../../components/PageLoadingView';
 
-export default function LoginPage() {
+function LoginPageContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const isAddMode = searchParams.get('mode') === 'add';
+
   const [checking, setChecking] = useState(true);
-  const [addAccountMode, setAddAccountMode] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState<SavedAccountSummary[]>([]);
 
   useEffect(() => {
     let active = true;
-    const isAddMode =
-      typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('mode') === 'add';
     fetch('/api/auth/session', { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : { authenticated: false }))
       .then((data: SessionPayloadResponse) => {
         if (!active) return;
-        setAddAccountMode(isAddMode);
         if (Array.isArray(data?.accounts)) {
           setSavedAccounts(data.accounts);
         }
         if (data?.authenticated && !isAddMode) {
+          setRedirecting(true);
           router.replace('/');
           return;
         }
@@ -35,30 +35,38 @@ export default function LoginPage() {
       })
       .catch(() => {
         if (active) {
-          setAddAccountMode(isAddMode);
           setChecking(false);
         }
       });
     return () => {
       active = false;
     };
-  }, [router]);
+  }, [router, isAddMode]);
+
+  if (redirecting) {
+    return <PageLoadingView label="ホームへ移動しています" />;
+  }
 
   if (checking) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas px-4">
-        <StudyRoomLoader variant="preview" label="認証状態を確認しています" />
-      </div>
-    );
+    return <PageLoadingView label="認証状態を確認しています" />;
   }
 
   return (
     <LoginView
-      addAccountMode={addAccountMode}
+      addAccountMode={isAddMode}
       savedAccounts={savedAccounts}
       onAuthenticated={() => {
+        setRedirecting(true);
         router.replace('/');
       }}
     />
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={<PageLoadingView label="認証状態を確認しています" />}>
+      <LoginPageContent />
+    </Suspense>
   );
 }

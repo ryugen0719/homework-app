@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AlertCircle, ArrowRight, CheckCircle2, LoaderCircle, Users } from 'lucide-react';
 import LoginView, { type InvitePreview } from '../../LoginView';
+import PageLoadingView from '../../../components/PageLoadingView';
 
 interface SessionInfo {
   authenticated: boolean;
@@ -27,6 +28,7 @@ function JoinInviteContent() {
   const [invite, setInvite] = useState<InvitePreview | null>(null);
   const [session, setSession] = useState<SessionInfo>({ authenticated: false });
   const [joining, setJoining] = useState(false);
+  const [redirecting, setRedirecting] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -67,7 +69,8 @@ function JoinInviteContent() {
         setError(data.error || '自習室に参加できませんでした。');
         return;
       }
-      router.push('/');
+      setRedirecting(true);
+      router.replace('/');
     } catch {
       setError('通信エラーが発生しました。');
     } finally {
@@ -75,13 +78,12 @@ function JoinInviteContent() {
     }
   }
 
+  if (redirecting) {
+    return <PageLoadingView label="自習室へ移動しています" />;
+  }
+
   if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-canvas text-sm text-muted">
-        <LoaderCircle size={18} className="mr-2 animate-spin" />
-        招待情報を確認しています...
-      </div>
-    );
+    return <PageLoadingView label="招待情報を確認しています" />;
   }
 
   if (!invite?.valid || invite.expired || invite.isFull) {
@@ -122,7 +124,8 @@ function JoinInviteContent() {
         inviteCode={code}
         invitePreview={invite}
         onAuthenticated={() => {
-          router.push('/');
+          setRedirecting(true);
+          router.replace('/');
         }}
       />
     );
@@ -191,14 +194,7 @@ function JoinInviteContent() {
 
 export default function JoinInvitePage() {
   return (
-    <Suspense
-      fallback={
-        <div className="flex min-h-screen items-center justify-center bg-canvas text-sm text-muted">
-          <LoaderCircle size={18} className="mr-2 animate-spin" />
-          招待情報を確認しています...
-        </div>
-      }
-    >
+    <Suspense fallback={<PageLoadingView label="招待情報を確認しています" />}>
       <JoinInviteContent />
     </Suspense>
   );

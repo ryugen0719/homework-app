@@ -1,7 +1,9 @@
+import { Suspense } from 'react';
 import type { Metadata, Viewport } from 'next';
 import { Plus_Jakarta_Sans, Zen_Kaku_Gothic_New } from 'next/font/google';
 import { Toaster } from 'sonner';
 import AppSoundProvider from '../components/sounds/AppSoundProvider';
+import NavigationProgress from '../components/NavigationProgress';
 import './globals.css';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -65,6 +67,9 @@ export default function RootLayout({ children }: LayoutProps<'/'>) {
         />
       </head>
       <body>
+        <Suspense fallback={null}>
+          <NavigationProgress />
+        </Suspense>
         <AppSoundProvider>{children}</AppSoundProvider>
         <Toaster
           position="top-center"

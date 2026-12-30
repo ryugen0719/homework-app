@@ -121,7 +121,17 @@ export default function NotFoundView() {
 
             <button
               type="button"
-              onClick={() => router.back()}
+              onClick={() => {
+                if (
+                  typeof window !== 'undefined' &&
+                  window.history.length > 1 &&
+                  document.referrer.startsWith(window.location.origin)
+                ) {
+                  router.back();
+                } else {
+                  router.push('/');
+                }
+              }}
               className="inline-flex h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-card px-5 text-sm font-semibold text-ink shadow-[0_6px_20px_-14px_rgba(15,23,42,0.18)] transition hover:bg-card-subtle active:scale-[0.98] cursor-pointer sm:w-auto"
             >
               <ArrowLeft size={16} strokeWidth={2} aria-hidden="true" />
