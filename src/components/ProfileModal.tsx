@@ -10,6 +10,8 @@ import {
   Camera,
   Check,
   ChevronRight,
+  Eye,
+  EyeOff,
   KeyRound,
   Link2,
   LoaderCircle,
@@ -38,6 +40,7 @@ import { playAppSound } from './sounds';
 import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
 import type { SchoolLevel } from '../lib/subject-classifier';
 import VoxelAvatarPreview from './VoxelAvatarPreview';
+import LegacyAccountPicker, { type LegacyAccountOption } from './LegacyAccountPicker';
 import {
   AVATAR_HAIR_COLORS,
   AVATAR_HAIR_STYLES,
@@ -140,8 +143,11 @@ export default function ProfileModal({
   const [color, setColor] = useState(student.color || STUDENT_COLOR_OPTIONS[0]);
   const [avatarUrl, setAvatarUrl] = useState(student.avatarUrl || '');
   const [rankingOptOut, setRankingOptOut] = useState(Boolean(student.rankingOptOut));
-  const [legacyName, setLegacyName] = useState('');
+  const [selectedLegacy, setSelectedLegacy] = useState<LegacyAccountOption | null>(null);
   const [legacyPassword, setLegacyPassword] = useState('');
+  const [legacyAuthMethod, setLegacyAuthMethod] = useState<'password' | 'recovery'>('password');
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [showLegacyPassword, setShowLegacyPassword] = useState(false);
   const [sendingReset, setSendingReset] = useState(false);
   const [resetSent, setResetSent] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -407,8 +413,11 @@ export default function ProfileModal({
     setAvatarUrl(student.avatarUrl || '');
     setAvatarDraft(resolveAvatarConfig(student.avatarConfig, true, 0));
     setRankingOptOut(Boolean(student.rankingOptOut));
-    setLegacyName('');
+    setSelectedLegacy(null);
     setLegacyPassword('');
+    setLegacyAuthMethod('password');
+    setRecoveryCode('');
+    setShowLegacyPassword(false);
     setError('');
     setMode('view');
   };
@@ -474,20 +483,30 @@ export default function ProfileModal({
 
   const handleMigrateLegacy = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!legacyName.trim() || !legacyPassword.trim()) {
-      setError('以前の名前とパスワードを入力してください');
+    if (!selectedLegacy) {
+      setError('引き継ぐアカウントを選択してください');
+      return;
+    }
+    if (legacyAuthMethod === 'recovery') {
+      if (recoveryCode.replace(/[\s-]+/g, '').length < 8) {
+        setError('8桁の引き継ぎコードを入力してください');
+        return;
+      }
+    } else if (!legacyPassword.trim()) {
+      setError('以前のパスワードを入力してください');
       return;
     }
     setSaving(true);
     setError('');
     try {
+      const payload =
+        legacyAuthMethod === 'recovery'
+          ? { legacyStudentId: selectedLegacy.id, recoveryCode: recoveryCode.trim() }
+          : { legacyStudentId: selectedLegacy.id, legacyPassword: legacyPassword.trim() };
       const res = await fetch('/api/auth/migrate-legacy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          legacyName: legacyName.trim(),
-          legacyPassword: legacyPassword.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       const json = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -1261,8 +1280,11 @@ export default function ProfileModal({
                     type="button"
                     onClick={() => {
                       setError('');
-                      setLegacyName('');
+                      setSelectedLegacy(null);
                       setLegacyPassword('');
+                      setLegacyAuthMethod('password');
+                      setRecoveryCode('');
+                      setShowLegacyPassword(false);
                       setMode('migrate');
                     }}
                     className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 text-left hover:bg-card-subtle/90 transition-colors cursor-pointer"
@@ -1677,38 +1699,97 @@ export default function ProfileModal({
           /* 旧アカウント引き継ぎモード */
           <form onSubmit={handleMigrateLegacy} className="px-4 sm:px-5 pt-3.5 pb-5 space-y-3.5">
             <p className="m-0 text-center text-[11px] text-muted">
-              以前の名前とパスワードで、これまでの勉強記録と自習室アイテムを連携します。
+              引き継ぐアカウントを選んでパスワードを入力すると、これまでの勉強記録と自習室アイテムを連携します。
             </p>
 
             <div>
-              <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="legacy-name">
-                以前ログインしていた名前
-              </label>
-              <input
-                id="legacy-name"
-                type="text"
-                value={legacyName}
-                onChange={(e) => setLegacyName(e.target.value)}
-                placeholder="例: 生徒1"
-                className="w-full px-3.5 py-2 text-sm rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
-                required
+              <p className="m-0 block text-xs font-bold text-muted mb-1.5">
+                以前のアカウントを選ぶ
+              </p>
+              <LegacyAccountPicker
+                selectedId={selectedLegacy?.id ?? ''}
+                onSelect={(acc) => {
+                  setSelectedLegacy(acc);
+                  setError('');
+                }}
+                disabled={saving}
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="legacy-pw">
-                以前のパスワード
-              </label>
-              <input
-                id="legacy-pw"
-                type="password"
-                value={legacyPassword}
-                onChange={(e) => setLegacyPassword(e.target.value)}
-                placeholder="パスワード"
-                className="w-full px-3.5 py-2 text-sm font-mono rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
-                required
-              />
-            </div>
+            {legacyAuthMethod === 'password' ? (
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-muted" htmlFor="legacy-pw">
+                  {selectedLegacy
+                    ? `「${selectedLegacy.displayName}」のパスワード`
+                    : '以前のパスワード'}
+                </label>
+                <div className="relative">
+                  <input
+                    id="legacy-pw"
+                    type={showLegacyPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={legacyPassword}
+                    onChange={(e) => setLegacyPassword(e.target.value)}
+                    placeholder={selectedLegacy ? 'パスワードを入力' : '先にアカウントを選んでください'}
+                    disabled={!selectedLegacy || saving}
+                    className="w-full px-3.5 py-2 pr-10 text-sm font-mono rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLegacyPassword((v) => !v)}
+                    disabled={!selectedLegacy}
+                    aria-label={showLegacyPassword ? 'パスワードを隠す' : 'パスワードを表示'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 grid size-7 place-items-center rounded-lg text-muted transition hover:bg-card-subtle hover:text-ink disabled:opacity-40 cursor-pointer"
+                  >
+                    {showLegacyPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLegacyAuthMethod('recovery');
+                    setError('');
+                  }}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                >
+                  <KeyRound size={12} />
+                  <span>パスワードを忘れた方はこちら（引き継ぎコードで連携）</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <p className="m-0 rounded-xl bg-card-subtle/75 px-3 py-2 text-[11px] leading-relaxed text-muted">
+                  パスワードを忘れた場合は、自習室のオーナー（先生・管理者）に「引き継ぎコード」を発行してもらい、受け取った8桁のコードを入力してください。
+                </p>
+                <div>
+                  <label className="block text-xs font-bold text-muted mb-1.5" htmlFor="legacy-recovery-code">
+                    引き継ぎコード（8桁）
+                  </label>
+                  <input
+                    id="legacy-recovery-code"
+                    type="text"
+                    value={recoveryCode}
+                    onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                    placeholder={selectedLegacy ? '例: ABCD-2345' : '先にアカウントを選んでください'}
+                    disabled={!selectedLegacy || saving}
+                    maxLength={12}
+                    className="w-full px-3.5 py-2 text-sm font-mono uppercase tracking-wider rounded-xl border border-line bg-card text-ink focus:outline-none focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                    required
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLegacyAuthMethod('password');
+                    setError('');
+                  }}
+                  className="text-[11px] font-medium text-muted hover:text-ink hover:underline cursor-pointer"
+                >
+                  パスワード入力に戻る
+                </button>
+              </div>
+            )}
 
             {error && (
               <p className="text-xs font-semibold text-danger bg-danger/10 border border-danger/20 rounded-xl px-3 py-2">
@@ -1727,7 +1808,13 @@ export default function ProfileModal({
               </button>
               <button
                 type="submit"
-                disabled={saving || !legacyName.trim() || !legacyPassword.trim()}
+                disabled={
+                  saving ||
+                  !selectedLegacy ||
+                  (legacyAuthMethod === 'recovery'
+                    ? recoveryCode.replace(/[\s-]+/g, '').length < 8
+                    : !legacyPassword.trim())
+                }
                 className="inline-flex items-center gap-1.5 px-5 py-2 text-xs font-bold rounded-full bg-primary text-white hover:bg-primary-hover active:scale-95 transition-all shadow-subtle cursor-pointer disabled:opacity-50"
               >
                 {saving ? <LoaderCircle size={14} className="animate-spin" /> : <Check size={14} />}

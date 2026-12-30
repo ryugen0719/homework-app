@@ -1163,7 +1163,7 @@ export default function LoginView({
             </button>
             {showLegacyHint && (
               <p className="m-0 mt-2 rounded-xl bg-card px-3.5 py-2.5 text-left text-[11px] leading-relaxed text-muted shadow-xs">
-                Google またはメールでログインしたあと、表示される「以前のアカウント」から旧名前とパスワードを入力すると、これまでの記録・部屋・アイテムがそのまま引き継がれます。
+                Google またはメールでログインしたあと、表示される「以前のアカウント」から自分のアカウントを選んでパスワードを入力すると、これまでの記録・部屋・アイテムがそのまま引き継がれます。
               </p>
             )}
           </div>

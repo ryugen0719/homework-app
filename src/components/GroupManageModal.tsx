@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   Crown,
+  KeyRound,
   Link2,
   LoaderCircle,
   LogOut,
@@ -42,6 +43,16 @@ interface GroupDetail {
   members: GroupMemberRow[];
 }
 
+interface LegacyRecoveryAccountRow {
+  id: string;
+  displayName: string;
+  color: string;
+  icon: string;
+  avatarUrl: string;
+  hasActiveCode: boolean;
+  codeExpiresAt: string | null;
+}
+
 interface GroupManageModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -68,6 +79,9 @@ export default function GroupManageModal({
   } | null>(null);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [confirmKickMember, setConfirmKickMember] = useState<GroupMemberRow | null>(null);
+  const [legacyAccounts, setLegacyAccounts] = useState<LegacyRecoveryAccountRow[]>([]);
+  const [issuedCodes, setIssuedCodes] = useState<Record<string, { code: string; expiresAt: string }>>({});
+  const [copiedLegacyId, setCopiedLegacyId] = useState<string | null>(null);
 
   const fetchGroup = useCallback(async () => {
     setLoading(true);
@@ -91,17 +105,35 @@ export default function GroupManageModal({
   useEffect(() => {
     if (!open) return;
     let active = true;
-    fetch('/api/groups', { cache: 'no-store' })
-      .then(async (res) => {
+    Promise.all([
+      fetch('/api/groups', { cache: 'no-store' }).then(async (res) => {
         const data = (await res.json().catch(() => ({}))) as { group?: GroupDetail; error?: string };
+        return { ok: res.ok, data };
+      }),
+      fetch('/api/auth/legacy-recovery-code', { cache: 'no-store' })
+        .then(async (res) => {
+          const data = (await res.json().catch(() => ({}))) as {
+            canManage?: boolean;
+            accounts?: LegacyRecoveryAccountRow[];
+          };
+          return { ok: res.ok, data };
+        })
+        .catch(() => ({ ok: false, data: { canManage: false, accounts: [] as LegacyRecoveryAccountRow[] } })),
+    ])
+      .then(([groupRes, legacyRes]) => {
         if (!active) return;
-        if (!res.ok || !data.group) {
-          setError(data.error || '自習室情報を読み込めませんでした。');
+        if (!groupRes.ok || !groupRes.data.group) {
+          setError(groupRes.data.error || '自習室情報を読み込めませんでした。');
           return;
         }
-        setGroup(data.group);
-        setRoomNameDraft(data.group.name);
+        setGroup(groupRes.data.group);
+        setRoomNameDraft(groupRes.data.group.name);
         setError('');
+        setLegacyAccounts(
+          legacyRes.ok && legacyRes.data.canManage && Array.isArray(legacyRes.data.accounts)
+            ? legacyRes.data.accounts
+            : []
+        );
       })
       .catch(() => {
         if (active) setError('通信エラーが発生しました。');
@@ -172,6 +204,54 @@ export default function GroupManageModal({
       await fetchGroup();
     } finally {
       setBusyAction('');
+    }
+  }
+
+  async function handleIssueLegacyCode(accountId: string) {
+    setBusyAction(`legacy:${accountId}`);
+    setError('');
+    try {
+      const res = await fetch('/api/auth/legacy-recovery-code', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ legacyStudentId: accountId }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        expiresAt?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.code || !data.expiresAt) {
+        setError(data.error || '引き継ぎコードを発行できませんでした。');
+        return;
+      }
+      setIssuedCodes((prev) => ({
+        ...prev,
+        [accountId]: { code: data.code!, expiresAt: data.expiresAt! },
+      }));
+      setLegacyAccounts((prev) =>
+        prev.map((acc) =>
+          acc.id === accountId
+            ? { ...acc, hasActiveCode: true, codeExpiresAt: data.expiresAt! }
+            : acc
+        )
+      );
+      toast.success('引き継ぎコードを発行しました');
+    } catch {
+      setError('通信エラーが発生しました。');
+    } finally {
+      setBusyAction('');
+    }
+  }
+
+  async function copyLegacyCode(accountId: string, code: string) {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedLegacyId(accountId);
+      toast.success('引き継ぎコードをコピーしました');
+      setTimeout(() => setCopiedLegacyId((prev) => (prev === accountId ? null : prev)), 1800);
+    } catch {
+      toast.error('コピーに失敗しました');
     }
   }
 
@@ -448,6 +528,87 @@ export default function GroupManageModal({
                     ))}
                   </div>
                 </section>
+
+                {/* Legacy recovery codes (owner / admin only) */}
+                {legacyAccounts.length > 0 && (
+                  <section className="space-y-2 border-t border-line pt-4">
+                    <div>
+                      <h3 className="text-xs font-semibold text-muted">
+                        パスワードを忘れた旧アカウントの引き継ぎ
+                      </h3>
+                      <p className="mt-0.5 text-[11px] text-muted">
+                        パスワードが分からないメンバー向けに、24時間有効・1回限りの引き継ぎコードを発行できます。
+                      </p>
+                    </div>
+                    <div className="divide-y divide-line overflow-hidden rounded-xl border border-line bg-canvas/40">
+                      {legacyAccounts.map((acc) => {
+                        const issued = issuedCodes[acc.id];
+                        const isBusy = busyAction === `legacy:${acc.id}`;
+                        return (
+                          <div key={acc.id} className="space-y-2 px-3.5 py-2.5">
+                            <div className="flex items-center justify-between gap-2.5">
+                              <div className="flex min-w-0 items-center gap-2.5">
+                                <StudentAvatar
+                                  name={acc.displayName}
+                                  color={acc.color}
+                                  avatarUrl={acc.avatarUrl}
+                                  size="sm"
+                                />
+                                <div className="min-w-0">
+                                  <p className="truncate text-sm font-medium text-ink">
+                                    {acc.displayName}
+                                  </p>
+                                  {acc.hasActiveCode && (
+                                    <span className="inline-flex items-center rounded-full bg-emerald-500/12 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                                      発行済み
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={Boolean(busyAction)}
+                                onClick={() => void handleIssueLegacyCode(acc.id)}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-card-elevated px-2.5 py-1.5 text-[11px] font-semibold text-ink transition hover:bg-primary-soft hover:text-primary disabled:opacity-50 cursor-pointer"
+                              >
+                                {isBusy ? (
+                                  <LoaderCircle size={12} className="animate-spin" />
+                                ) : (
+                                  <KeyRound size={12} />
+                                )}
+                                <span>{acc.hasActiveCode ? '再発行' : 'コード発行'}</span>
+                              </button>
+                            </div>
+                            {issued && (
+                              <div className="flex items-center justify-between gap-2 rounded-lg bg-primary-soft/65 px-3 py-2">
+                                <div className="min-w-0">
+                                  <p className="m-0 font-mono text-sm font-extrabold tracking-widest text-ink">
+                                    {issued.code}
+                                  </p>
+                                  <p className="m-0 text-[10px] text-muted">
+                                    24時間有効・1回限り
+                                  </p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => void copyLegacyCode(acc.id, issued.code)}
+                                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-card px-2.5 py-1.5 text-[11px] font-bold text-ink transition hover:bg-card-subtle cursor-pointer"
+                                >
+                                  {copiedLegacyId === acc.id ? (
+                                    <Check size={12} />
+                                  ) : (
+                                    <Copy size={12} />
+                                  )}
+                                  <span>{copiedLegacyId === acc.id ? 'コピー済み' : 'コピー'}</span>
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
 
                 {/* Join another room */}
                 <section className="space-y-2 border-t border-line pt-4">

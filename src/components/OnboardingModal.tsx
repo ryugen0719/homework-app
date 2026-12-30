@@ -2,8 +2,9 @@
 
 import { useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
-import { ArrowRightLeft, Check, LoaderCircle, Sparkles } from 'lucide-react';
+import { ArrowRightLeft, Check, Eye, EyeOff, KeyRound, LoaderCircle, Sparkles } from 'lucide-react';
 import { type SchoolLevel } from '../lib/subject-classifier';
+import LegacyAccountPicker, { type LegacyAccountOption } from './LegacyAccountPicker';
 
 const SCHOOL_LEVEL_OPTIONS: ReadonlyArray<{ id: SchoolLevel; label: string }> = [
   { id: 'junior_high', label: '中学生' },
@@ -47,8 +48,11 @@ export default function OnboardingModal({
   const [color, setColor] = useState(initialColor || THEME_COLORS[0]);
   const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(initialSchoolLevel || 'high_school');
 
-  const [legacyName, setLegacyName] = useState('');
+  const [selectedLegacy, setSelectedLegacy] = useState<LegacyAccountOption | null>(null);
   const [legacyPassword, setLegacyPassword] = useState('');
+  const [legacyAuthMethod, setLegacyAuthMethod] = useState<'password' | 'recovery'>('password');
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [showLegacyPassword, setShowLegacyPassword] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -88,20 +92,30 @@ export default function OnboardingModal({
 
   async function handleMigrateLegacy(e: React.FormEvent) {
     e.preventDefault();
-    if (!legacyName.trim() || !legacyPassword.trim()) {
-      setError('以前の名前とパスワードを入力してください。');
+    if (!selectedLegacy) {
+      setError('引き継ぐアカウントを選択してください。');
+      return;
+    }
+    if (legacyAuthMethod === 'recovery') {
+      if (recoveryCode.replace(/[\s-]+/g, '').length < 8) {
+        setError('8桁の引き継ぎコードを入力してください。');
+        return;
+      }
+    } else if (!legacyPassword.trim()) {
+      setError('以前のパスワードを入力してください。');
       return;
     }
     setSubmitting(true);
     setError('');
     try {
+      const payload =
+        legacyAuthMethod === 'recovery'
+          ? { legacyStudentId: selectedLegacy.id, recoveryCode: recoveryCode.trim() }
+          : { legacyStudentId: selectedLegacy.id, legacyPassword: legacyPassword.trim() };
       const res = await fetch('/api/auth/migrate-legacy', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          legacyName: legacyName.trim(),
-          legacyPassword: legacyPassword.trim(),
-        }),
+        body: JSON.stringify(payload),
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
@@ -265,36 +279,101 @@ export default function OnboardingModal({
           ) : (
             <form onSubmit={handleMigrateLegacy} className="space-y-4">
               <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  以前ログインしていた名前
-                </label>
-                <input
-                  type="text"
-                  value={legacyName}
-                  onChange={(e) => setLegacyName(e.target.value)}
-                  placeholder="例: 生徒1"
-                  className="w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-primary"
-                  required
+                <p className="m-0 mb-1.5 block text-xs font-semibold text-ink">
+                  以前のアカウントを選ぶ
+                </p>
+                <LegacyAccountPicker
+                  selectedId={selectedLegacy?.id ?? ''}
+                  onSelect={(acc) => {
+                    setSelectedLegacy(acc);
+                    setError('');
+                  }}
+                  disabled={submitting}
                 />
               </div>
 
-              <div>
-                <label className="mb-1.5 block text-xs font-semibold text-ink">
-                  以前のパスワード
-                </label>
-                <input
-                  type="password"
-                  value={legacyPassword}
-                  onChange={(e) => setLegacyPassword(e.target.value)}
-                  placeholder="パスワード"
-                  className="w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 text-sm text-ink outline-none transition focus:border-primary"
-                  required
-                />
-              </div>
+              {legacyAuthMethod === 'password' ? (
+                <div className="space-y-2">
+                  <label className="block text-xs font-semibold text-ink">
+                    {selectedLegacy
+                      ? `「${selectedLegacy.displayName}」のパスワード`
+                      : '以前のパスワード'}
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showLegacyPassword ? 'text' : 'password'}
+                      autoComplete="current-password"
+                      value={legacyPassword}
+                      onChange={(e) => setLegacyPassword(e.target.value)}
+                      placeholder={selectedLegacy ? 'パスワードを入力' : '先にアカウントを選んでください'}
+                      disabled={!selectedLegacy || submitting}
+                      className="w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 pr-10 text-sm text-ink outline-none transition focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowLegacyPassword((v) => !v)}
+                      disabled={!selectedLegacy}
+                      aria-label={showLegacyPassword ? 'パスワードを隠す' : 'パスワードを表示'}
+                      className="absolute right-2 top-1/2 -translate-y-1/2 grid size-7 place-items-center rounded-lg text-muted transition hover:bg-card-subtle hover:text-ink disabled:opacity-40 cursor-pointer"
+                    >
+                      {showLegacyPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLegacyAuthMethod('recovery');
+                      setError('');
+                    }}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-primary hover:underline cursor-pointer"
+                  >
+                    <KeyRound size={12} />
+                    <span>パスワードを忘れた方はこちら（引き継ぎコードで連携）</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="m-0 rounded-xl bg-card-subtle/75 px-3 py-2 text-[11px] leading-relaxed text-muted">
+                    パスワードを忘れた場合は、自習室のオーナー（先生・管理者）に「引き継ぎコード」を発行してもらい、受け取った8桁のコードを入力してください。
+                  </p>
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-ink">
+                      引き継ぎコード（8桁）
+                    </label>
+                    <input
+                      type="text"
+                      value={recoveryCode}
+                      onChange={(e) => setRecoveryCode(e.target.value.toUpperCase())}
+                      placeholder={selectedLegacy ? '例: ABCD-2345' : '先にアカウントを選んでください'}
+                      disabled={!selectedLegacy || submitting}
+                      maxLength={12}
+                      className="w-full rounded-xl border border-line bg-canvas px-3.5 py-2.5 font-mono text-sm uppercase tracking-wider text-ink outline-none transition focus:border-primary disabled:opacity-50 disabled:cursor-not-allowed"
+                      required
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLegacyAuthMethod('password');
+                      setError('');
+                    }}
+                    className="text-[11px] font-medium text-muted hover:text-ink hover:underline cursor-pointer"
+                  >
+                    パスワード入力に戻る
+                  </button>
+                </div>
+              )}
 
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={
+                  submitting ||
+                  !selectedLegacy ||
+                  (legacyAuthMethod === 'recovery'
+                    ? recoveryCode.replace(/[\s-]+/g, '').length < 8
+                    : !legacyPassword.trim())
+                }
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 py-2.5 text-sm font-semibold text-white transition hover:opacity-95 disabled:opacity-60"
               >
                 {submitting && <LoaderCircle size={16} className="animate-spin" />}
