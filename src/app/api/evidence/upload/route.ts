@@ -1,6 +1,7 @@
 import { handleUpload, type HandleUploadBody } from '@vercel/blob/client';
 import { NextResponse } from 'next/server';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../lib/firestore-quota';
+import { checkRateLimit } from '../../../../lib/login-rate-limit';
 import { authenticateOrQuota, database, isStudentDate, parseEvidencePath, sessionsFromDay } from '../../../../lib/homework-server';
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024;
@@ -14,6 +15,20 @@ export async function POST(request: Request) {
   if (quotaResponse) return quotaResponse;
   if (!auth || auth.role !== 'student') return respond('この操作はできません', 403);
   if (!process.env.BLOB_READ_WRITE_TOKEN) return respond('画像保存の設定がありません', 503);
+
+  const rate = checkRateLimit(request, 'evidence-upload', 20, 60_000);
+  if (!rate.allowed) {
+    return NextResponse.json(
+      { error: 'アップロード回数が多すぎます。しばらく待ってから再度お試しください。' },
+      {
+        status: 429,
+        headers: {
+          'Cache-Control': 'no-store',
+          'Retry-After': String(rate.retryAfterSec),
+        },
+      }
+    );
+  }
 
   try {
     const body = (await request.json()) as HandleUploadBody;

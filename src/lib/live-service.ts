@@ -154,7 +154,28 @@ export async function getLiveStateForStudent(
           .filter(([, entry]) => entry?.rankingOptOut || entry?.suspended)
           .map(([sid]) => sid)
       );
-      const studyRoomEvents = sanitizeStudyRoomEvents(data.recentEvents).filter(
+      const rawEvents = sanitizeStudyRoomEvents(data.recentEvents);
+      // Events from members who already finished their timer are no longer in `entries`;
+      // check their student docs so opted-out/suspended users do not reappear in recentEvents.
+      const missingEventAuthorIds = Array.from(
+        new Set(
+          rawEvents
+            .map((ev) => ev.studentId)
+            .filter((sid) => sid && sid !== studentId && !entries[sid])
+        )
+      );
+      if (missingEventAuthorIds.length > 0) {
+        const docs = await Promise.all(
+          missingEventAuthorIds.map((sid) => db.collection('students').doc(sid).get())
+        );
+        docs.forEach((doc, idx) => {
+          const sData = doc.exists ? doc.data() || {} : {};
+          if (sData.rankingOptOut || sData.status === 'suspended') {
+            optedOutIds.add(missingEventAuthorIds[idx]);
+          }
+        });
+      }
+      const studyRoomEvents = rawEvents.filter(
         (ev) => ev.studentId === studentId || !optedOutIds.has(ev.studentId)
       );
       return {

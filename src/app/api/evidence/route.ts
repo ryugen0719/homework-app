@@ -1,7 +1,8 @@
 import { get } from '@vercel/blob';
 import { NextRequest, NextResponse } from 'next/server';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
 import {
-  authenticate,
+  authenticateOrQuota,
   database,
   getGroupMemberIds,
   parseEvidencePath,
@@ -9,7 +10,8 @@ import {
 } from '../../../lib/homework-server';
 
 export async function GET(request: NextRequest) {
-  const auth = await authenticate(request);
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
   if (!auth) return new NextResponse('Not found', { status: 404 });
 
   const pathname = request.nextUrl.searchParams.get('pathname') || '';
@@ -19,14 +21,14 @@ export async function GET(request: NextRequest) {
   const db = database();
   const isOwner = auth.studentId === evidence.studentId;
 
-  if (!isOwner) {
-    const memberIds = await getGroupMemberIds(db, auth.groupId);
-    if (!memberIds.includes(evidence.studentId)) {
-      return new NextResponse('Not found', { status: 404 });
-    }
-  }
-
   try {
+    if (!isOwner) {
+      const memberIds = await getGroupMemberIds(db, auth.groupId);
+      if (!memberIds.includes(evidence.studentId)) {
+        return new NextResponse('Not found', { status: 404 });
+      }
+    }
+
     let snapshot = await db.collection('students').doc(evidence.studentId).collection('days').doc(evidence.date).get();
     if (!snapshot.exists && evidence.studentId === 'default-student') {
       snapshot = await db.collection('days').doc(evidence.date).get();
@@ -55,7 +57,8 @@ export async function GET(request: NextRequest) {
         'Cache-Control': 'private, max-age=86400',
       },
     });
-  } catch {
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
     return new NextResponse('Image unavailable', { status: 503, headers: { 'Cache-Control': 'no-store' } });
   }
 }

@@ -187,7 +187,7 @@ export async function ensureBoardSeeded(
     );
   });
 
-  invalidateBoardCache();
+  invalidateBoardCache(boardId);
 }
 
 export async function syncBoardPostUpsert(
@@ -251,6 +251,41 @@ export async function syncBoardPostUpsert(
     const currentPrevBucketId =
       typeof latestData.prevBucketId === 'string' ? latestData.prevBucketId : null;
 
+    // すでに latest に存在しない場合はアーカイブバケットを確認し、重複作成を防ぐ
+    const existsInLatest = currentPosts.some((p) => p.id === incoming.id && p.studentId === studentId);
+    if (!existsInLatest) {
+      const candidateArchiveIds = Array.from(
+        new Set(
+          [
+            /^\d{4}-\d{2}/.test(session.createdAt)
+              ? `archive_${session.createdAt.slice(0, 7).replace('-', '')}`
+              : null,
+            currentPrevBucketId,
+          ].filter((id): id is string => Boolean(id && /^archive_\d{6}$/.test(id)))
+        )
+      );
+      for (const candidateId of candidateArchiveIds) {
+        const candidateRef = boardRef.collection('buckets').doc(candidateId);
+        const candidateSnap = await tx.get(candidateRef);
+        if (!candidateSnap.exists) continue;
+        const candidateData = (candidateSnap.data() as Partial<BoardBucketDoc>) || {};
+        const candidatePosts = Array.isArray(candidateData.posts) ? candidateData.posts : [];
+        const idx = candidatePosts.findIndex((p) => p.id === incoming.id && p.studentId === studentId);
+        if (idx >= 0) {
+          const nextArchive = [...candidatePosts];
+          nextArchive[idx] = {
+            ...candidatePosts[idx],
+            ...incoming,
+            reactions: candidatePosts[idx].reactions || {},
+            comments: candidatePosts[idx].comments || [],
+          };
+          tx.update(candidateRef, { posts: nextArchive, updatedAt: nowIso });
+          tx.set(boardRef, { boardId, updatedAt: nowIso }, { merge: true });
+          return;
+        }
+      }
+    }
+
     const { latestPosts, overflowPosts, updatedExisting } = upsertPostWithRotation(
       currentPosts,
       incoming,
@@ -298,7 +333,7 @@ export async function syncBoardPostUpsert(
     }
   });
 
-  invalidateBoardCache();
+  invalidateBoardCache(boardId);
 }
 
 export async function syncBoardPostPhoto(
@@ -310,7 +345,8 @@ export async function syncBoardPostPhoto(
 ): Promise<void> {
   if (!groupId) return;
   const boardId = await resolveBoardId(groupId);
-  const latestRef = db.collection('studyBoards').doc(boardId).collection('buckets').doc('latest');
+  const boardRef = db.collection('studyBoards').doc(boardId);
+  const latestRef = boardRef.collection('buckets').doc('latest');
   const nowIso = new Date().toISOString();
 
   await db.runTransaction(async (tx) => {
@@ -319,14 +355,30 @@ export async function syncBoardPostPhoto(
     const data = (snap.data() as Partial<BoardBucketDoc>) || {};
     const posts = Array.isArray(data.posts) ? data.posts : [];
     const idx = posts.findIndex((p) => p.id === sessionId && p.studentId === studentId);
-    if (idx < 0) return;
+    if (idx >= 0) {
+      const next = [...posts];
+      next[idx] = { ...next[idx], evidencePath, updatedAt: nowIso };
+      tx.update(latestRef, { posts: next, updatedAt: nowIso });
+      return;
+    }
 
-    const next = [...posts];
-    next[idx] = { ...next[idx], evidencePath, updatedAt: nowIso };
-    tx.update(latestRef, { posts: next, updatedAt: nowIso });
+    const prevBucketId = typeof data.prevBucketId === 'string' ? data.prevBucketId : null;
+    if (prevBucketId && /^archive_\d{6}$/.test(prevBucketId)) {
+      const archiveRef = boardRef.collection('buckets').doc(prevBucketId);
+      const archiveSnap = await tx.get(archiveRef);
+      if (!archiveSnap.exists) return;
+      const archiveData = (archiveSnap.data() as Partial<BoardBucketDoc>) || {};
+      const archivePosts = Array.isArray(archiveData.posts) ? archiveData.posts : [];
+      const aIdx = archivePosts.findIndex((p) => p.id === sessionId && p.studentId === studentId);
+      if (aIdx >= 0) {
+        const nextArchive = [...archivePosts];
+        nextArchive[aIdx] = { ...nextArchive[aIdx], evidencePath, updatedAt: nowIso };
+        tx.update(archiveRef, { posts: nextArchive, updatedAt: nowIso });
+      }
+    }
   });
 
-  invalidateBoardCache();
+  invalidateBoardCache(boardId);
 }
 
 export async function syncBoardPostDelete(
@@ -337,7 +389,8 @@ export async function syncBoardPostDelete(
 ): Promise<void> {
   if (!groupId) return;
   const boardId = await resolveBoardId(groupId);
-  const latestRef = db.collection('studyBoards').doc(boardId).collection('buckets').doc('latest');
+  const boardRef = db.collection('studyBoards').doc(boardId);
+  const latestRef = boardRef.collection('buckets').doc('latest');
   const nowIso = new Date().toISOString();
 
   await db.runTransaction(async (tx) => {
@@ -346,11 +399,28 @@ export async function syncBoardPostDelete(
     const data = (snap.data() as Partial<BoardBucketDoc>) || {};
     const posts = Array.isArray(data.posts) ? data.posts : [];
     const filtered = posts.filter((p) => !(p.id === sessionId && p.studentId === studentId));
-    if (filtered.length === posts.length) return;
-    tx.update(latestRef, { posts: filtered, updatedAt: nowIso });
+    if (filtered.length !== posts.length) {
+      tx.update(latestRef, { posts: filtered, updatedAt: nowIso });
+      return;
+    }
+
+    const prevBucketId = typeof data.prevBucketId === 'string' ? data.prevBucketId : null;
+    if (prevBucketId && /^archive_\d{6}$/.test(prevBucketId)) {
+      const archiveRef = boardRef.collection('buckets').doc(prevBucketId);
+      const archiveSnap = await tx.get(archiveRef);
+      if (!archiveSnap.exists) return;
+      const archiveData = (archiveSnap.data() as Partial<BoardBucketDoc>) || {};
+      const archivePosts = Array.isArray(archiveData.posts) ? archiveData.posts : [];
+      const nextArchive = archivePosts.filter(
+        (p) => !(p.id === sessionId && p.studentId === studentId)
+      );
+      if (nextArchive.length !== archivePosts.length) {
+        tx.update(archiveRef, { posts: nextArchive, updatedAt: nowIso });
+      }
+    }
   });
 
-  invalidateBoardCache();
+  invalidateBoardCache(boardId);
 }
 
 export async function syncBoardStudentMeta(
@@ -415,7 +485,7 @@ export async function syncBoardStudentMeta(
     }
   });
 
-  invalidateBoardCache();
+  invalidateBoardCache(boardId);
 }
 
 /**
@@ -453,83 +523,95 @@ export async function loadHistoricalBoardPosts(
         .map((d) => String(d.data()?.studentId || d.id))
     : [];
 
-  const collected: BoardPost[] = [];
+  const perStudentResults = await Promise.all(
+    studentIds.map(async (studentId) => {
+      const sDoc = await db.collection('students').doc(studentId).get();
+      if (!sDoc.exists) return [] as BoardPost[];
+      const sData = sDoc.data() || {};
+      if (sData.status === 'suspended') return [] as BoardPost[];
 
-  for (const studentId of studentIds) {
-    const sDoc = await db.collection('students').doc(studentId).get();
-    if (!sDoc.exists) continue;
-    const sData = sDoc.data() || {};
-    if (sData.status === 'suspended') continue;
+      const authorName = (sData.displayName as string) || (sData.name as string) || 'ユーザー';
+      const authorColor = (sData.color as string) || DEFAULT_STUDENT_COLORS[0];
+      const authorIcon = (sData.icon as string) || DEFAULT_STUDENT_ICONS[0];
+      const authorAvatarUrl =
+        typeof sData.avatarUrl === 'string' && sData.avatarUrl ? sData.avatarUrl : undefined;
+      const authorSchoolLevel: SchoolLevel = isValidSchoolLevel(sData.schoolLevel)
+        ? sData.schoolLevel
+        : 'high_school';
 
-    const authorName = (sData.displayName as string) || (sData.name as string) || 'ユーザー';
-    const authorColor = (sData.color as string) || DEFAULT_STUDENT_COLORS[0];
-    const authorIcon = (sData.icon as string) || DEFAULT_STUDENT_ICONS[0];
-    const authorAvatarUrl =
-      typeof sData.avatarUrl === 'string' && sData.avatarUrl ? sData.avatarUrl : undefined;
-    const authorSchoolLevel: SchoolLevel = isValidSchoolLevel(sData.schoolLevel)
-      ? sData.schoolLevel
-      : 'high_school';
+      const [daysSnap, legacySnap] = await Promise.all([
+        db
+          .collection('students')
+          .doc(studentId)
+          .collection('days')
+          .where(FieldPath.documentId(), '<=', beforeDate)
+          .orderBy(FieldPath.documentId(), 'desc')
+          .limit(90)
+          .get(),
+        studentId === 'default-student'
+          ? db
+              .collection('days')
+              .where(FieldPath.documentId(), '<=', beforeDate)
+              .orderBy(FieldPath.documentId(), 'desc')
+              .limit(90)
+              .get()
+          : Promise.resolve(null),
+      ]);
 
-    const daysSnap = await db
-      .collection('students')
-      .doc(studentId)
-      .collection('days')
-      .where(FieldPath.documentId(), '<=', beforeDate)
-      .get();
-
-    const dayDocs = new Map<string, FirebaseFirestore.DocumentData>();
-    for (const d of daysSnap.docs) {
-      if (/^\d{4}-\d{2}-\d{2}$/.test(d.id)) {
-        dayDocs.set(d.id, d.data() || {});
-      }
-    }
-
-    if (studentId === 'default-student') {
-      const legacySnap = await db
-        .collection('days')
-        .where(FieldPath.documentId(), '<=', beforeDate)
-        .get();
-      for (const d of legacySnap.docs) {
-        if (/^\d{4}-\d{2}-\d{2}$/.test(d.id) && !dayDocs.has(d.id)) {
+      const dayDocs = new Map<string, FirebaseFirestore.DocumentData>();
+      for (const d of daysSnap.docs) {
+        if (/^\d{4}-\d{2}-\d{2}$/.test(d.id)) {
           dayDocs.set(d.id, d.data() || {});
         }
       }
-    }
-
-    for (const [date, data] of dayDocs.entries()) {
-      const sessions = sessionsFromDay(data);
-      for (const session of sessions) {
-        const createdAt = session.createdAt || `${date}T12:00:00+09:00`;
-        const createdMs = Date.parse(createdAt) || 0;
-
-        if (!Number.isNaN(beforeCreatedMs)) {
-          if (createdMs >= beforeCreatedMs) continue;
-        } else if (date >= beforeDate) {
-          continue;
+      if (legacySnap) {
+        for (const d of legacySnap.docs) {
+          if (/^\d{4}-\d{2}-\d{2}$/.test(d.id) && !dayDocs.has(d.id)) {
+            dayDocs.set(d.id, d.data() || {});
+          }
         }
-
-        collected.push({
-          id: session.id,
-          studentId,
-          authorName,
-          authorColor,
-          authorIcon,
-          ...(authorAvatarUrl ? { authorAvatarUrl } : {}),
-          authorSchoolLevel,
-          date,
-          content: session.content,
-          ...(session.subject ? { subject: session.subject } : {}),
-          ...(session.minutes !== undefined ? { minutes: session.minutes } : {}),
-          ...(session.evidencePath ? { evidencePath: session.evidencePath } : {}),
-          ...(session.source ? { source: session.source } : {}),
-          createdAt,
-          updatedAt: session.updatedAt || createdAt,
-          reactions: {},
-          comments: [],
-        });
       }
-    }
-  }
+
+      const posts: BoardPost[] = [];
+      for (const [date, data] of dayDocs.entries()) {
+        const sessions = sessionsFromDay(data);
+        for (const session of sessions) {
+          if (session.shareToBoard === false) continue;
+          const createdAt = session.createdAt || `${date}T12:00:00+09:00`;
+          const createdMs = Date.parse(createdAt) || 0;
+
+          if (!Number.isNaN(beforeCreatedMs)) {
+            if (createdMs >= beforeCreatedMs) continue;
+          } else if (date >= beforeDate) {
+            continue;
+          }
+
+          posts.push({
+            id: session.id,
+            studentId,
+            authorName,
+            authorColor,
+            authorIcon,
+            ...(authorAvatarUrl ? { authorAvatarUrl } : {}),
+            authorSchoolLevel,
+            date,
+            content: session.content,
+            ...(session.subject ? { subject: session.subject } : {}),
+            ...(session.minutes !== undefined ? { minutes: session.minutes } : {}),
+            ...(session.evidencePath ? { evidencePath: session.evidencePath } : {}),
+            ...(session.source ? { source: session.source } : {}),
+            createdAt,
+            updatedAt: session.updatedAt || createdAt,
+            reactions: {},
+            comments: [],
+          });
+        }
+      }
+      return posts;
+    })
+  );
+
+  const collected = perStudentResults.flat();
 
   collected.sort((a, b) => {
     const tA = Date.parse(a.createdAt) || 0;
@@ -630,7 +712,7 @@ export async function pushTimelineCommentNotifications(
     })
   );
 
-  invalidateBoardCache();
+  invalidateBoardCache(boardId);
   invalidateChatCache();
 }
 
@@ -673,7 +755,7 @@ export async function removeTimelineCommentNotification(
     })
   );
 
-  invalidateBoardCache();
+  invalidateBoardCache(boardId);
   invalidateChatCache();
 }
 
@@ -730,7 +812,7 @@ export async function markTimelineNotificationsRead(
       },
       { merge: true }
     );
-  invalidateBoardCache();
+  invalidateBoardCache(boardId);
   invalidateChatCache();
   return nowIso;
 }

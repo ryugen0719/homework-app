@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import crypto from 'node:crypto';
 import { FieldPath } from 'firebase-admin/firestore';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
 import {
@@ -553,7 +552,8 @@ export async function GET(request: NextRequest) {
     });
   } catch (error) {
     if (isFirestoreQuotaError(error)) return quotaExceededResponse();
-    return respondError('ランキングを取得できませんでした: ' + (error instanceof Error ? error.message : 'Unknown error'), 500);
+    console.error('Ranking GET error:', error);
+    return respondError('ランキングを取得できませんでした', 500);
   }
 }
 
@@ -594,42 +594,9 @@ export async function POST(request: NextRequest) {
       return json({ success: true, rankingOptOut: optOut });
     }
 
-    // 2. 招待コードで参加
+    // 2. 招待コードで参加（廃止済み: /api/groups を使用）
     if (action === 'join-group') {
-      const inviteCode = typeof body.inviteCode === 'string' ? body.inviteCode.trim().toUpperCase() : '';
-      if (!inviteCode) return respondError('招待コードを入力してください', 400);
-
-      const groupQuery = await db.collection('groups').where('inviteCode', '==', inviteCode).limit(1).get();
-      if (groupQuery.empty) return respondError('招待コードが見つかりません', 404);
-
-      const targetGroup = groupQuery.docs[0];
-      const groupId = targetGroup.id;
-
-      // メンバー数チェック
-      const membersSnap = await db.collection('groups').doc(groupId).collection('members').get();
-      if (membersSnap.size >= MAX_MEMBERS_PER_GROUP) {
-        return respondError(`グループの定員（最大${MAX_MEMBERS_PER_GROUP}人）に達しています`, 400);
-      }
-
-      const studentId = auth.role === 'student' ? auth.studentId : typeof body.studentId === 'string' ? body.studentId : '';
-      if (!studentId) return respondError('対象の生徒IDが指定されていません', 400);
-
-      const studentDoc = await db.collection('students').doc(studentId).get();
-      if (!studentDoc.exists) return respondError('生徒が見つかりません', 404);
-      const studentData = studentDoc.data() || {};
-
-      await db.collection('groups').doc(groupId).collection('members').doc(studentId).set({
-        studentId,
-        teacherId: studentData.teacherId || 'default-teacher',
-        displayName: studentData.displayName || studentData.name || '生徒',
-        color: studentData.color || '#0F6F65',
-        icon: studentData.icon || 'book',
-        status: 'active',
-        joinedAt: new Date().toISOString(),
-      });
-
-      invalidateRankingCache();
-      return json({ success: true, groupId });
+      return respondError('この操作は廃止されました。/api/groups を使用してください', 410);
     }
 
     // 3. 新規グループ作成（廃止済み: /api/groups を使用）

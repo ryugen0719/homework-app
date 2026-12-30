@@ -13,9 +13,9 @@ interface HomeworkServerCacheStore {
   boardCache: Map<string, CacheEntry<unknown>>;
 }
 
-const AUTH_CACHE_TTL_MS = 60_000;
+const AUTH_CACHE_TTL_MS = 15_000;
 const AUTH_CACHE_MAX_SIZE = 500;
-const USER_GROUP_CACHE_TTL_MS = 300_000;
+const USER_GROUP_CACHE_TTL_MS = 60_000;
 const RANKING_CACHE_TTL_MS = 30_000;
 const RANKING_CACHE_MAX_SIZE = 100;
 const CHAT_ROOMS_CACHE_TTL_MS = 15_000;
@@ -160,8 +160,22 @@ export function setCachedChatRooms(key: string, value: unknown): void {
   );
 }
 
-export function invalidateChatCache(): void {
-  getStore().chatRoomsCache.clear();
+export function invalidateChatCache(roomId?: string): void {
+  const { chatRoomsCache } = getStore();
+  if (!roomId) {
+    chatRoomsCache.clear();
+    return;
+  }
+  for (const key of chatRoomsCache.keys()) {
+    if (
+      key === roomId ||
+      key.startsWith(`${roomId}:`) ||
+      key.includes(`:${roomId}:`) ||
+      key.endsWith(`:${roomId}`)
+    ) {
+      chatRoomsCache.delete(key);
+    }
+  }
 }
 
 export function getCachedBoard<T>(key: string): T | null {
@@ -178,6 +192,20 @@ export function setCachedBoard(key: string, value: unknown): void {
   );
 }
 
-export function invalidateBoardCache(): void {
-  getStore().boardCache.clear();
+export function invalidateBoardCache(boardId?: string): void {
+  const { boardCache } = getStore();
+  if (!boardId) {
+    boardCache.clear();
+    return;
+  }
+  for (const key of boardCache.keys()) {
+    if (
+      key === boardId ||
+      key.startsWith(`${boardId}:`) ||
+      key.includes(`:${boardId}:`) ||
+      key.endsWith(`:${boardId}`)
+    ) {
+      boardCache.delete(key);
+    }
+  }
 }

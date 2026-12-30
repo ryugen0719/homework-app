@@ -7,7 +7,6 @@ import {
 } from './points';
 import {
   CUSTOM_SUBJECT_COLOR_OPTIONS,
-  isValidSchoolLevel,
   isValidSubjectCategoryId,
   normalizeSubjectName,
   type CustomSubject,
@@ -25,7 +24,7 @@ import {
   setCachedUserGroupId,
 } from './server-cache';
 import { readSessionFromRequest } from './auth-session';
-import { sanitizeAvatarConfig, type VoxelAvatarConfig } from './avatar-config';
+import { type VoxelAvatarConfig } from './avatar-config';
 import { sanitizeStudySpot, type StudySpot } from './study-desk';
 
 export type AppRole = 'teacher' | 'student';
@@ -81,7 +80,9 @@ export async function recordSyncTombstone(
     .collection('syncTombstones')
     .doc(sessionId)
     .set(doc)
-    .catch(() => undefined);
+    .catch((error) => {
+      console.error('recordSyncTombstone failed:', error);
+    });
 }
 
 export type LiveTimerStatus = 'running' | 'paused';
@@ -353,7 +354,7 @@ export function database() {
 }
 
 export async function generateUniqueInviteCode(db: FirebaseFirestore.Firestore): Promise<string> {
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 12; attempt++) {
     const bytes = crypto.randomBytes(6);
     let code = '';
     for (let i = 0; i < 6; i++) {
@@ -362,7 +363,12 @@ export async function generateUniqueInviteCode(db: FirebaseFirestore.Firestore):
     const existing = await db.collection('groups').where('inviteCode', '==', code).limit(1).get();
     if (existing.empty) return code;
   }
-  return crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 8);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const code = crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 8);
+    const existing = await db.collection('groups').where('inviteCode', '==', code).limit(1).get();
+    if (existing.empty) return code;
+  }
+  throw new Error('Could not generate a unique invite code');
 }
 
 export async function createPersonalGroup(
@@ -802,7 +808,9 @@ export async function removeGroupLiveEntry(
         }
         tx.update(stateRef, updates);
       })
-      .catch(() => undefined);
+      .catch((error) => {
+        console.error('removeGroupLiveEntry (leave event) failed:', error);
+      });
     return;
   }
 
@@ -811,7 +819,9 @@ export async function removeGroupLiveEntry(
       [`entries.${studentId}`]: FieldValue.delete(),
       updatedAt: nowIso,
     })
-    .catch(() => undefined);
+    .catch((error) => {
+      console.error('removeGroupLiveEntry failed:', error);
+    });
 }
 
 export async function syncGroupLiveStudentMeta(
@@ -830,7 +840,10 @@ export async function syncGroupLiveStudentMeta(
   if (!groupId) return;
 
   const stateRef = db.collection('groups').doc(groupId).collection('state').doc('live');
-  const snap = await stateRef.get().catch(() => null);
+  const snap = await stateRef.get().catch((error) => {
+    console.error('syncGroupLiveStudentMeta read failed:', error);
+    return null;
+  });
   if (!snap?.exists) return;
 
   const data = snap.data() as Partial<GroupLiveStateDoc> | undefined;
@@ -845,7 +858,9 @@ export async function syncGroupLiveStudentMeta(
   if (patch.rankingOptOut !== undefined) updates[`entries.${studentId}.rankingOptOut`] = patch.rankingOptOut;
   if (patch.suspended !== undefined) updates[`entries.${studentId}.suspended`] = patch.suspended;
 
-  await stateRef.update(updates).catch(() => undefined);
+  await stateRef.update(updates).catch((error) => {
+    console.error('syncGroupLiveStudentMeta update failed:', error);
+  });
 }
 
 export function weekStartFor(date: string) {
@@ -989,160 +1004,6 @@ export function verifyPassword(password: string, hash: string, salt: string): bo
   } catch {
     return false;
   }
-}
-
-/**
- * 先生の認証資格情報を取得
- */
-export function getTeacherCredentials() {
-  const name = process.env.TEACHER_NAME || '先生';
-  const password = process.env.TEACHER_PASSWORD || 'teacher1234';
-  return { name, password };
-}
-
-/**
- * 先生のパスワードを検証（Firestore にカスタムパスワードが保存されている場合はそちらを優先）
- */
-export async function verifyTeacherPassword(password: string): Promise<boolean> {
-  try {
-    const db = database();
-    const doc = await db.collection('settings').doc('teacher').get();
-    if (doc.exists) {
-      const data = doc.data() || {};
-      if (typeof data.passwordHash === 'string' && typeof data.passwordSalt === 'string') {
-        return verifyPassword(password, data.passwordHash, data.passwordSalt);
-      }
-    }
-  } catch {
-    // Firestore 読み取りエラー時は環境変数フォールバックへ
-  }
-
-  // 環境変数 TEACHER_PASSWORD が明示設定されている場合はそれのみ許可（ハードコード初期値を通さない）
-  if (process.env.TEACHER_PASSWORD) {
-    return password === process.env.TEACHER_PASSWORD;
-  }
-
-  return process.env.NODE_ENV !== 'production' && password === 'teacher1234';
-}
-
-/**
- * 先生のパスワードを Firestore にハッシュ保存して更新
- */
-export async function updateTeacherPassword(newPassword: string): Promise<void> {
-  const db = database();
-  const { hash, salt } = hashPassword(newPassword);
-  await db.collection('settings').doc('teacher').set(
-    {
-      passwordHash: hash,
-      passwordSalt: salt,
-      updatedAt: new Date().toISOString(),
-    },
-    { merge: true }
-  );
-}
-
-/**
- * 初期生徒が存在することを確認し、なければ作成する
- */
-export async function ensureDefaultStudent(teacherId = 'default-teacher'): Promise<Student> {
-  const db = database();
-  const defaultRef = db.collection('students').doc('default-student');
-  const snapshot = await defaultRef.get();
-  const studentToken = process.env.STUDENT_TOKEN || crypto.randomBytes(32).toString('base64url');
-
-  if (snapshot.exists) {
-    const data = snapshot.data() || {};
-    // パスワードがまだ登録されていない場合はデフォルトパスワード '1234' をセット
-    if (!data.passwordHash) {
-      const defaultPw = '1234';
-      const { hash, salt } = hashPassword(defaultPw);
-      await defaultRef.update({
-        passwordHash: hash,
-        passwordSalt: salt,
-        passwordPlain: defaultPw,
-        updatedAt: new Date().toISOString(),
-      });
-      data.passwordHash = hash;
-      data.passwordSalt = salt;
-      data.passwordPlain = defaultPw;
-    }
-
-    return {
-      id: 'default-student',
-      teacherId: data.teacherId || teacherId,
-      name: data.name || '生徒 1',
-      displayName: data.displayName || '生徒1',
-      color: data.color || DEFAULT_STUDENT_COLORS[0],
-      icon: data.icon || DEFAULT_STUDENT_ICONS[0],
-      avatarUrl: data.avatarUrl || '',
-      token: data.token || studentToken,
-      status: (data.status as 'active' | 'suspended') || 'active',
-      rankingOptOut: Boolean(data.rankingOptOut),
-      schoolLevel: isValidSchoolLevel(data.schoolLevel) ? data.schoolLevel : 'high_school',
-      customSubjects: sanitizeCustomSubjects(data.customSubjects),
-      pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
-      avatarConfig: sanitizeAvatarConfig(data.avatarConfig),
-      passwordHash: data.passwordHash,
-      passwordSalt: data.passwordSalt,
-      passwordPlain: data.passwordPlain || '1234',
-      createdAt: data.createdAt || new Date().toISOString(),
-      updatedAt: data.updatedAt || new Date().toISOString(),
-    };
-  }
-
-  const defaultPw = '1234';
-  const { hash, salt } = hashPassword(defaultPw);
-
-  const newStudent: Student = {
-    id: 'default-student',
-    teacherId,
-    name: '生徒 1',
-    displayName: '生徒1',
-    color: DEFAULT_STUDENT_COLORS[0],
-    icon: DEFAULT_STUDENT_ICONS[0],
-    token: studentToken,
-    status: 'active',
-    rankingOptOut: false,
-    passwordHash: hash,
-    passwordSalt: salt,
-    passwordPlain: defaultPw,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-  };
-
-  await defaultRef.set(newStudent);
-  return newStudent;
-}
-
-/**
- * 先生が管理する全生徒の一覧を取得
- */
-export async function getStudentsForTeacher(teacherId = 'default-teacher'): Promise<Student[]> {
-  const db = database();
-  await ensureDefaultStudent(teacherId);
-  const snapshot = await db.collection('students').where('teacherId', '==', teacherId).get();
-  return snapshot.docs.map((doc) => {
-    const data = doc.data();
-    return {
-      id: doc.id,
-      teacherId: data.teacherId || teacherId,
-      name: data.name || '生徒',
-      displayName: data.displayName || data.name || '生徒',
-      color: data.color || DEFAULT_STUDENT_COLORS[0],
-      icon: data.icon || DEFAULT_STUDENT_ICONS[0],
-      avatarUrl: data.avatarUrl || '',
-      token: data.token || '',
-      status: (data.status as 'active' | 'suspended') || 'active',
-      rankingOptOut: Boolean(data.rankingOptOut),
-      schoolLevel: isValidSchoolLevel(data.schoolLevel) ? data.schoolLevel : 'high_school',
-      customSubjects: sanitizeCustomSubjects(data.customSubjects),
-      pinnedSubjects: sanitizePinnedSubjects(data.pinnedSubjects),
-      avatarConfig: sanitizeAvatarConfig(data.avatarConfig),
-      passwordPlain: data.passwordPlain || '',
-      createdAt: data.createdAt || '',
-      updatedAt: data.updatedAt || '',
-    };
-  }).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
 /**

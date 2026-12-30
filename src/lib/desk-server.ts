@@ -43,6 +43,7 @@ interface DeskLedgerEntry {
 interface DeskProgressDoc {
   version: 1;
   startedAt: string;
+  foldedBeforeAt?: string;
   baseSubjectMinutes: Record<SubjectCategoryId, number>;
   sessionLedger: Record<string, DeskLedgerEntry>;
   subjectMinutes: Record<SubjectCategoryId, number>;
@@ -158,6 +159,9 @@ function parseDeskDoc(raw: unknown, nowIso: string): DeskProgressDoc {
   return {
     version: 1,
     startedAt: typeof d.startedAt === 'string' && d.startedAt ? d.startedAt : nowIso,
+    ...(typeof d.foldedBeforeAt === 'string' && d.foldedBeforeAt
+      ? { foldedBeforeAt: d.foldedBeforeAt }
+      : {}),
     baseSubjectMinutes,
     sessionLedger,
     subjectMinutes,
@@ -202,17 +206,26 @@ function foldOldLedgerEntriesIfNeeded(doc: DeskProgressDoc, nowMs: number): void
   const keep: Record<string, DeskLedgerEntry> = {};
   const removeTargetCount = Math.max(100, entries.length - MAX_LEDGER_ENTRIES);
   let removed = 0;
+  let maxFoldedMs = doc.foldedBeforeAt ? Date.parse(doc.foldedBeforeAt) || 0 : 0;
+  let maxFoldedIso = doc.foldedBeforeAt || '';
 
   for (const [sid, entry] of entries) {
     const tMs = Date.parse(entry.updatedAt) || 0;
     if (removed < removeTargetCount && (tMs < cutoffMs || entries.length - removed > MAX_LEDGER_ENTRIES)) {
       doc.baseSubjectMinutes[entry.categoryId] += entry.minutes;
+      if (tMs > maxFoldedMs && entry.updatedAt) {
+        maxFoldedMs = tMs;
+        maxFoldedIso = entry.updatedAt;
+      }
       removed += 1;
     } else {
       keep[sid] = entry;
     }
   }
   doc.sessionLedger = keep;
+  if (maxFoldedIso) {
+    doc.foldedBeforeAt = maxFoldedIso;
+  }
 }
 
 function buildProgressView(doc: DeskProgressDoc, started: boolean): DeskProgressView {
@@ -347,11 +360,15 @@ export async function applyDeskSessionChange(
 
     const hasInLedger = Object.prototype.hasOwnProperty.call(doc.sessionLedger, input.sessionId);
 
-    // 機能導入前に作成された記録の編集・削除はカウント対象外
+    // 機能導入前・または既に baseSubjectMinutes へ畳み込み済みの過去記録は再計上しない
     if (!hasInLedger && input.isExisting && input.oldCreatedAt) {
       const oldMs = Date.parse(input.oldCreatedAt);
       const startMs = Date.parse(doc.startedAt);
-      if (!Number.isNaN(oldMs) && !Number.isNaN(startMs) && oldMs < startMs) {
+      const foldedMs = doc.foldedBeforeAt ? Date.parse(doc.foldedBeforeAt) : Number.NaN;
+      if (
+        (!Number.isNaN(oldMs) && !Number.isNaN(startMs) && oldMs < startMs) ||
+        (!Number.isNaN(oldMs) && !Number.isNaN(foldedMs) && oldMs <= foldedMs)
+      ) {
         return null;
       }
     }

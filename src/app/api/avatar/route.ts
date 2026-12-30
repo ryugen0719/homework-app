@@ -1,29 +1,46 @@
 import { get } from '@vercel/blob';
 import { NextRequest, NextResponse } from 'next/server';
-import { readSessionFromRequest } from '../../../lib/auth-session';
+import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
+import { authenticateOrQuota, database, getGroupMemberIds } from '../../../lib/homework-server';
 
-const VALID_AVATAR_PATH = /^avatars\/[a-zA-Z0-9_-]+-\d+\.(jpg|png|webp|gif)$/;
+const VALID_AVATAR_PATH = /^avatars\/([a-zA-Z0-9_-]+)-\d+\.(jpg|png|webp|gif)$/;
 const ALLOWED_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
 
+function respondError(message: string, status: number) {
+  return NextResponse.json({ error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
 export async function GET(request: NextRequest) {
-  const session = readSessionFromRequest(request);
-  if (!session) {
-    return new NextResponse('Unauthorized', { status: 401, headers: { 'Cache-Control': 'no-store' } });
+  const { auth, quotaResponse } = await authenticateOrQuota(request);
+  if (quotaResponse) return quotaResponse;
+  if (!auth) {
+    return respondError('認証が必要です', 401);
   }
 
   const pathname = request.nextUrl.searchParams.get('pathname') || '';
-  if (!VALID_AVATAR_PATH.test(pathname)) {
-    return new NextResponse('Not found', { status: 404 });
+  const match = VALID_AVATAR_PATH.exec(pathname);
+  if (!match) {
+    return respondError('画像が見つかりません', 404);
   }
 
+  const ownerStudentId = match[1];
+
   try {
+    if (ownerStudentId !== auth.studentId) {
+      const db = database();
+      const memberIds = await getGroupMemberIds(db, auth.groupId);
+      if (!memberIds.includes(ownerStudentId)) {
+        return respondError('画像が見つかりません', 404);
+      }
+    }
+
     const blob = await get(pathname, { access: 'private' });
     if (
       !blob ||
       blob.statusCode !== 200 ||
       !ALLOWED_CONTENT_TYPES.includes(blob.blob.contentType)
     ) {
-      return new NextResponse('Not found', { status: 404 });
+      return respondError('画像が見つかりません', 404);
     }
 
     return new NextResponse(blob.stream, {
@@ -35,7 +52,8 @@ export async function GET(request: NextRequest) {
         'X-Content-Type-Options': 'nosniff',
       },
     });
-  } catch {
-    return new NextResponse('Not found', { status: 404 });
+  } catch (error) {
+    if (isFirestoreQuotaError(error)) return quotaExceededResponse();
+    return respondError('画像が見つかりません', 404);
   }
 }

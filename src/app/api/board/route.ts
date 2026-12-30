@@ -38,6 +38,7 @@ import {
   invalidateBoardCache,
   setCachedBoard,
 } from '../../../lib/server-cache';
+import { isValidSchoolLevel } from '../../../lib/subject-classifier';
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, {
@@ -64,6 +65,7 @@ async function resolveBoardActor(db: FirebaseFirestore.Firestore, auth: AuthIden
     color: (sData.color as string) || DEFAULT_STUDENT_COLORS[0],
     icon: (sData.icon as string) || DEFAULT_STUDENT_ICONS[0],
     avatarUrl: (sData.avatarUrl as string) || '',
+    schoolLevel: isValidSchoolLevel(sData.schoolLevel) ? sData.schoolLevel : ('high_school' as const),
   };
 }
 
@@ -274,7 +276,7 @@ export async function POST(request: NextRequest) {
         },
         { merge: true }
       );
-      invalidateBoardCache();
+      invalidateBoardCache(boardId);
       return json({ ok: true });
     }
 
@@ -303,7 +305,7 @@ export async function POST(request: NextRequest) {
       });
 
       if (!updated) return respondError('投稿が見つかりませんでした', 404);
-      invalidateBoardCache();
+      invalidateBoardCache(boardId);
       return json({ ok: true, posts: updated });
     }
 
@@ -352,7 +354,7 @@ export async function POST(request: NextRequest) {
           // 通知書き込みエラーはコメント保存を失敗させない
         }
       }
-      invalidateBoardCache();
+      invalidateBoardCache(boardId);
       return json({ ok: true, comment: newComment, posts: result.posts });
     }
 
@@ -390,7 +392,7 @@ export async function POST(request: NextRequest) {
       } catch {
         // ignore notification cleanup failure
       }
-      invalidateBoardCache();
+      invalidateBoardCache(boardId);
       return json({ ok: true, posts: result.posts });
     }
 
@@ -415,6 +417,7 @@ export async function POST(request: NextRequest) {
         authorColor: actor.color,
         authorIcon: actor.icon,
         ...(actor.avatarUrl ? { authorAvatarUrl: actor.avatarUrl } : {}),
+        authorSchoolLevel: actor.schoolLevel,
         date: todayJst,
         content: rawText,
         createdAt: nowIso,
@@ -480,7 +483,7 @@ export async function POST(request: NextRequest) {
         return { posts: latestPosts, prevBucketId: nextPrevBucketId };
       });
 
-      invalidateBoardCache();
+      invalidateBoardCache(boardId);
       return json({ ok: true, post: newPost, posts: result.posts, prevBucketId: result.prevBucketId });
     }
 
@@ -508,7 +511,7 @@ export async function POST(request: NextRequest) {
 
       if (result.status === 404) return respondError('投稿が見つかりませんでした', 404);
       if (result.status === 403) return respondError('自分のつぶやきのみ削除できます', 403);
-      invalidateBoardCache();
+      invalidateBoardCache(boardId);
       return json({ ok: true, posts: result.posts });
     }
 

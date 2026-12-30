@@ -91,9 +91,32 @@ export async function PUT(request: Request) {
     if (typeof body.displayName === 'string' && body.displayName.trim()) {
       updates.displayName = body.displayName.trim().slice(0, 20);
     }
-    if (typeof body.color === 'string' && body.color.startsWith('#')) updates.color = body.color;
-    if (typeof body.icon === 'string' && body.icon.trim()) updates.icon = body.icon.trim();
-    if (typeof body.avatarUrl === 'string') updates.avatarUrl = body.avatarUrl.trim();
+    if (body.color !== undefined) {
+      if (typeof body.color !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(body.color.trim())) {
+        return respond('色の指定が正しくありません', 400);
+      }
+      updates.color = body.color.trim();
+    }
+    if (body.icon !== undefined) {
+      if (typeof body.icon !== 'string' || !DEFAULT_STUDENT_ICONS.includes(body.icon.trim())) {
+        return respond('アイコンの指定が正しくありません', 400);
+      }
+      updates.icon = body.icon.trim();
+    }
+    if (body.avatarUrl !== undefined) {
+      if (typeof body.avatarUrl !== 'string') {
+        return respond('アバターURLが正しくありません', 400);
+      }
+      const trimmedAvatarUrl = body.avatarUrl.trim();
+      const escapedStudentId = targetStudentId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const allowedAvatarUrlPattern = new RegExp(
+        `^/api/avatar\\?pathname=avatars%2F${escapedStudentId}-\\d+\\.(jpg|png|webp|gif)$`
+      );
+      if (trimmedAvatarUrl !== '' && !allowedAvatarUrlPattern.test(trimmedAvatarUrl)) {
+        return respond('アバターURLが正しくありません', 400);
+      }
+      updates.avatarUrl = trimmedAvatarUrl;
+    }
     if (typeof body.rankingOptOut === 'boolean') updates.rankingOptOut = body.rankingOptOut;
     if (isValidSchoolLevel(body.schoolLevel)) updates.schoolLevel = body.schoolLevel;
     if (body.customSubjects !== undefined) updates.customSubjects = sanitizeCustomSubjects(body.customSubjects);

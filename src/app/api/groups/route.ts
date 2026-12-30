@@ -1,6 +1,7 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { NextResponse } from 'next/server';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../lib/firestore-quota';
+import { checkRateLimit } from '../../../lib/login-rate-limit';
 import {
   authenticateOrQuota,
   createPersonalGroup,
@@ -33,8 +34,22 @@ export async function GET(request: Request) {
   const url = new URL(request.url);
   const inviteCodeParam = url.searchParams.get('inviteCode');
 
-  // Public invite preview (no auth required, exposes only minimal non-personal metadata)
+  // Public invite preview (no auth required, rate-limited, omits internal groupId)
   if (inviteCodeParam !== null) {
+    const rate = checkRateLimit(request, 'groups-invite-preview', 20, 60_000);
+    if (!rate.allowed) {
+      return NextResponse.json(
+        { valid: false, error: 'リクエストが多すぎます。しばらく待ってから再度お試しください。' },
+        {
+          status: 429,
+          headers: {
+            'Cache-Control': 'no-store',
+            'Retry-After': String(rate.retryAfterSec),
+          },
+        }
+      );
+    }
+
     const code = normalizeInviteCode(inviteCodeParam);
     if (!code) return json({ valid: false });
 
@@ -54,7 +69,6 @@ export async function GET(request: Request) {
 
       return json({
         valid: true,
-        groupId: doc.id,
         groupName: (data.name as string) || '自習室',
         ownerName,
         memberCount: activeMembers.length,
@@ -178,72 +192,120 @@ export async function POST(request: Request) {
     }
 
     if (action === 'join') {
+      const rate = checkRateLimit(request, 'groups-join', 10, 60_000);
+      if (!rate.allowed) {
+        return NextResponse.json(
+          { error: 'リクエストが多すぎます。しばらく待ってから再度お試しください。' },
+          {
+            status: 429,
+            headers: {
+              'Cache-Control': 'no-store',
+              'Retry-After': String(rate.retryAfterSec),
+            },
+          }
+        );
+      }
+
       const inviteCode = normalizeInviteCode(body.inviteCode);
       if (!inviteCode) return json({ error: '招待コードを入力してください' }, 400);
 
       const targetQuery = await db.collection('groups').where('inviteCode', '==', inviteCode).limit(1).get();
       if (targetQuery.empty) return json({ error: '招待コードが見つかりません' }, 404);
 
-      const targetDoc = targetQuery.docs[0];
-      const targetGroupId = targetDoc.id;
-      const targetData = targetDoc.data() || {};
+      const targetRef = targetQuery.docs[0].ref;
+      const targetGroupId = targetRef.id;
 
       if (targetGroupId === auth.groupId) {
         return json({ ok: true, groupId: targetGroupId, alreadyMember: true });
       }
 
-      const expiresAt = typeof targetData.inviteExpiresAt === 'string' ? Date.parse(targetData.inviteExpiresAt) : NaN;
-      if (!Number.isNaN(expiresAt) && Date.now() > expiresAt) {
-        return json({ error: 'この招待コードは有効期限が切れています' }, 410);
-      }
+      const studentRef = db.collection('students').doc(auth.studentId);
+      const joinOutcome = await db.runTransaction(async (tx) => {
+        const [targetSnap, targetMembersSnap, currentGroupSnap, currentMembersSnap, studentSnap] =
+          await Promise.all([
+            tx.get(targetRef),
+            tx.get(targetRef.collection('members')),
+            tx.get(groupRef),
+            tx.get(groupRef.collection('members')),
+            tx.get(studentRef),
+          ]);
 
-      const targetMembersSnap = await targetDoc.ref.collection('members').get();
-      const activeTargetMembers = targetMembersSnap.docs.filter((d) => d.data()?.status !== 'suspended');
-      if (activeTargetMembers.length >= MAX_MEMBERS_PER_GROUP) {
-        return json({ error: `この自習室は満員です（最大${MAX_MEMBERS_PER_GROUP}人）` }, 400);
-      }
+        if (!targetSnap.exists) {
+          return { status: 404 as const, error: '招待コードが見つかりません' };
+        }
+        const targetData = targetSnap.data() || {};
+        if (targetData.inviteCode !== inviteCode) {
+          return { status: 404 as const, error: '招待コードが見つかりません' };
+        }
 
-      const [currentGroupSnap, currentMembersSnap, studentSnap] = await Promise.all([
-        groupRef.get(),
-        groupRef.collection('members').get(),
-        db.collection('students').doc(auth.studentId).get(),
-      ]);
-      const activeCurrentCount = currentMembersSnap.docs.filter((d) => d.data()?.status !== 'suspended').length;
-      if (activeCurrentCount > 1 && body.confirmSwitch !== true) {
-        return json(
-          {
+        const expiresAt =
+          typeof targetData.inviteExpiresAt === 'string' ? Date.parse(targetData.inviteExpiresAt) : NaN;
+        if (!Number.isNaN(expiresAt) && Date.now() > expiresAt) {
+          return { status: 410 as const, error: 'この招待コードは有効期限が切れています' };
+        }
+
+        const activeTargetMembers = targetMembersSnap.docs.filter(
+          (d) => d.data()?.status !== 'suspended'
+        );
+        const alreadyInTarget = activeTargetMembers.some((d) => d.id === auth.studentId);
+        if (!alreadyInTarget && activeTargetMembers.length >= MAX_MEMBERS_PER_GROUP) {
+          return {
+            status: 400 as const,
+            error: `この自習室は満員です（最大${MAX_MEMBERS_PER_GROUP}人）`,
+          };
+        }
+
+        const activeCurrentCount = currentMembersSnap.docs.filter(
+          (d) => d.data()?.status !== 'suspended'
+        ).length;
+        if (activeCurrentCount > 1 && body.confirmSwitch !== true) {
+          return {
+            status: 409 as const,
             error: '現在参加中の自習室から退出して移動しますか？',
             code: 'CONFIRM_SWITCH',
             currentGroupName: (currentGroupSnap.data()?.name as string) || '現在の自習室',
             targetGroupName: (targetData.name as string) || '自習室',
+          };
+        }
+
+        const s = studentSnap.exists ? studentSnap.data() || {} : {};
+        tx.set(targetRef.collection('members').doc(auth.studentId), {
+          studentId: auth.studentId,
+          role: 'member',
+          displayName: (s.displayName as string) || (s.name as string) || 'ユーザー',
+          color: (s.color as string) || DEFAULT_STUDENT_COLORS[0],
+          icon: (s.icon as string) || DEFAULT_STUDENT_ICONS[0],
+          ...(s.avatarUrl ? { avatarUrl: s.avatarUrl } : {}),
+          status: 'active',
+          joinedAt: now,
+        });
+        tx.set(studentRef, { groupId: targetGroupId, updatedAt: now }, { merge: true });
+        return { status: 200 as const };
+      });
+
+      if (joinOutcome.status === 409) {
+        return json(
+          {
+            error: joinOutcome.error,
+            code: joinOutcome.code,
+            currentGroupName: joinOutcome.currentGroupName,
+            targetGroupName: joinOutcome.targetGroupName,
           },
           409
         );
       }
+      if (joinOutcome.status !== 200) {
+        return json({ error: joinOutcome.error }, joinOutcome.status);
+      }
 
-      const s = studentSnap.exists ? studentSnap.data() || {} : {};
       await removeMemberFromGroup(db, auth.groupId, auth.studentId);
-
-      await targetDoc.ref.collection('members').doc(auth.studentId).set({
-        studentId: auth.studentId,
-        role: 'member',
-        displayName: (s.displayName as string) || (s.name as string) || 'ユーザー',
-        color: (s.color as string) || DEFAULT_STUDENT_COLORS[0],
-        icon: (s.icon as string) || DEFAULT_STUDENT_ICONS[0],
-        ...(s.avatarUrl ? { avatarUrl: s.avatarUrl } : {}),
-        status: 'active',
-        joinedAt: now,
-      });
-
-      await db.collection('students').doc(auth.studentId).set(
-        { groupId: targetGroupId, updatedAt: now },
-        { merge: true }
-      );
 
       invalidateUserGroupCache(auth.studentId);
       invalidateAuthCache(auth.uid);
-      invalidateRankingCache();
-      invalidateBoardCache();
+      invalidateRankingCache(auth.groupId);
+      invalidateRankingCache(targetGroupId);
+      invalidateBoardCache(`group_${auth.groupId}`);
+      invalidateBoardCache(`group_${targetGroupId}`);
       invalidateChatCache();
 
       return json({ ok: true, groupId: targetGroupId });
@@ -275,23 +337,54 @@ export async function POST(request: Request) {
       if (!memberId || memberId === auth.studentId) {
         return json({ error: '対象メンバーを確認してください' }, 400);
       }
-      const groupSnap = await groupRef.get();
-      if (!groupSnap.exists) return json({ error: '自習室が見つかりません' }, 404);
-      if (groupSnap.data()?.ownerId !== auth.studentId) {
-        return json({ error: 'オーナーのみメンバーを退出させられます' }, 403);
-      }
 
-      await removeMemberFromGroup(db, auth.groupId, memberId);
-      await db
-        .collection('students')
-        .doc(memberId)
-        .update({ groupId: FieldValue.delete(), updatedAt: now })
-        .catch(() => undefined);
+      const memberRef = groupRef.collection('members').doc(memberId);
+      const studentRef = db.collection('students').doc(memberId);
+      const liveRef = groupRef.collection('state').doc('live');
+
+      const kickOutcome = await db.runTransaction(async (tx) => {
+        const [groupSnap, memberSnap, studentSnap, liveSnap] = await Promise.all([
+          tx.get(groupRef),
+          tx.get(memberRef),
+          tx.get(studentRef),
+          tx.get(liveRef),
+        ]);
+
+        if (!groupSnap.exists) {
+          return { status: 404 as const, error: '自習室が見つかりません' };
+        }
+        const ownerId = groupSnap.data()?.ownerId;
+        if (ownerId !== auth.studentId) {
+          return { status: 403 as const, error: 'オーナーのみメンバーを退出させられます' };
+        }
+        if (!memberSnap.exists) {
+          return { status: 404 as const, error: '対象メンバーはこの自習室に所属していません' };
+        }
+        if (memberId === ownerId) {
+          return { status: 400 as const, error: 'オーナーは退出させられません' };
+        }
+
+        tx.delete(memberRef);
+        if (liveSnap.exists) {
+          tx.update(liveRef, {
+            [`entries.${memberId}`]: FieldValue.delete(),
+            updatedAt: now,
+          });
+        }
+        if (studentSnap.exists && studentSnap.data()?.groupId === auth.groupId) {
+          tx.update(studentRef, { groupId: FieldValue.delete(), updatedAt: now });
+        }
+        return { status: 200 as const };
+      });
+
+      if (kickOutcome.status !== 200) {
+        return json({ error: kickOutcome.error }, kickOutcome.status);
+      }
 
       invalidateUserGroupCache(memberId);
       invalidateAuthCache(memberId);
-      invalidateRankingCache();
-      invalidateBoardCache();
+      invalidateRankingCache(auth.groupId);
+      invalidateBoardCache(`group_${auth.groupId}`);
       invalidateChatCache();
 
       return json({ ok: true });

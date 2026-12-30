@@ -10,6 +10,7 @@ import {
   parseEvidencePath,
   recordSyncTombstone,
   removeGroupLiveEntry,
+  sanitizeIsoTimestamp,
   sessionsFromDay,
   validDate,
   weekStartFor,
@@ -42,7 +43,7 @@ function respond(message: string, status: number) {
 export async function GET(request: Request) {
   const { auth, quotaResponse } = await authenticateOrQuota(request);
   if (quotaResponse) return quotaResponse;
-  if (!auth) return respond('ページを表示できません', 404);
+  if (!auth) return respond('認証が必要です', 401);
 
   try {
     const db = database();
@@ -70,16 +71,20 @@ export async function GET(request: Request) {
         return respond('分数を正しく指定してください', 400);
       }
 
-      // 過去の履歴を取得して計算
-      const snapshots = await studentDaysRef.get();
+      // 直近120日分の履歴を取得して連続日数・ポイント予告を計算
+      const [snapshots, oldSnapshots] = await Promise.all([
+        studentDaysRef.orderBy(FieldPath.documentId(), 'desc').limit(120).get(),
+        targetStudentId === 'default-student'
+          ? db.collection('days').orderBy(FieldPath.documentId(), 'desc').limit(120).get()
+          : Promise.resolve(null),
+      ]);
       const history: Record<string, ReturnType<typeof sessionsFromDay>> = {};
       snapshots.docs.forEach((doc) => {
         history[doc.id] = sessionsFromDay(doc.data() || {});
       });
 
-      // default-student は旧ルート days/ に残る過去分も常にマージ
-      if (targetStudentId === 'default-student') {
-        const oldSnapshots = await db.collection('days').get();
+      // default-student は旧ルート days/ に残る過去分もマージ
+      if (oldSnapshots) {
         oldSnapshots.docs.forEach((doc) => {
           if (!history[doc.id]) {
             history[doc.id] = sessionsFromDay(doc.data() || {});
@@ -213,7 +218,7 @@ export async function GET(request: Request) {
 export async function PUT(request: Request) {
   const { auth, quotaResponse } = await authenticateOrQuota(request);
   if (quotaResponse) return quotaResponse;
-  if (!auth) return respond('ページを表示できません', 404);
+  if (!auth) return respond('認証が必要です', 401);
 
   try {
     const { action, ...value } = await request.json() as Payload;
@@ -241,8 +246,8 @@ export async function PUT(request: Request) {
       const date = value.date as string;
       const minutes = value.minutes as number | undefined;
       const source = value.source === 'live' || value.source === 'manual' ? value.source : undefined;
-      const startedAt = typeof value.startedAt === 'string' ? value.startedAt : undefined;
-      const endedAt = typeof value.endedAt === 'string' ? value.endedAt : undefined;
+      const startedAt = sanitizeIsoTimestamp(value.startedAt) ?? undefined;
+      const endedAt = sanitizeIsoTimestamp(value.endedAt) ?? undefined;
       const clearLiveTimer = Boolean(value.clearLiveTimer);
       const hasShareToBoardField = typeof value.shareToBoard === 'boolean';
       const now = new Date().toISOString();
