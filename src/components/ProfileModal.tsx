@@ -19,11 +19,9 @@ import {
   Mail,
   Moon,
   PencilLine,
-  Shirt,
   Smartphone,
   Sun,
   Trash2,
-  Trophy,
   Users,
   Volume2,
   VolumeX,
@@ -47,7 +45,6 @@ import {
   AVATAR_OUTFIT_COLORS,
   AVATAR_OUTFIT_STYLES,
   AVATAR_SKIN_TONES,
-  describeAvatarConfig,
   resolveAvatarConfig,
   type VoxelAvatarConfig,
 } from '../lib/avatar-config';
@@ -152,7 +149,6 @@ export default function ProfileModal({
   const [resetSent, setResetSent] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [togglingRanking, setTogglingRanking] = useState(false);
   const [schoolLevel, setSchoolLevel] = useState<SchoolLevel>(student.schoolLevel || 'high_school');
   const [savingSchoolLevel, setSavingSchoolLevel] = useState(false);
   const [error, setError] = useState('');
@@ -169,16 +165,52 @@ export default function ProfileModal({
   const [sqExpanded, setSqExpanded] = useState(false);
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   useModalBackgroundLock(true);
 
   useEffect(() => {
+    const prevActive = document.activeElement as HTMLElement | null;
+    const container = dialogRef.current;
+    const focusables = () =>
+      container
+        ? Array.from(
+            container.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          )
+        : [];
+    const first = focusables()[0];
+    if (first) first.focus();
+    else container?.focus();
+
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !pendingCropFile) {
+      if (pendingCropFile) return;
+      if (event.key === 'Escape') {
         onClose();
+        return;
+      }
+      if (event.key === 'Tab' && container) {
+        const list = focusables();
+        if (list.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const firstEl = list[0];
+        const lastEl = list[list.length - 1];
+        if (event.shiftKey && document.activeElement === firstEl) {
+          event.preventDefault();
+          lastEl.focus();
+        } else if (!event.shiftKey && document.activeElement === lastEl) {
+          event.preventDefault();
+          firstEl.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      prevActive?.focus();
+    };
   }, [onClose, pendingCropFile]);
 
   useEffect(() => {
@@ -330,40 +362,6 @@ export default function ProfileModal({
       setError('通信エラーが発生しました');
     } finally {
       setSavingSchoolLevel(false);
-    }
-  };
-
-  const handleToggleRankingQuick = async () => {
-    if (togglingRanking || saving) return;
-    const nextOptOut = !rankingOptOut;
-    setTogglingRanking(true);
-    setError('');
-    try {
-      const res = await fetch('/api/students', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          studentId: student.id,
-          rankingOptOut: nextOptOut,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json.error || '設定の保存に失敗しました');
-        return;
-      }
-      setRankingOptOut(nextOptOut);
-      playAppSound(nextOptOut ? 'unclasp' : 'clasp');
-      onUpdated(
-        { rankingOptOut: nextOptOut },
-        nextOptOut ? 'レースランキングを非表示にしました' : 'レースランキングに参加しました'
-      );
-    } catch {
-      setError('通信エラーが発生しました');
-    } finally {
-      setTogglingRanking(false);
     }
   };
 
@@ -675,7 +673,9 @@ export default function ProfileModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto overscroll-contain touch-auto rounded-[28px] border border-line bg-card-elevated shadow-2xl"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="w-full max-w-[460px] max-h-[90vh] overflow-y-auto overscroll-contain touch-auto rounded-[28px] border border-line bg-card-elevated shadow-2xl focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <input

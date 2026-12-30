@@ -65,11 +65,6 @@ function loadRuntime(): Promise<SoundRuntimeModule> {
   return runtimePromise;
 }
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined' || !window.matchMedia) return false;
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-}
-
 export function setAppSoundRole(role: SoundRole) {
   activeSoundRole = role;
   const muted = getSoundMuted(role);
@@ -105,18 +100,8 @@ export function setAppSoundMuted(muted: boolean, role: SoundRole = activeSoundRo
   }
 }
 
-export function syncAppSoundMuted(role: SoundRole = activeSoundRole) {
-  loadedRuntime?.setRuntimeSoundMuted(getSoundMuted(role));
-}
-
-export function preloadAppSounds() {
-  // モバイルの初回ロード・CPU負荷を抑えるため起動時の OfflineAudioContext 一括生成は行わない
-  if (typeof window === 'undefined') return;
-  syncAppSoundMuted();
-}
-
 export function playAppSound(name: AppSoundName, tune?: Tune) {
-  if (typeof window === 'undefined' || prefersReducedMotion()) return;
+  if (typeof window === 'undefined') return;
   const muted = getSoundMuted();
   if (muted) return;
   const mergedTune: Tune = tune ? { ...DEFAULT_TUNES[name], ...tune } : DEFAULT_TUNES[name];

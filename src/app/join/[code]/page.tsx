@@ -99,7 +99,7 @@ function JoinInviteContent() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-canvas px-4 py-12">
         <div className="w-full max-w-md rounded-2xl border border-line bg-card-elevated p-8 text-center shadow-lg">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/12 text-rose-600">
+          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-error/30 bg-error-soft text-error-ink">
             <AlertCircle size={24} />
           </div>
           <h1 className="text-lg font-bold text-ink">{title}</h1>
@@ -147,7 +147,7 @@ function JoinInviteContent() {
         </p>
 
         {error && (
-          <div className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
+          <div className="mt-4 rounded-xl border border-error/30 bg-error-soft px-3 py-2 text-xs text-error-ink">
             {error}
           </div>
         )}

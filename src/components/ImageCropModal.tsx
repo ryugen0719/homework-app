@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Cropper, { type Area, type Point } from 'react-easy-crop';
 import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
 import { Check, LoaderCircle, RotateCw, X, ZoomIn, ZoomOut } from 'lucide-react';
@@ -201,16 +201,51 @@ export default function ImageCropModal({
   const [aspect, setAspect] = useState<number>(mode === 'avatar' ? 1 : 4 / 3);
   const [croppedAreaPixels, setCroppedAreaPixels] = useState<Area | null>(null);
   const [processing, setProcessing] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
   useModalBackgroundLock(true);
 
   useEffect(() => {
+    const prevActive = document.activeElement as HTMLElement | null;
+    const container = dialogRef.current;
+    const focusables = () =>
+      container
+        ? Array.from(
+            container.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          )
+        : [];
+    const first = focusables()[0];
+    if (first) first.focus();
+    else container?.focus();
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !processing) {
         onCancel();
+        return;
+      }
+      if (event.key === 'Tab' && container) {
+        const list = focusables();
+        if (list.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const firstEl = list[0];
+        const lastEl = list[list.length - 1];
+        if (event.shiftKey && document.activeElement === firstEl) {
+          event.preventDefault();
+          lastEl.focus();
+        } else if (!event.shiftKey && document.activeElement === lastEl) {
+          event.preventDefault();
+          firstEl.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      prevActive?.focus();
+    };
   }, [processing, onCancel]);
 
   useEffect(() => {
@@ -254,7 +289,9 @@ export default function ImageCropModal({
       onClick={onCancel}
     >
       <div
-        className="w-full max-w-lg rounded-3xl border border-line bg-card-elevated shadow-2xl overflow-hidden flex flex-col overscroll-contain touch-auto"
+        ref={dialogRef}
+        tabIndex={-1}
+        className="w-full max-w-lg rounded-3xl border border-line bg-card-elevated shadow-2xl overflow-hidden flex flex-col overscroll-contain touch-auto focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         {/* ヘッダー */}

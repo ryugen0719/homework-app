@@ -37,6 +37,7 @@ import {
   signUpWithEmail,
 } from '../lib/firebase-client';
 import { APP_VERSION } from '../lib/release-notes';
+import { DESK_ITEMS } from '../lib/study-desk';
 import QrCodeSvg from '../components/QrCodeSvg';
 import AmbientParticles from '../components/AmbientParticles';
 
@@ -48,7 +49,7 @@ const APP_FEATURES = [
   },
   {
     icon: Sparkles,
-    title: '教科ごとに集まる全54種のボクセル小物',
+    title: `教科ごとに集まる全${DESK_ITEMS.length}種のボクセル小物`,
     body: '勉強した教科の宝箱を開封して、2Fの自分の部屋を模様替えできます。',
   },
   {

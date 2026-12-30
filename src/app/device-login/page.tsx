@@ -28,7 +28,7 @@ function DeviceLoginContent() {
   const [userName, setUserName] = useState('');
   const [code, setCode] = useState(initialCode);
   const [preview, setPreview] = useState<DevicePreview | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [checkedCode, setCheckedCode] = useState('');
   const [approving, setApproving] = useState(false);
   const [approvedDevice, setApprovedDevice] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -54,24 +54,24 @@ function DeviceLoginContent() {
     };
   }, []);
 
+  const checking = authState === 'authenticated' && code.length === 6 && checkedCode !== code;
+
   useEffect(() => {
     if (authState !== 'authenticated' || code.length !== 6) {
       return;
     }
     let active = true;
-    setChecking(true);
-    setError('');
     fetch(`/api/auth/device-login?code=${encodeURIComponent(code)}`, { cache: 'no-store' })
       .then((res) => (res.ok ? res.json() : { valid: false }))
       .then((data: DevicePreview) => {
         if (!active) return;
         setPreview(data);
+        setCheckedCode(code);
       })
       .catch(() => {
-        if (active) setPreview({ valid: false });
-      })
-      .finally(() => {
-        if (active) setChecking(false);
+        if (!active) return;
+        setPreview({ valid: false });
+        setCheckedCode(code);
       });
     return () => {
       active = false;
@@ -129,7 +129,7 @@ function DeviceLoginContent() {
               先にこの端末でstudynoteにログインしてから、もう一度QRコードを読み取るかコードを入力してください。
             </div>
             <Link
-              href="/"
+              href="/login"
               className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 py-3 text-sm font-semibold text-white transition hover:opacity-95"
             >
               ログイン画面へ進む
@@ -169,7 +169,11 @@ function DeviceLoginContent() {
                 onChange={(e) => {
                   const next = e.target.value.replace(/\D+/g, '').slice(0, 6);
                   setCode(next);
-                  if (next.length < 6) setPreview(null);
+                  setError('');
+                  if (next.length < 6) {
+                    setPreview(null);
+                    setCheckedCode('');
+                  }
                 }}
                 placeholder="123456"
                 className="w-full rounded-xl border border-line bg-canvas px-4 py-3 text-center font-mono text-2xl font-bold tracking-[0.28em] text-ink outline-none focus:border-primary"

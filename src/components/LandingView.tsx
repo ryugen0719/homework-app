@@ -215,6 +215,8 @@ const FEATURED_CATEGORY_LABELS: Record<string, string> = {
   math: '数学',
 };
 
+const HERO_ZOOM_COMMAND: ZoomCommand = { seq: 0, action: 'reset' };
+
 const HOW_IT_WORKS = [
   {
     step: 'STEP 1',
@@ -226,7 +228,7 @@ const HOW_IT_WORKS = [
     step: 'STEP 2',
     icon: Gift,
     title: '教科ごとの宝箱から小物を獲得',
-    body: '記録した教科に応じて全54種のボクセル小物が解放。獲得したアイテムで2Fの自分だけの部屋を飾れます。',
+    body: `記録した教科に応じて全${DESK_ITEMS.length}種のボクセル小物が解放。獲得したアイテムで2Fの自分だけの部屋を飾れます。`,
   },
   {
     step: 'STEP 3',
@@ -257,7 +259,6 @@ const HIGHLIGHTS = [
 export default function LandingView() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [selectedSpot, setSelectedSpot] = useState<StudySpot>('communal');
-  const [zoomCommand] = useState<ZoomCommand>({ seq: 0, action: 'reset' });
   const thumbnails = useVoxelThumbnails(true);
 
   useEffect(() => {
@@ -266,6 +267,9 @@ export default function LandingView() {
       setTheme(current === 'dark' ? 'dark' : 'light');
     };
     sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
   }, []);
 
   function toggleTheme() {
@@ -357,7 +361,7 @@ export default function LandingView() {
                 最大4人の2階建て3D空間
               </span>
               <span className="inline-flex items-center rounded-full bg-card/90 px-3.5 py-1.5 text-xs font-medium text-muted shadow-xs">
-                全54種のボクセル小物
+                全{DESK_ITEMS.length}種のボクセル小物
               </span>
               <span className="inline-flex items-center rounded-full bg-card/90 px-3.5 py-1.5 text-xs font-medium text-muted shadow-xs">
                 スマホ・iPad・PC対応
@@ -388,7 +392,7 @@ export default function LandingView() {
               enterTrigger={0}
               focusedStudentId={null}
               onSelectStudent={() => {}}
-              zoomCommand={zoomCommand}
+              zoomCommand={HERO_ZOOM_COMMAND}
               canControl={false}
               compact
             />
@@ -524,7 +528,7 @@ export default function LandingView() {
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="max-w-xl">
               <h2 className="m-0 text-2xl font-extrabold tracking-[-0.02em] text-ink [text-wrap:balance] sm:text-3xl">
-                教科ごとに集まる、全54種のボクセル小物
+                教科ごとに集まる、全{DESK_ITEMS.length}種のボクセル小物
               </h2>
               <p className="m-0 mt-2.5 text-sm leading-relaxed text-muted sm:text-[15px]">
                 国語・数学・英語・理科・社会など教科ごとに異なるアイテムを収録。獲得した小物は2Fの個人部屋に自由に配置できます。

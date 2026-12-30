@@ -610,11 +610,10 @@ function RankingView({
   const [tickNow, setTickNow] = useState<number>(0);
   const [serverOffsetMs, setServerOffsetMs] = useState<number>(0);
 
-  // 招待参加用モーダル
-  const [showJoinModal, setShowJoinModal] = useState(false);
-  useModalBackgroundLock(raceSheetOpen || showJoinModal);
-  const [joinCode, setJoinCode] = useState('');
-  const [joinMessage, setJoinMessage] = useState('');
+  // レースシート・エラートースト用状態
+  const [optOutError, setOptOutError] = useState('');
+  const raceSheetRef = useRef<HTMLDivElement>(null);
+  useModalBackgroundLock(raceSheetOpen);
 
   const cachedForKey = rankingCache.get(cacheKey) ?? null;
   const currentData = fetched?.key === cacheKey ? fetched.data : cachedForKey;
@@ -711,16 +710,56 @@ function RankingView({
   }, [loadSnapshot]);
 
   useEffect(() => {
-    if (!showJoinModal && !raceSheetOpen) return;
+    if (!optOutError) return;
+    const id = window.setTimeout(() => setOptOutError(''), 4000);
+    return () => window.clearTimeout(id);
+  }, [optOutError]);
+
+  useEffect(() => {
+    if (!raceSheetOpen) return;
+    const prevActive = document.activeElement as HTMLElement | null;
+    const container = raceSheetRef.current;
+    const focusables = () =>
+      container
+        ? Array.from(
+            container.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          )
+        : [];
+    const first = focusables()[0];
+    if (first) first.focus();
+    else container?.focus();
+
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (fullscreenOpen) return;
       if (event.key === 'Escape') {
-        if (showJoinModal) setShowJoinModal(false);
-        else if (!fullscreenOpen) setRaceSheetOpen(false);
+        setRaceSheetOpen(false);
+        return;
+      }
+      if (event.key === 'Tab' && container) {
+        const list = focusables();
+        if (list.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const firstEl = list[0];
+        const lastEl = list[list.length - 1];
+        if (event.shiftKey && document.activeElement === firstEl) {
+          event.preventDefault();
+          lastEl.focus();
+        } else if (!event.shiftKey && document.activeElement === lastEl) {
+          event.preventDefault();
+          firstEl.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showJoinModal, raceSheetOpen, fullscreenOpen]);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      prevActive?.focus();
+    };
+  }, [raceSheetOpen, fullscreenOpen]);
 
   // 初回・期間変更・自分の記録保存・誰かのライブ状態変化時に同期
   useEffect(() => {
@@ -985,35 +1024,6 @@ function RankingView({
     return undefined;
   }, [myStanding, cacheKey, metric]);
 
-  const handleJoinGroup = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!joinCode.trim()) return;
-    try {
-      setJoinMessage('');
-      const res = await fetch('/api/ranking', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          action: 'join-group',
-          inviteCode: joinCode.trim().toUpperCase(),
-        }),
-      });
-      const resJson = (await res.json().catch(() => null)) as { error?: string; code?: string; quotaExceeded?: boolean } | null;
-      if (!res.ok) {
-        inspectQuotaResponse(res, resJson);
-        setJoinMessage(resJson?.error || '参加に失敗しました');
-        return;
-      }
-      setJoinCode('');
-      setShowJoinModal(false);
-      void fetchRanking();
-    } catch {
-      setJoinMessage('通信エラーが発生しました');
-    }
-  };
-
   const copyInviteCode = (code: string) => {
     navigator.clipboard.writeText(code);
     setCopiedInvite(true);
@@ -1266,17 +1276,27 @@ function RankingView({
                 if (togglingOptOut) return;
                 const nextOptOut = !Boolean(weeklySourceData?.currentUser?.rankingOptOut);
                 setTogglingOptOut(true);
-                fetch('/api/ranking', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ action: 'toggle-opt-out', optOut: nextOptOut }),
-                })
-                  .then((res) => {
-                    if (res.ok) {
-                      void fetchRanking();
+                setOptOutError('');
+                void (async () => {
+                  try {
+                    const res = await fetch('/api/ranking', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ action: 'toggle-opt-out', optOut: nextOptOut }),
+                    });
+                    if (!res.ok) {
+                      const json = (await res.json().catch(() => null)) as { error?: string } | null;
+                      inspectQuotaResponse(res, json);
+                      setOptOutError(json?.error || 'ランキング参加設定の更新に失敗しました');
+                      return;
                     }
-                  })
-                  .finally(() => setTogglingOptOut(false));
+                    void fetchRanking();
+                  } catch {
+                    setOptOutError('通信エラーが発生しました。時間をおいて再度お試しください。');
+                  } finally {
+                    setTogglingOptOut(false);
+                  }
+                })();
               }
             : undefined
         }
@@ -1329,7 +1349,9 @@ function RankingView({
           onClick={() => setRaceSheetOpen(false)}
         >
           <div
-            className="w-full max-w-4xl max-h-[88dvh] rounded-t-3xl sm:rounded-3xl bg-canvas border border-line/80 shadow-2xl flex flex-col overflow-hidden overscroll-contain touch-auto"
+            ref={raceSheetRef}
+            tabIndex={-1}
+            className="w-full max-w-4xl max-h-[88dvh] rounded-t-3xl sm:rounded-3xl bg-canvas border border-line/80 shadow-2xl flex flex-col overflow-hidden overscroll-contain touch-auto focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             {/* シートヘッダー（固定） */}
@@ -1354,7 +1376,7 @@ function RankingView({
                   type="button"
                   onClick={() => setFullscreenOpen(true)}
                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-card-subtle hover:bg-line/70 text-xs font-bold text-ink transition-colors cursor-pointer"
-                  title="2Dレースを全画面で表示"
+                  title="レースを全画面で表示"
                 >
                   <Maximize2 size={13} />
                   <span className="hidden sm:inline">全画面レース</span>
@@ -2430,55 +2452,12 @@ function RankingView({
         />
       )}
 
-      {/* 招待コードで参加モーダル */}
-      {showJoinModal && (
+      {optOutError && (
         <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="join-group-modal-title"
-          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm overscroll-contain touch-none animate-fade-in"
-          onClick={() => setShowJoinModal(false)}
+          role="alert"
+          className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[70] max-w-sm w-[calc(100%-2rem)] rounded-2xl border border-error/30 bg-error-soft px-4 py-2.5 text-xs font-semibold text-error-ink shadow-lg text-center"
         >
-          <div
-            className="rounded-3xl border border-line bg-card-elevated p-6 w-full max-w-md max-h-[90vh] overflow-y-auto overscroll-contain touch-auto shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 id="join-group-modal-title" className="text-lg font-bold text-ink mb-2">グループに参加</h3>
-            <p className="text-xs text-muted mb-4">
-              8文字の招待コードを入力してください。
-            </p>
-            <form onSubmit={handleJoinGroup} className="space-y-4">
-              <input
-                type="text"
-                maxLength={8}
-                placeholder="例: A1B2C3D4"
-                value={joinCode}
-                onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                className="w-full text-center font-mono text-xl tracking-widest uppercase px-4 py-3 rounded-2xl border border-line bg-card text-ink focus:outline-none focus:border-primary"
-                required
-              />
-
-              {joinMessage && (
-                <p className="text-xs text-danger text-center">{joinMessage}</p>
-              )}
-
-              <div className="flex gap-2 justify-end pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowJoinModal(false)}
-                  className="px-4 py-2 text-sm rounded-xl text-muted hover:text-ink hover:bg-card-subtle cursor-pointer"
-                >
-                  キャンセル
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 text-sm font-semibold rounded-xl bg-primary-fill text-white hover:bg-primary-hover active:scale-95 transition-all cursor-pointer"
-                >
-                  参加
-                </button>
-              </div>
-            </form>
-          </div>
+          {optOutError}
         </div>
       )}
     </div>

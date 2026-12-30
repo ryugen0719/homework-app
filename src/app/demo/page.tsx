@@ -49,6 +49,9 @@ export default function DemoPage() {
       setTheme(current === 'dark' ? 'dark' : 'light');
     };
     sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => obs.disconnect();
   }, []);
 
   function toggleTheme() {

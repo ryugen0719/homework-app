@@ -267,9 +267,10 @@ export default function Home() {
   const [sessionState, setSessionState] = useState<'loading' | 'unauthenticated' | 'authenticated'>('loading');
   const [groupModalOpen, setGroupModalOpen] = useState(false);
 
+  const [selectedStudentId, setSelectedStudentId] = useState<string>('default-student');
+  const [students, setStudents] = useState<StudentInfo[]>([]);
   const token = sessionUser?.accountId || '';
   const role = '生徒' as '生徒' | '先生';
-  const authChecked = sessionState !== 'loading';
 
   const applySessionPayload = useCallback((data: SessionPayloadResponse) => {
     if (Array.isArray(data.accounts)) {
@@ -381,9 +382,7 @@ export default function Home() {
     }
   }
 
-  // 生徒一覧と選択中の生徒
-  const [students, setStudents] = useState<StudentInfo[]>([]);
-  const [selectedStudentId, setSelectedStudentId] = useState<string>('default-student');
+  // 生徒一覧と選択中の生徒（セッション反映より先に宣言済み）
   const [profileModalMode, setProfileModalMode] = useState<'profile' | 'settings' | null>(null);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement>(null);
@@ -1146,7 +1145,7 @@ export default function Home() {
         return { ok: false, fallbackEligible: true };
       }
     },
-    [token, role, selectedStudentId]
+    [role, selectedStudentId]
   );
 
   const flushPendingOps = useCallback(
@@ -1843,28 +1842,6 @@ export default function Home() {
         notify('ログアウトしました');
       },
     });
-  };
-
-  // ログイン成功時の処理
-  const handleAuthenticated = (data: SessionPayloadResponse) => {
-    setBaseEntries({});
-    setPendingOps([]);
-    setLoadedMonths({});
-    setDrafts({});
-    setHasLoadedAll(false);
-    setHasUnreadChat(false);
-    setHasUnreadBoard(false);
-    lastUnreadCheckAtRef.current = 0;
-    lastBoardCheckAtRef.current = 0;
-    setActiveTab('timeline');
-    applySessionPayload(data);
-    setAppSoundRole('student');
-    playAppSound('heart');
-    if (data.joinResult === 'joined' && data.group?.name) {
-      notify(`「${data.group.name}」に参加しました`);
-    } else if (data.user?.displayName) {
-      notify(`${data.user.displayName} としてログインしました`);
-    }
   };
 
   if (sessionState === 'loading') {

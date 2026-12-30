@@ -274,7 +274,7 @@ export function useLiveTimer(
     return () => window.clearInterval(pollId);
   }, [isActive, quotaExceeded, pollIntervalMs, refresh]);
 
-  // 誰か1人でも勉強中なら1秒ごとにローカル補間を更新
+  // 誰か1人でも勉強中なら tickIntervalMs（デフォルト15秒）ごとにローカル補間を更新
   const hasAnyRunning = useMemo(() => {
     if (myTimer?.status === 'running') return true;
     return rawMembers.some((m) => m.status === 'running');
@@ -298,12 +298,13 @@ export function useLiveTimer(
     };
   }, [enabled, hasAnyRunning, tickIntervalMs]);
 
-  // 自分が勉強中なら180秒ごとにハートビートを送信（上限到達時は停止）
+  // 自分が勉強中なら180秒ごとにハートビートを送信（上限到達時・ミューテーション中は停止）
   useEffect(() => {
     if (!enabled || !token || myTimer?.status !== 'running' || quotaExceeded) return;
     const id = window.setInterval(() => {
-      if (isQuotaExceededNow()) return;
+      if (isQuotaExceededNow() || inFlightMutationsRef.current > 0) return;
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const reqSeq = seqRef.current;
       void fetch('/api/live', {
         method: 'POST',
         headers: {
@@ -317,6 +318,7 @@ export function useLiveTimer(
             inspectQuotaResponse(res, data);
             return;
           }
+          if (reqSeq !== seqRef.current || inFlightMutationsRef.current > 0) return;
           if (data && typeof data === 'object') {
             syncServerTime(data.serverNow);
             if ('myTimer' in data) {
