@@ -21,6 +21,7 @@ import StudentAvatar from './StudentAvatar';
 import RubberSegment from './RubberSegment/RubberSegment';
 import RaceGridCanvas from './RaceGridCanvas';
 import { playAppSound } from './sounds';
+import { useModalBackgroundLock } from '../hooks/useModalBackgroundLock';
 import {
   formatJstClockTime,
   formatTimerClock,
@@ -166,11 +167,9 @@ export default function RaceFullscreenOverlay({
 
   // Escape キー & ブラウザ Fullscreen 終了時の同期 + スクロールロック
   // ※ 依存配列は [open] のみとして毎秒再レンダリングでの全画面トグルを防止
+  useModalBackgroundLock(open);
   useEffect(() => {
     if (!open) return;
-
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -199,7 +198,6 @@ export default function RaceFullscreenOverlay({
     }
 
     return () => {
-      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
       if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
         document.exitFullscreen().catch(() => { });

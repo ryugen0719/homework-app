@@ -57,6 +57,7 @@ import {
 } from '../../lib/study-desk';
 import StudentAvatar from '../StudentAvatar';
 import { formatDuration } from '../../lib/format-duration';
+import { useModalBackgroundLock } from '../../hooks/useModalBackgroundLock';
 import {
   formatTimerClock,
   type LiveTimerState,
@@ -516,10 +517,9 @@ function StudyRoomSection({
   }, [firstPersonMode]);
 
   // 没入モード：Fullscreen API / Escape / Wake Lock
+  useModalBackgroundLock(immersiveMode);
   useEffect(() => {
     if (!immersiveMode) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -547,7 +547,6 @@ function StudyRoomSection({
 
     return () => {
       active = false;
-      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKeyDown);
       if (sentinel) void sentinel.release().catch(() => undefined);
       if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
@@ -1430,7 +1429,7 @@ function StudyRoomSection({
                 <button
                   type="button"
                   onClick={onToggleCustomizeDesk}
-                  className="relative inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 bg-amber-500/18 text-amber-800 dark:text-amber-200 hover:bg-amber-500/28 transition-colors"
+                  className={`relative inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 bg-amber-500/18 hover:bg-amber-500/28 transition-colors ${isDark ? 'text-amber-200' : 'text-amber-800'}`}
                 >
                   <Palette size={12} />
                   <span>マイルームを飾る</span>
@@ -1765,7 +1764,7 @@ function StudyRoomSection({
                       1本指回転 / 2本指移動・ピンチ / ダブルタップ全体
                     </p>
                   </div>
-                  <p className={`m-0 pt-1 border-t border-current/10 font-bold text-emerald-600 dark:text-emerald-400`}>
+                  <p className={`m-0 pt-1 border-t border-current/10 font-bold ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
                     いつでも自由に拡大・縮小・移動できます
                   </p>
                 </div>
@@ -1889,7 +1888,7 @@ function StudyRoomSection({
                         }
                       }}
                       className={`px-2 py-1.5 rounded-full text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap text-center hover:-translate-y-0.5 active:scale-95 ${
-                        isActivePreset ? 'ring-2 ring-slate-800/35 dark:ring-white/55 -translate-y-0.5' : ''
+                        isActivePreset ? `ring-2 -translate-y-0.5 ${isDark ? 'ring-white/55' : 'ring-slate-800/35'}` : ''
                       }`}
                       style={{
                         backgroundColor: chip.bg,
@@ -2002,7 +2001,7 @@ function StudyRoomSection({
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-[11.5px] font-extrabold">
-                  <MapPin size={13} className="text-[#47627A] dark:text-slate-200 shrink-0" />
+                  <MapPin size={13} className={`shrink-0 ${isDark ? 'text-slate-200' : 'text-[#47627A]'}`} />
                   <span>{myTimer ? 'どこへ移動する？' : '場所を選んで入室'}</span>
                 </div>
                 <button
@@ -2238,7 +2237,7 @@ function StudyRoomSection({
                     >
                       <MoreHorizontal size={15} />
                       {pendingChestCount > 0 && !dockMoreOpen && (
-                        <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-slate-800" />
+                        <span className={`absolute top-0.5 right-0.5 size-2 rounded-full bg-amber-400 ring-2 ${isDark ? 'ring-slate-800' : 'ring-white'}`} />
                       )}
                     </button>
                   </div>
@@ -2294,7 +2293,7 @@ function StudyRoomSection({
                 >
                   <MoreHorizontal size={15} />
                   {pendingChestCount > 0 && !dockMoreOpen && (
-                    <span className="absolute top-0.5 right-0.5 size-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-slate-800" />
+                    <span className={`absolute top-0.5 right-0.5 size-2 rounded-full bg-amber-400 ring-2 ${isDark ? 'ring-slate-800' : 'ring-white'}`} />
                   )}
                 </button>
               </div>

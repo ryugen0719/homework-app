@@ -3343,6 +3343,7 @@ export default function StudyRoom3D({
     const fpPos = new THREE.Vector3(0, FLOOR_2_Y + 1.25, 0);
     const tmpFpvEye = new THREE.Vector3();
     let fpPosInitialized = false;
+    let fpvAnchorOverride = false;
     let lastFpvAvatarRotY: number | null = null;
     let fpYaw = 0;
     let fpPitch = -0.10;
@@ -3603,6 +3604,7 @@ export default function StudyRoom3D({
     };
 
     const applyFpvAnchor = (anchor: FpvAnchorId) => {
+      fpvAnchorOverride = anchor !== 'here';
       let resolved: Exclude<FpvAnchorId, 'here'> = anchor === 'here' ? 'myroom' : anchor;
       if (anchor === 'here') {
         const me = membersRef.current.find((m) => m.isMe);
@@ -3637,6 +3639,7 @@ export default function StudyRoom3D({
         fpYaw = 0.32;
         fpPitch = -0.08;
       }
+      fpPosInitialized = true;
     };
 
     if (firstPersonModeRef.current) {
@@ -4053,6 +4056,7 @@ export default function StudyRoom3D({
           } else if (resolved?.kind === 'race') {
             onClickRaceBoardRef.current?.();
           } else if (resolved?.kind === 'move') {
+            fpvAnchorOverride = false;
             onMoveSpotRef.current?.(resolved.spot);
           } else if (resolved?.kind === 'student') {
             if (focusedPersonalRoomIdRef.current) onSelectPersonalRoomRef.current?.(null);
@@ -4543,16 +4547,7 @@ export default function StudyRoom3D({
 
       const camDist = baseCamDist / currentZoom;
       const cosEl = Math.cos(elevation);
-      if (isFpvNow) {
-        const cosP = Math.cos(fpPitch);
-        camera.position.copy(fpPos);
-        fpLookTarget.set(
-          fpPos.x - Math.sin(fpYaw) * cosP,
-          fpPos.y + Math.sin(fpPitch),
-          fpPos.z - Math.cos(fpYaw) * cosP
-        );
-        camera.lookAt(fpLookTarget);
-      } else {
+      if (!isFpvNow) {
         camera.position.set(
           currentTarget.x + camDist * cosEl * Math.sin(azimuth),
           currentTarget.y + camDist * Math.sin(elevation),
@@ -5698,43 +5693,47 @@ export default function StudyRoom3D({
 
       // 一人称モード：自分のアバターの目線にカメラを滑らかに追従（移動・階段昇降・着席/起立・旋回）
       if (isFpvNow) {
-        const myDesk = desks.find((d) => d.isMe) ?? desks[0];
-        const myMember = myDesk ? memberById.get(myDesk.studentId) : undefined;
-        const myActive =
-          myDesk &&
-          (myMember?.status === 'running' ||
-            myMember?.status === 'paused' ||
-            myDesk.leaving);
+        if (!fpvAnchorOverride) {
+          const myDesk = desks.find((d) => d.isMe) ?? desks[0];
+          const myMember = myDesk ? memberById.get(myDesk.studentId) : undefined;
+          const myActive =
+            myDesk &&
+            (myMember?.status === 'running' ||
+              myMember?.status === 'paused' ||
+              myDesk.leaving);
 
-        if (myDesk && myActive) {
-          myDesk.avatarGroup.updateMatrixWorld(true);
-          myDesk.rig.headPivot.getWorldPosition(tmpFpvEye);
-          tmpFpvEye.y += 0.14;
+          if (myDesk && myActive) {
+            myDesk.avatarGroup.updateMatrixWorld(true);
+            myDesk.rig.headPivot.getWorldPosition(tmpFpvEye);
+            tmpFpvEye.y += 0.14;
 
-          if (lastFpvAvatarRotY !== null && activePointers.size === 0) {
-            let dRot = myDesk.currentAvatarRotY - lastFpvAvatarRotY;
-            while (dRot > Math.PI) dRot -= Math.PI * 2;
-            while (dRot < -Math.PI) dRot += Math.PI * 2;
-            fpYaw += dRot;
-          }
-          lastFpvAvatarRotY = myDesk.currentAvatarRotY;
-        } else {
-          const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
-          if (myRoom) {
-            tmpFpvEye.set(myRoom.seatWorldPos.x, FLOOR_2_Y + 1.24, myRoom.seatWorldPos.z);
+            if (lastFpvAvatarRotY !== null && activePointers.size === 0) {
+              let dRot = myDesk.currentAvatarRotY - lastFpvAvatarRotY;
+              while (dRot > Math.PI) dRot -= Math.PI * 2;
+              while (dRot < -Math.PI) dRot += Math.PI * 2;
+              fpYaw += dRot;
+            }
+            lastFpvAvatarRotY = myDesk.currentAvatarRotY;
           } else {
-            tmpFpvEye.set(table.centerX, 1.28, table.centerZ + 1.4);
+            const myRoom = personalRooms.find((r) => r.isMe) ?? personalRooms[0];
+            if (myRoom) {
+              tmpFpvEye.set(myRoom.seatWorldPos.x, FLOOR_2_Y + 1.24, myRoom.seatWorldPos.z);
+            } else {
+              tmpFpvEye.set(table.centerX, 1.28, table.centerZ + 1.4);
+            }
+            lastFpvAvatarRotY = null;
           }
-          lastFpvAvatarRotY = null;
-        }
 
-        if (!fpPosInitialized) {
-          fpPos.copy(tmpFpvEye);
-          fpYaw = myDesk && myActive ? myDesk.currentAvatarRotY : 0;
-          fpPitch = -0.10;
-          fpPosInitialized = true;
+          if (!fpPosInitialized) {
+            fpPos.copy(tmpFpvEye);
+            fpYaw = myDesk && myActive ? myDesk.currentAvatarRotY : 0;
+            fpPitch = -0.10;
+            fpPosInitialized = true;
+          } else {
+            fpPos.lerp(tmpFpvEye, 1 - Math.exp(-12 * dt));
+          }
         } else {
-          fpPos.lerp(tmpFpvEye, 1 - Math.exp(-12 * dt));
+          lastFpvAvatarRotY = null;
         }
 
         const cosP = Math.cos(fpPitch);
@@ -5747,6 +5746,7 @@ export default function StudyRoom3D({
         camera.lookAt(fpLookTarget);
       } else {
         fpPosInitialized = false;
+        fpvAnchorOverride = false;
         lastFpvAvatarRotY = null;
       }
 
@@ -5800,7 +5800,13 @@ export default function StudyRoom3D({
 
         const m = memberById.get(d.studentId);
         const isOccupied = m?.status === 'running' || m?.status === 'paused';
-        if (!isOccupied) continue;
+        if (!isOccupied) {
+          if (d.lastOpacity !== '0') {
+            d.lastOpacity = '0';
+            el.style.opacity = '0';
+          }
+          continue;
+        }
         if (customizingDeskRef.current || (firstPersonModeRef.current && d.isMe)) {
           if (d.lastOpacity !== '0') {
             d.lastOpacity = '0';

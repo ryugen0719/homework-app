@@ -1,9 +1,10 @@
 ﻿'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import confetti from 'canvas-confetti';
 import { ArrowRight, Gift, Sparkles, X } from 'lucide-react';
+import { useModalBackgroundLock } from '../../hooks/useModalBackgroundLock';
 import {
   ALL_CHEST_CATEGORIES,
   DESK_LEVEL_META,
@@ -51,6 +52,30 @@ export default function DeskRewardModal({
   const [openedItems, setOpenedItems] = useState<string[]>([]);
   const [openedCounts, setOpenedCounts] = useState<Partial<Record<DeskChestCategory, number>>>({});
   const [equippedSlotByItem, setEquippedSlotByItem] = useState<Record<string, DeskSlotId>>({});
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [prevReward, setPrevReward] = useState<DeskRewardDelta | null>(reward);
+
+  if (reward !== prevReward) {
+    setPrevReward(reward);
+    setOpenedItems([]);
+    setOpenedCounts({});
+    setEquippedSlotByItem({});
+    setActionError(null);
+  }
+
+  useModalBackgroundLock(Boolean(reward));
+
+  useEffect(() => {
+    if (!reward) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [reward, onClose]);
 
   void token;
   if (!reward) return null;
@@ -67,6 +92,7 @@ export default function DeskRewardModal({
   const handleEquipNow = async (slot: DeskSlotId, itemId: string) => {
     if (busy) return;
     setBusy(true);
+    setActionError(null);
     try {
       const res = await fetch('/api/desk', {
         method: 'POST',
@@ -76,7 +102,11 @@ export default function DeskRewardModal({
       if (res.ok) {
         playAppSound('clasp');
         setEquippedSlotByItem((prev) => ({ ...prev, [itemId]: slot }));
+      } else {
+        setActionError('アイテムを配置できませんでした。もう一度お試しください。');
       }
+    } catch {
+      setActionError('通信エラーが発生しました。もう一度お試しください。');
     } finally {
       setBusy(false);
     }
@@ -85,6 +115,7 @@ export default function DeskRewardModal({
   const handleOpenChestNow = async (category: DeskChestCategory) => {
     if (busy) return;
     setBusy(true);
+    setActionError(null);
     try {
       const res = await fetch('/api/desk', {
         method: 'POST',
@@ -98,10 +129,15 @@ export default function DeskRewardModal({
           particleCount: 65,
           spread: 60,
           origin: { y: 0.6 },
+          disableForReducedMotion: true,
         });
         setOpenedItems((prev) => [...prev, json.itemId!]);
         setOpenedCounts((prev) => ({ ...prev, [category]: (prev[category] || 0) + 1 }));
+      } else {
+        setActionError('宝箱を開けられませんでした。もう一度お試しください。');
       }
+    } catch {
+      setActionError('通信エラーが発生しました。もう一度お試しください。');
     } finally {
       setBusy(false);
     }
@@ -252,6 +288,12 @@ export default function DeskRewardModal({
               </div>
             ))}
           </div>
+        )}
+
+        {actionError && (
+          <p className="m-0 rounded-xl bg-error-soft px-3 py-2 text-xs font-semibold text-error-ink">
+            {actionError}
+          </p>
         )}
 
         <div className="flex items-center gap-2 pt-1">

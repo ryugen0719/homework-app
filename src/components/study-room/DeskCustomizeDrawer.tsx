@@ -235,6 +235,19 @@ export default function DeskCustomizeDrawer({
     };
   }, [unlockedSet, progress, catalogTypeFilter]);
 
+  useEffect(() => {
+    if (!open || (!previewItem && !revealedItemId)) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        if (revealedItemId) setRevealedItemId(null);
+        else if (previewItem) setPreviewItem(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, previewItem, revealedItemId]);
+
   if (!open) return null;
 
   const currentEquippedId = progress?.equipped?.[selectedSlot] ?? null;
@@ -267,6 +280,7 @@ export default function DeskCustomizeDrawer({
         spread: 65,
         origin: { y: 0.62 },
         colors: ['#E5BD67', '#536C80', '#829E91', '#F59E0B', '#DCE8EF'],
+        disableForReducedMotion: true,
       });
       setRevealedItemId(wonId);
     }
@@ -352,6 +366,7 @@ export default function DeskCustomizeDrawer({
             }`}
           >
             {thumbUrl ? (
+              /* eslint-disable-next-line @next/next/no-img-element */
               <img
                 src={thumbUrl}
                 alt={item.name}
@@ -412,7 +427,7 @@ export default function DeskCustomizeDrawer({
           }}
           title="3Dで見る"
           aria-label={`${item.name}を3Dで見る`}
-          className={`absolute top-3 right-3 grid size-6 place-items-center rounded-full cursor-pointer transition-all opacity-0 group-hover:opacity-100 focus:opacity-100 ${
+          className={`absolute top-3 right-3 grid size-6 place-items-center rounded-full cursor-pointer transition-all opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus:opacity-100 ${
             isDark
               ? 'bg-slate-900/75 text-slate-200 hover:bg-slate-900'
               : 'bg-white/90 text-slate-700 hover:bg-white shadow-[0_2px_6px_rgba(15,23,42,0.12)]'
@@ -656,7 +671,7 @@ export default function DeskCustomizeDrawer({
                 </div>
                 <div className={`h-1 rounded-full overflow-hidden ${isDark ? 'bg-white/10' : 'bg-slate-900/[0.08]'}`}>
                   <div
-                    className="h-full rounded-full bg-[#3E5870] dark:bg-sky-400 transition-all duration-500"
+                    className={`h-full rounded-full transition-all duration-500 ${isDark ? 'bg-sky-400' : 'bg-[#3E5870]'}`}
                     style={{ width: `${levelPct}%` }}
                   />
                 </div>
@@ -710,7 +725,7 @@ export default function DeskCustomizeDrawer({
                             {formatDuration(cat.minutes)}
                           </span>
                           {cat.isRareCompleted && (
-                            <span className="rounded-full bg-amber-400/25 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 text-[9px] font-bold">
+                            <span className={`rounded-full bg-amber-400/25 px-1.5 py-0.5 text-[9px] font-bold ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
                               コンプ
                             </span>
                           )}
@@ -781,7 +796,7 @@ export default function DeskCustomizeDrawer({
                 </div>
                 <div className={`h-0.5 w-full rounded-full overflow-hidden ${isDark ? 'bg-white/10' : 'bg-slate-900/[0.08]'}`}>
                   <div
-                    className="h-full rounded-full bg-[#3E5870] dark:bg-sky-400 transition-all duration-500"
+                    className={`h-full rounded-full transition-all duration-500 ${isDark ? 'bg-sky-400' : 'bg-[#3E5870]'}`}
                     style={{ width: `${catalogPct}%` }}
                   />
                 </div>
@@ -873,6 +888,7 @@ export default function DeskCustomizeDrawer({
                               }`}
                             >
                               {thumbUrl ? (
+                                /* eslint-disable-next-line @next/next/no-img-element */
                                 <img
                                   src={thumbUrl}
                                   alt={item.name}
@@ -940,6 +956,7 @@ export default function DeskCustomizeDrawer({
                             className={`relative aspect-square w-full rounded-xl overflow-hidden flex items-center justify-center ${thumbStageBg}`}
                           >
                             {thumbUrl ? (
+                              /* eslint-disable-next-line @next/next/no-img-element */
                               <img
                                 src={thumbUrl}
                                 alt={item.name}
@@ -1107,7 +1124,7 @@ export default function DeskCustomizeDrawer({
               className={`w-full max-w-xs rounded-3xl p-5 text-center space-y-3 ${panelClass}`}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="inline-flex items-center gap-1 rounded-full bg-amber-400/20 text-amber-600 dark:text-amber-300 px-3 py-1 text-[11px] font-bold">
+              <div className={`inline-flex items-center gap-1 rounded-full bg-amber-400/20 px-3 py-1 text-[11px] font-bold ${isDark ? 'text-amber-300' : 'text-amber-600'}`}>
                 <Sparkles size={13} />
                 <span>{revealedItem.rarity === 'special' ? 'スペシャル獲得' : 'レア獲得'}</span>
               </div>

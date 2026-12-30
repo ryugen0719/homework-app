@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Check, LoaderCircle, RotateCcw, Shirt, X } from 'lucide-react';
 import VoxelAvatarPreview from '../VoxelAvatarPreview';
 import { useModalBackgroundLock } from '../../hooks/useModalBackgroundLock';
@@ -46,6 +46,18 @@ export default function AvatarCustomizeModal({
   }
 
   useModalBackgroundLock(open);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, onClose]);
 
   if (!open) return null;
 

@@ -287,6 +287,7 @@ export default function StudyRoomDemo() {
   const [myNote, setMyNote] = useState('数学Ⅰ · 二次関数');
   const [elapsedTick, setElapsedTick] = useState(0);
   const [baseEpochMs] = useState(() => Date.now());
+  const [myStartedAtMs, setMyStartedAtMs] = useState(() => baseEpochMs - 2520 * 1000);
   const [myResumedTick, setMyResumedTick] = useState(0);
 
   const handleDemoStartOrMove = (spot: StudySpot, note?: string) => {
@@ -295,6 +296,7 @@ export default function StudyRoomDemo() {
       setMyNote(note || '数学Ⅰ · 二次関数');
       setMySpot(spot);
       setMyAccumulatedSec(0);
+      setMyStartedAtMs(Date.now());
       setMyResumedTick(elapsedTick);
       setMyStatus(rest ? 'paused' : 'running');
       return;
@@ -323,7 +325,12 @@ export default function StudyRoomDemo() {
         if (demoAvatarOpen) setDemoAvatarOpen(false);
         else if (demoRaceOpen) setDemoRaceOpen(false);
         else if (demoCustomizeOpen) setDemoCustomizeOpen(false);
-        else setExpanded(false);
+        else {
+          setDemoCustomizeOpen(false);
+          setDemoAvatarOpen(false);
+          setDemoRaceOpen(false);
+          setExpanded(false);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -425,7 +432,7 @@ export default function StudyRoomDemo() {
 
   const myTimer = useMemo<LiveTimerState | null>(() => {
     if (myStatus === 'idle') return null;
-    const startedIso = new Date(baseEpochMs - 2520 * 1000).toISOString();
+    const startedIso = new Date(myStartedAtMs).toISOString();
     return {
       status: myStatus,
       elapsedSec: myElapsedSec,
@@ -438,7 +445,7 @@ export default function StudyRoomDemo() {
       studyNote: myNote,
       studySpot: mySpot,
     };
-  }, [myStatus, myElapsedSec, baseEpochMs, myNote, mySpot]);
+  }, [myStatus, myElapsedSec, myStartedAtMs, baseEpochMs, myNote, mySpot]);
 
   const demoEvents = useMemo<StudyRoomEvent[]>(() => {
     return [
@@ -482,13 +489,15 @@ export default function StudyRoomDemo() {
     };
   }, [members]);
 
-  const renderTimeBar = (compact = false) => (
+  const isDarkDemo = demoTimeMode === 'evening' || demoTimeMode === 'night';
+
+  const renderTimeBar = (compact = false, useDark = isDarkDemo) => (
     <div
       role="group"
       aria-label="デモの時間帯を切り替え"
-      className={`inline-flex w-full sm:w-auto items-center gap-0.5 rounded-xl bg-white/88 dark:bg-[#1E293B]/88 p-0.5 shadow-sm backdrop-blur-md overflow-x-auto ${
-        compact ? 'text-xs sm:text-[11px]' : 'text-xs'
-      }`}
+      className={`inline-flex w-full sm:w-auto items-center gap-0.5 rounded-xl p-0.5 shadow-sm backdrop-blur-md overflow-x-auto ${
+        useDark ? 'bg-[#1E293B]/88' : 'bg-white/88'
+      } ${compact ? 'text-xs sm:text-[11px]' : 'text-xs'}`}
     >
       {DEMO_TIME_OPTIONS.map((opt) => {
         const active = demoTimeMode === opt.mode;
@@ -501,7 +510,9 @@ export default function StudyRoomDemo() {
             className={`flex-1 sm:flex-initial min-h-[36px] sm:min-h-[30px] px-2.5 py-1.5 sm:py-1 rounded-lg font-bold transition-colors cursor-pointer whitespace-nowrap ${
               active
                 ? 'bg-[#536C80] text-white shadow-xs'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-white/10'
+                : useDark
+                  ? 'text-slate-300 hover:bg-white/10'
+                  : 'text-slate-600 hover:bg-slate-200/70'
             }`}
           >
             {opt.label}
@@ -619,6 +630,8 @@ export default function StudyRoomDemo() {
               type="button"
               onClick={() => {
                 setDemoRaceOpen(false);
+                setDemoCustomizeOpen(false);
+                setDemoAvatarOpen(false);
                 setExpanded(false);
               }}
               aria-label="ログイン画面に戻る"

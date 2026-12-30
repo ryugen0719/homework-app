@@ -159,9 +159,19 @@ export default function VoxelItemPreview({
     fitCameraToPivot();
 
     let rafId = 0;
+    let contextLost = false;
     const startMs = performance.now();
 
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      contextLost = true;
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    };
+    canvas.addEventListener('webglcontextlost', onContextLost, false);
+
     const renderFrame = (nowMs: number) => {
+      if (disposed || contextLost) return;
       const tSec = (nowMs - startMs) * 0.001;
       if (!reduceMotion) {
         pivot.rotation.y = isWall
@@ -183,6 +193,7 @@ export default function VoxelItemPreview({
     return () => {
       disposed = true;
       window.cancelAnimationFrame(rafId);
+      canvas.removeEventListener('webglcontextlost', onContextLost, false);
       disposeNonSharedObjectTree(pivot);
       pedestalGeo.dispose();
       pedestalMat.dispose();

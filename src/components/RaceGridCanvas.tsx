@@ -437,10 +437,17 @@ export default function RaceGridCanvas({
 
     window.addEventListener('resize', onResize, { passive: true });
     document.addEventListener('visibilitychange', onVisibility);
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      const target = canvas.parentElement ?? canvas;
+      resizeObserver = new ResizeObserver(onResize);
+      resizeObserver.observe(target);
+    }
 
     return () => {
       syncLoopRef.current = null;
       stopLoop();
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisibility);
     };
