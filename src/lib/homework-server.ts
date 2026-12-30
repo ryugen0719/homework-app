@@ -23,7 +23,11 @@ import {
   setCachedAuth,
   setCachedUserGroupId,
 } from './server-cache';
-import { readSessionFromRequest } from './auth-session';
+import {
+  isSessionVersionValid,
+  readSessionFromRequest,
+  verifySameOrigin,
+} from './auth-session';
 import { type VoxelAvatarConfig } from './avatar-config';
 import { sanitizeStudySpot, type StudySpot } from './study-desk';
 
@@ -579,10 +583,11 @@ export async function removeMemberFromGroup(
 }
 
 export async function authenticate(request: Request): Promise<AuthIdentity | null> {
+  if (!verifySameOrigin(request)) return null;
   const session = readSessionFromRequest(request);
   if (!session) return null;
 
-  const cacheKey = session.uid;
+  const cacheKey = `${session.uid}:${session.sv ?? 0}`;
   const cached = getCachedAuth(cacheKey);
   if (cached) return cached;
 
@@ -598,6 +603,7 @@ export async function authenticate(request: Request): Promise<AuthIdentity | nul
     if (!studentDoc.exists) return null;
     const data = studentDoc.data() || {};
     if (data.status === 'suspended') return null;
+    if (!isSessionVersionValid(session, data)) return null;
 
     const groupId = await resolveUserGroupId(db, accountId);
     const identity: AuthIdentity = {

@@ -15,6 +15,7 @@ const eslintConfig = defineConfig([
     ".agents/**",
     "tmp/**",
     ".taste-skill/**",
+    "public/draco/**",
   ]),
 ]);
 
