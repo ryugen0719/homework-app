@@ -19,10 +19,25 @@ const zenKakuGothicNew = Zen_Kaku_Gothic_New({
   variable: '--font-zen-kaku',
 });
 export const metadata: Metadata = {
+  metadataBase: new URL('https://studynote.ryugenbox.com'),
   title: 'studynote',
   description: '日々の勉強を記録し、みんなで共有して高め合う学習ノートです。',
   robots: { index: false, follow: false },
   manifest: '/manifest.webmanifest',
+  openGraph: {
+    title: 'studynote',
+    description: '日々の勉強を記録し、みんなで共有して高め合う学習ノートです。',
+    siteName: 'studynote',
+    locale: 'ja_JP',
+    type: 'website',
+    images: [{ url: '/icon-512.png', width: 512, height: 512, alt: 'studynote' }],
+  },
+  twitter: {
+    card: 'summary',
+    title: 'studynote',
+    description: '日々の勉強を記録し、みんなで共有して高め合う学習ノートです。',
+    images: ['/icon-512.png'],
+  },
   appleWebApp: {
     capable: true,
     title: 'studynote',
