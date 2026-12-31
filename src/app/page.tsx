@@ -1390,10 +1390,10 @@ export default function Home() {
   function handleCancelLiveStudy() {
     if (live.busy) return;
     setConfirmDialog({
-      title: '計測をキャンセルしますか？',
+      title: '記録せずに退出しますか？',
       description: 'これまでの計測時間は記録されずにリセットされます。',
-      confirmLabel: '計測をやめる',
-      cancelLabel: '続ける',
+      confirmLabel: '記録せずに退出',
+      cancelLabel: '計測を続ける',
       tone: 'danger',
       icon: 'timer',
       onConfirm: async () => {
@@ -1401,7 +1401,7 @@ export default function Home() {
         if (ok) {
           setPendingLiveMeta(null);
           playAppSound('erase');
-          notify('計測をキャンセルしました');
+          notify('記録せずに退出しました');
         }
       },
     });
@@ -1425,9 +1425,9 @@ export default function Home() {
     if (result.flooredMinutes < 1) {
       setConfirmDialog({
         title: '1分未満のため記録されません',
-        description: 'このままタイマーを終了しますか？\n「続ける」を選ぶと一時停止のまま再開できます。',
+        description: 'このままタイマーを終了しますか？\n「計測を続ける」を選ぶと一時停止のまま残り、あとから再開できます。',
         confirmLabel: '記録せず終了',
-        cancelLabel: '続ける',
+        cancelLabel: '計測を続ける',
         tone: 'warning',
         icon: 'timer',
         onConfirm: async () => {
@@ -1520,7 +1520,8 @@ export default function Home() {
       setDrafts((current) => { const nextDrafts = { ...current }; delete nextDrafts[day]; return nextDrafts; });
       if (isLiveFinish) {
         setPendingLiveMeta(null);
-        live.clearLocalTimer();
+        // サーバー側の一時停止タイマーも復旧時に確実に破棄されるようキャンセルを予約する
+        void live.cancel();
       }
       setSaving(false);
       toast.info('端末に一時保存しました（データベース復旧後に自動同期されます）');
@@ -2638,6 +2639,7 @@ export default function Home() {
               void live.resume();
             }}
             onFinishLive={() => void handleFinishLiveStudy()}
+            onCancelLive={handleCancelLiveStudy}
             onUpdateLiveNote={(studyNote) => void live.updateNote(studyNote)}
             onUpdateLiveSpot={(studySpot) => void live.updateSpot(studySpot)}
           />

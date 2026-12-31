@@ -191,6 +191,7 @@ interface RankingViewProps {
   onPauseLive?: () => void;
   onResumeLive?: () => void;
   onFinishLive?: () => void;
+  onCancelLive?: () => void;
   onUpdateLiveNote?: (studyNote: string) => void;
   onUpdateLiveSpot?: (studySpot: StudySpot) => void;
 }
@@ -420,6 +421,7 @@ function RankingView({
   onPauseLive,
   onResumeLive,
   onFinishLive,
+  onCancelLive,
   onUpdateLiveNote,
   onUpdateLiveSpot,
 }: RankingViewProps) {
@@ -1307,6 +1309,7 @@ function RankingView({
         onPauseLive={onPauseLive}
         onResumeLive={onResumeLive}
         onFinishLive={onFinishLive}
+        onCancelLive={onCancelLive}
         onUpdateLiveNote={onUpdateLiveNote}
         onUpdateLiveSpot={onUpdateLiveSpot}
         onOpenRaceSheet={() => setRaceSheetOpen(true)}
@@ -2449,6 +2452,7 @@ function RankingView({
           onPauseLive={onPauseLive}
           onResumeLive={onResumeLive}
           onFinishLive={onFinishLive}
+          onCancelLive={onCancelLive}
         />
       )}
 

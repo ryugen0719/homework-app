@@ -29,6 +29,8 @@ import {
   MoonStar,
   MoreHorizontal,
   Palette,
+  Pause,
+  Play,
   RotateCcw,
   Shirt,
   SlidersHorizontal,
@@ -226,6 +228,7 @@ interface StudyRoomSectionProps {
   onPauseLive?: () => void;
   onResumeLive?: () => void;
   onFinishLive?: () => void;
+  onCancelLive?: () => void;
   onUpdateLiveNote?: (studyNote: string) => void;
   onUpdateLiveSpot?: (studySpot: StudySpot) => void;
   onOpenRaceSheet: () => void;
@@ -259,7 +262,10 @@ function StudyRoomSection({
   myElapsedSec,
   liveBusy,
   onStartLive,
+  onPauseLive,
+  onResumeLive,
   onFinishLive,
+  onCancelLive,
   onUpdateLiveNote,
   onUpdateLiveSpot,
   onOpenRaceSheet,
@@ -1357,7 +1363,69 @@ function StudyRoomSection({
             </div>
           </div>
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-20 flex justify-center px-3">
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-20 flex flex-col items-center gap-1.5 px-3">
+            {showControls && myTimer && (
+              <div className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-full pl-3 pr-1.5 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}>
+                <span className="relative flex size-2 shrink-0" aria-hidden="true">
+                  <span
+                    className={`relative inline-flex rounded-full size-2 ${
+                      myTimer.status === 'running' ? 'bg-emerald-500' : 'bg-amber-400'
+                    }`}
+                  />
+                </span>
+                <span className="text-sm font-extrabold font-numbers tabular-nums leading-none">
+                  {formatTimerClock(myElapsedSec)}
+                </span>
+                {myTimer.status === 'running'
+                  ? onPauseLive && (
+                      <button
+                        type="button"
+                        disabled={liveBusy}
+                        onClick={onPauseLive}
+                        aria-label="一時停止"
+                        title="一時停止"
+                        className={`grid size-8 place-items-center rounded-full cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass}`}
+                      >
+                        <Pause size={13} />
+                      </button>
+                    )
+                  : !myTimer.isCapped && onResumeLive && (
+                      <button
+                        type="button"
+                        disabled={liveBusy}
+                        onClick={onResumeLive}
+                        aria-label="再開"
+                        title="再開"
+                        className="grid size-8 place-items-center rounded-full bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        <Play size={13} className="translate-x-[0.5px]" />
+                      </button>
+                    )}
+                {onFinishLive && (
+                  <button
+                    type="button"
+                    disabled={liveBusy}
+                    onClick={onFinishLive}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Check size={12} strokeWidth={2.5} />
+                    <span>退室</span>
+                  </button>
+                )}
+                {onCancelLive && (
+                  <button
+                    type="button"
+                    disabled={liveBusy}
+                    onClick={onCancelLive}
+                    aria-label="記録せずに退出"
+                    title="記録せずに退出"
+                    className={`grid size-8 place-items-center rounded-full cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass} hover:!bg-error-soft hover:!text-danger`}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            )}
             <p
               className={`m-0 rounded-full px-3 py-1 text-[10.5px] font-semibold sm:backdrop-blur-md ${
                 isDark
@@ -2145,6 +2213,25 @@ function StudyRoomSection({
                   </button>
                 )}
               </div>
+              {onCancelLive && myTimer && (
+                <div className={`mt-2 pt-2 border-t ${isDark ? 'border-white/10' : 'border-slate-900/10'}`}>
+                  <button
+                    type="button"
+                    disabled={liveBusy}
+                    onClick={() => {
+                      setDockMoreOpen(false);
+                      setMovePopoverOpen(false);
+                      setNotePopoverOpen(false);
+                      setStatusPopoverOpen(false);
+                      onCancelLive();
+                    }}
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-[11px] font-bold text-danger hover:bg-error-soft active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <X size={13} />
+                    <span>記録せずに退出</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -2170,7 +2257,7 @@ function StudyRoomSection({
                         {formatTimerClock(myElapsedSec)}
                       </span>
                       {!running && (
-                        <span className={`text-[9.5px] font-extrabold leading-none ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
+                        <span className={`hidden sm:inline text-[9.5px] font-extrabold leading-none ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>
                           停止中
                         </span>
                       )}
@@ -2193,11 +2280,48 @@ function StudyRoomSection({
                       <span>{getStudySpotLabel(myTimer.studySpot)}</span>
                       <ChevronUp size={12} className={`shrink-0 transition-transform ${movePopoverOpen ? 'rotate-180' : ''}`} />
                     </button>
+                    {myTimer.status === 'running'
+                      ? onPauseLive && (
+                          <button
+                            type="button"
+                            disabled={liveBusy}
+                            onClick={() => {
+                              setDockMoreOpen(false);
+                              setMovePopoverOpen(false);
+                              setNotePopoverOpen(false);
+                              setStatusPopoverOpen(false);
+                              onPauseLive();
+                            }}
+                            aria-label="一時停止"
+                            title="一時停止"
+                            className={`grid size-8 place-items-center rounded-full cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass}`}
+                          >
+                            <Pause size={13} />
+                          </button>
+                        )
+                      : !myTimer.isCapped && onResumeLive && (
+                          <button
+                            type="button"
+                            disabled={liveBusy}
+                            onClick={() => {
+                              setDockMoreOpen(false);
+                              setMovePopoverOpen(false);
+                              setNotePopoverOpen(false);
+                              setStatusPopoverOpen(false);
+                              onResumeLive();
+                            }}
+                            aria-label="再開"
+                            title="再開"
+                            className="grid size-8 place-items-center rounded-full bg-emerald-600 text-white hover:bg-emerald-700 cursor-pointer transition-colors disabled:opacity-50"
+                          >
+                            <Play size={13} className="translate-x-[0.5px]" />
+                          </button>
+                        )}
                     {onToggleCustomizeDesk && (
                       <button
                         type="button"
                         onClick={onToggleCustomizeDesk}
-                        className={`relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
+                        className={`relative hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
                         title="マイルームを模様替え"
                       >
                         <Palette size={12} className="shrink-0" />
@@ -2214,10 +2338,28 @@ function StudyRoomSection({
                         type="button"
                         disabled={liveBusy}
                         onClick={onFinishLive}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-full bg-blue-600 text-white text-xs font-bold hover:bg-blue-700 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
                       >
                         <Check size={12} strokeWidth={2.5} />
                         <span>退室</span>
+                      </button>
+                    )}
+                    {onCancelLive && (
+                      <button
+                        type="button"
+                        disabled={liveBusy}
+                        onClick={() => {
+                          setDockMoreOpen(false);
+                          setMovePopoverOpen(false);
+                          setNotePopoverOpen(false);
+                          setStatusPopoverOpen(false);
+                          onCancelLive();
+                        }}
+                        aria-label="記録せずに退出"
+                        title="記録せずに退出"
+                        className={`grid size-8 place-items-center rounded-full cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass} hover:!bg-error-soft hover:!text-danger`}
+                      >
+                        <X size={14} />
                       </button>
                     )}
                     <button
@@ -2229,8 +2371,8 @@ function StudyRoomSection({
                         setDockMoreOpen((v) => !v);
                       }}
                       aria-expanded={dockMoreOpen}
-                      aria-label="模様替え・掛札・ふきだし"
-                      title="模様替え・掛札・ふきだし"
+                      aria-label="その他の操作"
+                      title="その他の操作"
                       className={`relative grid size-8 place-items-center rounded-full cursor-pointer transition-colors ${
                         dockMoreOpen ? 'bg-[#3E5870] text-white' : secondaryBtnClass
                       }`}

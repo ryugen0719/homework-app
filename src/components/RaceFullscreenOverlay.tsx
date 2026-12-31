@@ -15,6 +15,7 @@ import {
   Play,
   Sun,
   Target,
+  X,
   ZoomIn,
 } from 'lucide-react';
 import StudentAvatar from './StudentAvatar';
@@ -73,6 +74,7 @@ interface RaceFullscreenOverlayProps {
   onPauseLive?: () => void;
   onResumeLive?: () => void;
   onFinishLive?: () => void;
+  onCancelLive?: () => void;
 }
 
 function formatClockJst(now: Date): string {
@@ -123,6 +125,7 @@ export default function RaceFullscreenOverlay({
   onPauseLive,
   onResumeLive,
   onFinishLive,
+  onCancelLive,
 }: RaceFullscreenOverlayProps) {
   const [clockText, setClockText] = useState('');
   const [controlsQuiet, setControlsQuiet] = useState(false);
@@ -578,6 +581,21 @@ export default function RaceFullscreenOverlay({
                   >
                     <Check size={14} strokeWidth={2.6} className="!text-white" />
                     <span className="!text-white">終了して記録</span>
+                  </button>
+                )}
+                {onCancelLive && (
+                  <button
+                    type="button"
+                    disabled={liveBusy}
+                    onClick={() => {
+                      onClose();
+                      onCancelLive();
+                    }}
+                    title="記録せずに退出"
+                    aria-label="記録せずに退出"
+                    className="grid size-9 place-items-center rounded-xl bg-card-subtle/80 hover:bg-error-soft text-muted hover:text-danger transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <X size={15} />
                   </button>
                 )}
               </div>

@@ -167,6 +167,7 @@ export function useLiveTimer(
   const myTimerRef = useRef<LiveTimerState | null>(null);
   const rawMembersRef = useRef<LiveMember[]>([]);
   const pendingSyncRef = useRef<LocalTimerPendingAction | null>(null);
+  const serverOffsetMsRef = useRef<number>(0);
 
   const isActive = enabled && Boolean(token);
   const myTimer = isActive ? myTimerState : null;
@@ -188,7 +189,9 @@ export function useLiveTimer(
     if (!serverNow) return;
     const parsed = Date.parse(serverNow);
     if (!Number.isNaN(parsed)) {
-      setServerOffsetMs(parsed - Date.now());
+      const offset = parsed - Date.now();
+      serverOffsetMsRef.current = offset;
+      setServerOffsetMs(offset);
     }
   }, []);
 
@@ -236,7 +239,7 @@ export function useLiveTimer(
       } else if (pending === 'sync') {
         const local = myTimerRef.current ?? loadLocalTimer(token);
         if (local) {
-          const nowMs = Date.now();
+          const nowMs = Date.now() + serverOffsetMsRef.current;
           const totalSec = computeInterpolatedSec(local, nowMs);
           const status: 'running' | 'paused' =
             local.status === 'running' && totalSec < LIVE_MAX_SESSION_SEC ? 'running' : 'paused';
@@ -316,15 +319,17 @@ export function useLiveTimer(
   useEffect(() => {
     if (!isActive) return;
 
+    // オフライン・クォータ超過時でも前回のタイマーを復元して表示を消さない
+    const hydrateId = window.setTimeout(() => {
+      const local = loadLocalTimer(token);
+      if (local) {
+        setMyTimer((prev) => prev ?? local);
+        setTickNow(Date.now());
+      }
+      if (quotaExceeded) setLoadedState(true);
+    }, 0);
+
     if (quotaExceeded) {
-      const hydrateId = window.setTimeout(() => {
-        const local = loadLocalTimer(token);
-        if (local) {
-          setMyTimer((prev) => prev ?? local);
-          setTickNow(Date.now());
-        }
-        setLoadedState(true);
-      }, 0);
       return () => window.clearTimeout(hydrateId);
     }
 
@@ -346,6 +351,7 @@ export function useLiveTimer(
 
     return () => {
       active = false;
+      window.clearTimeout(hydrateId);
       window.clearTimeout(initialId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
@@ -430,8 +436,8 @@ export function useLiveTimer(
       studySpot?: StudySpot
     ): LiveTimerState | null => {
       if (!token) return null;
-      const nowIso = new Date().toISOString();
-      const nowServerMs = estimatedServerNowMs || Date.now();
+      const nowServerMs = Date.now() + serverOffsetMsRef.current;
+      const nowIso = new Date(nowServerMs).toISOString();
       let next: LiveTimerState | null = null;
 
       if (action === 'start') {
@@ -513,7 +519,7 @@ export function useLiveTimer(
       setTickNow(Date.now());
       return next;
     },
-    [token, myTimer, estimatedServerNowMs]
+    [token, myTimer]
   );
 
   const clearLocalTimer = useCallback(() => {
@@ -642,8 +648,8 @@ export function useLiveTimer(
       if (!myTimer || !token) return false;
       const prevTimer = myTimerRef.current;
       const prevMembers = rawMembersRef.current;
-      const nowIso = new Date().toISOString();
-      const nowServerMs = estimatedServerNowMs || Date.now();
+      const nowServerMs = Date.now() + serverOffsetMsRef.current;
+      const nowIso = new Date(nowServerMs).toISOString();
       const currentSec = computeInterpolatedSec(myTimer, nowServerMs);
       const rest = isRestSpot(studySpot);
       const isCapped = currentSec >= LIVE_MAX_SESSION_SEC;
@@ -693,7 +699,7 @@ export function useLiveTimer(
       if (!res.stale) rollbackLocal(prevTimer, prevMembers);
       return false;
     },
-    [myTimer, token, estimatedServerNowMs, postAction, rollbackLocal, updatePendingSync]
+    [myTimer, token, postAction, rollbackLocal, updatePendingSync]
   );
 
   const updateNote = useCallback(
@@ -787,7 +793,7 @@ export function useLiveTimer(
   const prepareFinish = useCallback(async (): Promise<PrepareFinishResult | null> => {
     const finishLocally = (): PrepareFinishResult | null => {
       if (!myTimer) return null;
-      const nowMs = estimatedServerNowMs || Date.now();
+      const nowMs = Date.now() + serverOffsetMsRef.current;
       const totalSec = computeInterpolatedSec(myTimer, nowMs);
       const startedAt = myTimer.startedAt || new Date().toISOString();
       const endedAt = new Date().toISOString();
@@ -820,7 +826,7 @@ export function useLiveTimer(
     }
 
     return null;
-  }, [applyLocalTransition, estimatedServerNowMs, myTimer, postAction, updatePendingSync]);
+  }, [applyLocalTransition, myTimer, postAction, updatePendingSync]);
 
   const myElapsedSec = useMemo(() => {
     if (!myTimer) return 0;

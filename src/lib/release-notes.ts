@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.0.0';
-export const APP_RELEASE_DATE = '2026-12-29';
+export const APP_VERSION = '1.0.1';
+export const APP_RELEASE_DATE = '2026-12-31';
 
 export interface ReleaseEntry {
   version: string;
@@ -15,10 +15,48 @@ export interface ReleaseEntry {
 
 export const RELEASE_NOTES: ReadonlyArray<ReleaseEntry> = [
   {
+    version: '1.0.1',
+    date: '2026-12-31',
+    title: 'studynote 1.0.1 タイマー・自習室・チャットの改善',
+    badge: 'latest',
+    summary:
+      '自習室でのタイマー操作と記録せずに退出する導線を整理し、場所移動やオフライン時の計測ずれを修正しました。グループチャットには既読者のプロフィールアイコン表示を追加しました。',
+    changes: [
+      {
+        category: 'fix',
+        text: '場所を移動した際に勉強時間が二重に加算される問題を修正',
+      },
+      {
+        category: 'fix',
+        text: 'オフライン・データベース利用上限時のタイマー状態を復帰後に同期するよう修正',
+      },
+      {
+        category: 'fix',
+        text: '一時停止・再開時にタイマーの付帯情報（場所・ふきだしなど）が欠ける問題を修正',
+      },
+      {
+        category: 'new',
+        text: '自習室の操作ドックとその他メニューから、記録を残さずに退出できるように追加',
+      },
+      {
+        category: 'new',
+        text: 'グループチャットで、自分のメッセージを誰が読んだかをプロフィールアイコンで確認できる既読表示を追加',
+      },
+      {
+        category: 'improved',
+        text: '自習室の操作ドックに一時停止・再開ボタンを追加し、一人称視点でもタイマー操作と記録せずに退出を利用可能に',
+      },
+      {
+        category: 'improved',
+        text: 'オフライン時も前回のタイマー表示を復元し、一時停止・再開時の時刻ずれを軽減',
+      },
+    ],
+  },
+  {
     version: '1.0.0',
     date: '2026-12-29',
     title: 'studynote 1.0.0 正式リリース',
-    badge: 'latest',
+    badge: 'major',
     summary:
       '誰でもアカウントを作成して友達を招待できる公開版として正式リリースしました。3D自習室、複数デバイス認証、プライバシー制御を大幅に強化しています。',
     changes: [
