@@ -1387,6 +1387,15 @@ export default function Home() {
     }
   }
 
+  async function performCancelLiveStudy() {
+    const ok = await live.cancel();
+    if (ok) {
+      setPendingLiveMeta(null);
+      playAppSound('erase');
+      notify('記録せずに退出しました');
+    }
+  }
+
   function handleCancelLiveStudy() {
     if (live.busy) return;
     setConfirmDialog({
@@ -1396,18 +1405,27 @@ export default function Home() {
       cancelLabel: '計測を続ける',
       tone: 'danger',
       icon: 'timer',
-      onConfirm: async () => {
-        const ok = await live.cancel();
-        if (ok) {
-          setPendingLiveMeta(null);
-          playAppSound('erase');
-          notify('記録せずに退出しました');
-        }
-      },
+      onConfirm: performCancelLiveStudy,
     });
   }
 
-  async function handleFinishLiveStudy() {
+  function handleFinishLiveStudy() {
+    if (live.busy) return;
+    setConfirmDialog({
+      title: '退室しますか？',
+      description:
+        '「記録して退室」を選ぶと、勉強内容を入力して記録を保存できます。\n「記録せずに退出」を選ぶと、これまでの計測時間は保存されません。',
+      confirmLabel: '記録して退室',
+      alternateLabel: '記録せずに退出',
+      cancelLabel: '計測を続ける',
+      tone: 'primary',
+      icon: 'timer',
+      onConfirm: finishLiveStudyWithRecord,
+      onAlternate: performCancelLiveStudy,
+    });
+  }
+
+  async function finishLiveStudyWithRecord() {
     if (live.busy) return;
     const result = await live.prepareFinish();
     if (!result) {

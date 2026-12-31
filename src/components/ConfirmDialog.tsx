@@ -15,6 +15,9 @@ export interface ConfirmDialogOptions {
   tone?: ConfirmDialogTone;
   icon?: ConfirmDialogIcon;
   onConfirm: () => void | Promise<void>;
+  /** 3択の補助アクション（例: 記録せずに退出） */
+  alternateLabel?: string;
+  onAlternate?: () => void | Promise<void>;
 }
 
 interface ConfirmDialogProps {
@@ -106,7 +109,7 @@ export default function ConfirmDialog({ options, busy = false, onClose }: Confir
                 </button>
               </div>
 
-              <div className="mt-5 flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <div className="mt-5 flex flex-col-reverse sm:flex-row sm:flex-wrap sm:justify-end gap-2">
                 <button
                   type="button"
                   disabled={busy}
@@ -115,6 +118,20 @@ export default function ConfirmDialog({ options, busy = false, onClose }: Confir
                 >
                   {options.cancelLabel || 'キャンセル'}
                 </button>
+                {options.alternateLabel && options.onAlternate && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      const action = options.onAlternate;
+                      onClose();
+                      void action?.();
+                    }}
+                    className="w-full sm:w-auto px-4 py-2.5 text-xs font-bold rounded-xl border border-danger/30 bg-error-soft text-danger hover:opacity-90 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    {options.alternateLabel}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={busy}

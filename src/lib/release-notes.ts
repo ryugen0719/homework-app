@@ -36,7 +36,7 @@ export const RELEASE_NOTES: ReadonlyArray<ReleaseEntry> = [
       },
       {
         category: 'new',
-        text: '自習室の操作ドックとその他メニューから、記録を残さずに退出できるように追加',
+        text: '自習室の「退室」ボタンから「記録して退室」と「記録せずに退出」を選べるようにし、その他メニューや全画面表示からも記録を残さずに退出できるように追加',
       },
       {
         category: 'new',
