@@ -5,6 +5,14 @@ const nextConfig: NextConfig = {
   experimental: {
     optimizePackageImports: ["motion/react", "firebase/auth", "@radix-ui/react-dialog"],
   },
+  webpack: (config, { dev }) => {
+    // Vercel のビルドキャッシュ復元時に、依存更新後も古いモジュール解決が残って
+    // ビルドが失敗するのを防ぐため、本番ビルドでは永続キャッシュを使わない
+    if (config.cache && !dev) {
+      config.cache = { type: "memory" };
+    }
+    return config;
+  },
   async redirects() {
     return [
       {
