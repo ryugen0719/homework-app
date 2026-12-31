@@ -2241,7 +2241,7 @@ function StudyRoomSection({
               (() => {
                 const running = myTimer.status === 'running';
                 return (
-                  <div className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-full pl-3 pr-1.5 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}>
+                  <div className={`inline-flex max-w-full items-center gap-1 sm:gap-1.5 rounded-full pl-3 pr-1.5 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}>
                     <span className="relative flex size-2 shrink-0" aria-hidden="true">
                       {running && (
                         <span className="live-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75" />
@@ -2271,13 +2271,13 @@ function StudyRoomSection({
                         setMovePopoverOpen((v) => !v);
                       }}
                       aria-expanded={movePopoverOpen}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
+                      className={`inline-flex min-w-0 items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${
                         movePopoverOpen ? 'bg-[#3E5870] text-white' : secondaryBtnClass
                       }`}
                       title="移動する場所を選ぶ"
                     >
                       <MapPin size={12} className="shrink-0" />
-                      <span>{getStudySpotLabel(myTimer.studySpot)}</span>
+                      <span className="truncate">{getStudySpotLabel(myTimer.studySpot)}</span>
                       <ChevronUp size={12} className={`shrink-0 transition-transform ${movePopoverOpen ? 'rotate-180' : ''}`} />
                     </button>
                     {myTimer.status === 'running'
@@ -2317,22 +2317,6 @@ function StudyRoomSection({
                             <Play size={13} className="translate-x-[0.5px]" />
                           </button>
                         )}
-                    {onToggleCustomizeDesk && (
-                      <button
-                        type="button"
-                        onClick={onToggleCustomizeDesk}
-                        className={`relative hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
-                        title="マイルームを模様替え"
-                      >
-                        <Palette size={12} className="shrink-0" />
-                        <span>模様替え</span>
-                        {pendingChestCount > 0 && (
-                          <span className="inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
-                            {pendingChestCount}
-                          </span>
-                        )}
-                      </button>
-                    )}
                     {onFinishLive && (
                       <button
                         type="button"
@@ -2342,24 +2326,6 @@ function StudyRoomSection({
                       >
                         <Check size={12} strokeWidth={2.5} />
                         <span>退室</span>
-                      </button>
-                    )}
-                    {onCancelLive && (
-                      <button
-                        type="button"
-                        disabled={liveBusy}
-                        onClick={() => {
-                          setDockMoreOpen(false);
-                          setMovePopoverOpen(false);
-                          setNotePopoverOpen(false);
-                          setStatusPopoverOpen(false);
-                          onCancelLive();
-                        }}
-                        aria-label="記録せずに退出"
-                        title="記録せずに退出"
-                        className={`grid size-8 place-items-center rounded-full cursor-pointer transition-colors disabled:opacity-50 ${secondaryBtnClass} hover:!bg-error-soft hover:!text-danger`}
-                      >
-                        <X size={14} />
                       </button>
                     )}
                     <button
@@ -2386,7 +2352,7 @@ function StudyRoomSection({
                 );
               })()
             ) : showControls ? (
-              <div className={`inline-flex items-center gap-1.5 rounded-full p-1.5 sm:backdrop-blur-md ${surfaceClass}`}>
+              <div className={`inline-flex max-w-full items-center gap-1 rounded-full p-1.5 sm:backdrop-blur-md ${surfaceClass}`}>
                 <button
                   type="button"
                   onClick={() => {
@@ -2402,22 +2368,6 @@ function StudyRoomSection({
                   <span>場所を選んで入室</span>
                   <ChevronUp size={13} className={`transition-transform ${movePopoverOpen ? 'rotate-180' : ''}`} />
                 </button>
-                {onToggleCustomizeDesk && (
-                  <button
-                    type="button"
-                    onClick={onToggleCustomizeDesk}
-                    className={`relative inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold cursor-pointer transition-colors ${secondaryBtnClass}`}
-                    title="マイルームを模様替え"
-                  >
-                    <Palette size={13} className="shrink-0" />
-                    <span>模様替え</span>
-                    {pendingChestCount > 0 && (
-                      <span className="inline-grid min-w-[16px] h-4 px-1 place-items-center rounded-full bg-amber-400 text-slate-900 text-[9px] font-extrabold font-numbers">
-                        {pendingChestCount}
-                      </span>
-                    )}
-                  </button>
-                )}
                 <button
                   type="button"
                   onClick={() => {
