@@ -531,7 +531,8 @@ export async function mutateLiveTimerForStudent(
         nextResumedAt = null;
       } else {
         nextStatus = 'running';
-        nextResumedAt = prevStatus === 'running' && raw.resumedAt ? raw.resumedAt : nowIso;
+        // accumulatedSec は現在時刻までの経過を含むため、resumedAt は必ず更新する
+        nextResumedAt = nowIso;
         if (prevStatus === 'paused') eventType = 'resume';
       }
 
@@ -639,6 +640,12 @@ export async function mutateLiveTimerForStudent(
         requestedNote !== undefined
           ? requestedNote || null
           : sanitizeStudyNote(prev?.studyNote) || null;
+      const studySpot =
+        sanitizeStudySpot(body.studySpot) || sanitizeStudySpot(prev?.studySpot) || 'communal';
+      const sourceApp =
+        sanitizeLiveSourceApp(body.sourceApp) ||
+        sanitizeLiveSourceApp(prev?.sourceApp) ||
+        defaultSourceApp;
       const phase = requestedPhase || sanitizeLivePhase(prev?.phase);
       const preset = requestedPreset || sanitizeLivePreset(prev?.preset);
       const targetEndAt =
@@ -659,7 +666,8 @@ export async function mutateLiveTimerForStudent(
         autoPausedReason: isCapped ? 'capped' : null,
         offlineSince: null,
         studyNote,
-        sourceApp: requestedSourceApp,
+        studySpot,
+        sourceApp,
         ...(phase ? { phase } : {}),
         ...(preset ? { preset } : {}),
         targetEndAt: effectiveStatus === 'running' ? targetEndAt : null,

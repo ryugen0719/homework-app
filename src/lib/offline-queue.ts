@@ -72,6 +72,10 @@ export interface OfflineLiveTimerSnapshot {
   offlineSince?: string | null;
   studyNote?: string;
   studySpot?: StudySpot;
+  sourceApp?: 'homework' | 'studyquest';
+  phase?: 'work' | 'overtime' | 'rest';
+  preset?: string;
+  targetEndAt?: string | null;
 }
 
 export function hashTokenForStorage(token: string): string {
@@ -260,6 +264,7 @@ const ENTRIES_CACHE_PREFIX = 'homework_entries_cache_v1:';
 const PENDING_OPS_PREFIX = 'homework_pending_ops_v1:';
 const STUDENTS_CACHE_PREFIX = 'homework_students_cache_v1:';
 const LOCAL_TIMER_PREFIX = 'homework_local_timer_v1:';
+const LOCAL_TIMER_PENDING_PREFIX = 'homework_local_timer_pending_v1:';
 
 export function loadEntriesCache<T extends OfflineDayEntryLike>(scope: string): Record<string, T> {
   if (typeof window === 'undefined' || !scope) return {};
@@ -356,6 +361,37 @@ export function saveLocalTimer(token: string, timer: OfflineLiveTimerSnapshot | 
       window.localStorage.removeItem(key);
     } else {
       window.localStorage.setItem(key, JSON.stringify(timer));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export type LocalTimerPendingAction = 'sync' | 'cancel';
+
+export function loadLocalTimerPending(token: string): LocalTimerPendingAction | null {
+  if (typeof window === 'undefined' || !token) return null;
+  try {
+    const raw = window.localStorage.getItem(
+      `${LOCAL_TIMER_PENDING_PREFIX}${hashTokenForStorage(token)}`
+    );
+    return raw === 'sync' || raw === 'cancel' ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveLocalTimerPending(
+  token: string,
+  action: LocalTimerPendingAction | null
+): void {
+  if (typeof window === 'undefined' || !token) return;
+  try {
+    const key = `${LOCAL_TIMER_PENDING_PREFIX}${hashTokenForStorage(token)}`;
+    if (action) {
+      window.localStorage.setItem(key, action);
+    } else {
+      window.localStorage.removeItem(key);
     }
   } catch {
     // ignore storage quota errors
