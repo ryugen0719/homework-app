@@ -654,12 +654,13 @@ export function useLiveTimer(
       const rest = isRestSpot(studySpot);
       const isCapped = currentSec >= LIVE_MAX_SESSION_SEC;
       const nextStatus: 'running' | 'paused' = rest || isCapped ? 'paused' : 'running';
+      const continueRunning = myTimer.status === 'running' && nextStatus === 'running';
       const optimistic: LiveTimerState = {
         ...myTimer,
         status: nextStatus,
         elapsedSec: currentSec,
-        accumulatedSec: currentSec,
-        resumedAt: nextStatus === 'running' ? nowIso : null,
+        accumulatedSec: continueRunning ? myTimer.accumulatedSec : currentSec,
+        resumedAt: nextStatus === 'running' ? (continueRunning ? myTimer.resumedAt : nowIso) : null,
         lastHeartbeatAt: nowIso,
         isCapped,
         studySpot,

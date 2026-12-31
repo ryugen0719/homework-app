@@ -517,7 +517,7 @@ export async function mutateLiveTimerForStudent(
       if (!snap.exists) return null;
       const raw = snap.data() as LiveTimerDoc;
       const current = computeLiveTimerState(raw, nowMs);
-      const prevStatus = raw.status;
+      const wasRunning = current.status === 'running';
       let nextStatus: 'running' | 'paused';
       let nextResumedAt: string | null;
       let eventType: 'pause' | 'resume' | undefined;
@@ -525,22 +525,24 @@ export async function mutateLiveTimerForStudent(
       if (rest) {
         nextStatus = 'paused';
         nextResumedAt = null;
-        if (prevStatus === 'running') eventType = 'pause';
+        if (wasRunning) eventType = 'pause';
       } else if (current.isCapped) {
         nextStatus = 'paused';
         nextResumedAt = null;
       } else {
         nextStatus = 'running';
-        // accumulatedSec は現在時刻までの経過を含むため、resumedAt は必ず更新する
+        // 一時停止中のタイマーを勉強場所へ移す場合は、ここで計測を再開する。
         nextResumedAt = nowIso;
-        if (prevStatus === 'paused') eventType = 'resume';
+        if (!wasRunning) eventType = 'resume';
       }
+
+      const keepRunningInterval = wasRunning && nextStatus === 'running';
 
       const updatedDoc: LiveTimerDoc = {
         ...raw,
         status: nextStatus,
-        resumedAt: nextResumedAt,
-        accumulatedSec: current.elapsedSec,
+        resumedAt: keepRunningInterval ? current.resumedAt : nextResumedAt,
+        accumulatedSec: keepRunningInterval ? current.accumulatedSec : current.elapsedSec,
         studySpot,
         lastHeartbeatAt: nowIso,
         updatedAt: nowIso,

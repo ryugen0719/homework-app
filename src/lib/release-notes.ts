@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
 export const APP_RELEASE_DATE = '2026-12-31';
 
 export interface ReleaseEntry {
@@ -14,6 +14,19 @@ export interface ReleaseEntry {
 }
 
 export const RELEASE_NOTES: ReadonlyArray<ReleaseEntry> = [
+  {
+    version: '1.0.2',
+    date: '2026-12-31',
+    title: '自習室タイマーの場所移動を改善',
+    badge: 'latest',
+    summary: '勉強場所を移動しても計測区間を維持し、場所変更によるタイマーのわずかなずれを抑えました。',
+    changes: [
+      {
+        category: 'fix',
+        text: '勉強場所間の移動ではタイマーの基準時刻を維持し、休憩への移動・休憩からの再開時だけ経過時間を確定するよう修正',
+      },
+    ],
+  },
   {
     version: '1.0.1',
     date: '2026-12-31',
