@@ -15,6 +15,7 @@ import {
   isAllowedReaction,
   toggleReactionOnMessages,
   type ChatBucketDoc,
+  type ChatMemberReadState,
   type ChatMessage,
   type ChatRoomSummary,
   type ChatRoomType,
@@ -209,7 +210,12 @@ export async function GET(request: NextRequest) {
 
     const roomRef = db.collection('chatRooms').doc(roomId);
     const bucketRef = roomRef.collection('buckets').doc(bucketId);
-    const [roomSnap, bucketSnap] = await Promise.all([roomRef.get(), bucketRef.get()]);
+    const groupId = authorized.type === 'group' ? authorized.targetId : auth.groupId;
+    const [roomSnap, bucketSnap, membersSnap] = await Promise.all([
+      roomRef.get(),
+      bucketRef.get(),
+      db.collection('groups').doc(groupId).collection('members').get(),
+    ]);
 
     const roomData = roomSnap.exists ? roomSnap.data() || {} : {};
     const lastReadMap =
@@ -217,6 +223,27 @@ export async function GET(request: NextRequest) {
         ? (roomData.lastReadAtByUser as Record<string, string>)
         : {};
     const peerLastReadAt = authorized.peerUserId ? lastReadMap[authorized.peerUserId] || null : null;
+
+    // 既読者をプロフィールアイコン付きで表示するため、グループメンバーのプロフィールと既読時刻を返す
+    const memberReads: ChatMemberReadState[] = membersSnap.docs
+      .filter((doc) => doc.data()?.status !== 'suspended')
+      .map((doc) => {
+        const data = doc.data() || {};
+        const studentId =
+          typeof data.studentId === 'string' && data.studentId ? data.studentId : doc.id;
+        const userId = `student:${studentId}`;
+        return {
+          userId,
+          studentId,
+          name: (data.displayName as string) || (data.name as string) || 'ユーザー',
+          color: (data.color as string) || DEFAULT_STUDENT_COLORS[0],
+          icon: (data.icon as string) || DEFAULT_STUDENT_ICONS[0],
+          ...(typeof data.avatarUrl === 'string' && data.avatarUrl
+            ? { avatarUrl: data.avatarUrl }
+            : {}),
+          lastReadAt: lastReadMap[userId] || null,
+        };
+      });
 
     const bucketData = bucketSnap.exists ? (bucketSnap.data() as Partial<ChatBucketDoc>) || {} : {};
     const messages = Array.isArray(bucketData.messages) ? bucketData.messages : [];
@@ -229,6 +256,8 @@ export async function GET(request: NextRequest) {
       prevBucketId,
       peerLastReadAt,
       myUserId: actor.userId,
+      myLastReadAt: lastReadMap[actor.userId] || null,
+      memberReads,
     });
   } catch (error) {
     if (isFirestoreQuotaError(error)) return quotaExceededResponse();
@@ -387,7 +416,7 @@ export async function POST(request: NextRequest) {
         { merge: true }
       );
       invalidateChatCache();
-      return json({ ok: true });
+      return json({ ok: true, lastReadAt: nowIso });
     }
 
     if (action === 'delete') {

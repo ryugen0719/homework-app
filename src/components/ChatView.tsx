@@ -19,6 +19,7 @@ import { playAppSound } from './sounds';
 import {
   CHAT_MAX_TEXT_LENGTH,
   CHAT_REACTIONS,
+  type ChatMemberReadState,
   type ChatMessage,
   type ChatRoomSummary,
 } from '../lib/chat-types';
@@ -41,6 +42,7 @@ interface ChatViewProps {
 
 const CHAT_POLL_INTERVAL_MS = 30_000;
 const CHAT_CACHE_PREFIX = 'homework_chat_cache_v1:';
+const MAX_VISIBLE_READ_AVATARS = 5;
 
 function loadCachedChatMessages(token: string, roomId: string): ChatMessage[] {
   if (typeof window === 'undefined' || !token || !roomId) return [];
@@ -151,6 +153,8 @@ function ChatView({
   const [archiveMessages, setArchiveMessages] = useState<ChatMessage[]>([]);
   const [prevBucketId, setPrevBucketId] = useState<string | null>(null);
   const [peerLastReadAt, setPeerLastReadAt] = useState<string | null>(null);
+  const [myLastReadAt, setMyLastReadAt] = useState<string | null>(null);
+  const [memberReadStates, setMemberReadStates] = useState<ChatMemberReadState[]>([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
@@ -161,6 +165,8 @@ function ChatView({
 
   const listContainerRef = useRef<HTMLDivElement>(null);
   const roomsRef = useRef<ChatRoomSummary[]>([]);
+  const myUserIdRef = useRef('');
+  const myLastReadAtRef = useRef<string | null>(null);
   const unreadNotifCountRef = useRef(0);
   const lastRoomFetchAtRef = useRef(0);
   const roomSeqRef = useRef(0);
@@ -170,6 +176,14 @@ function ChatView({
   useEffect(() => {
     roomsRef.current = rooms;
   }, [rooms]);
+
+  useEffect(() => {
+    myUserIdRef.current = myUserId;
+  }, [myUserId]);
+
+  useEffect(() => {
+    myLastReadAtRef.current = myLastReadAt;
+  }, [myLastReadAt]);
 
   useEffect(() => {
     unreadNotifCountRef.current = unreadNotifCount;
@@ -255,11 +269,25 @@ function ChatView({
     async (roomId: string) => {
       if (!token || !roomId || isQuotaExceededNow()) return;
       try {
-        await fetch('/api/chat', {
+        const res = await fetch('/api/chat', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'read', roomId }),
         });
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => null)) as { lastReadAt?: string } | null;
+        const readAt =
+          typeof data?.lastReadAt === 'string' ? data.lastReadAt : new Date().toISOString();
+        myLastReadAtRef.current = readAt;
+        setMyLastReadAt(readAt);
+        const actorId = myUserIdRef.current;
+        if (actorId) {
+          setMemberReadStates((prev) =>
+            prev.map((member) =>
+              member.userId === actorId ? { ...member, lastReadAt: readAt } : member
+            )
+          );
+        }
         setRooms((prev) => {
           const next = prev.map((r) => (r.roomId === roomId ? { ...r, unread: false } : r));
           emitUnreadSummary(next, unreadNotifCountRef.current);
@@ -309,7 +337,10 @@ function ChatView({
 
       setRooms(nextRooms);
       setUnreadNotifCount(nextNotifUnread);
-      if (data.myUserId) setMyUserId(data.myUserId);
+      if (data.myUserId) {
+        myUserIdRef.current = data.myUserId;
+        setMyUserId(data.myUserId);
+      }
       emitUnreadSummary(nextRooms, nextNotifUnread);
 
       if (!autoSwitchedRef.current) {
@@ -361,6 +392,8 @@ function ChatView({
           prevBucketId?: string | null;
           peerLastReadAt?: string | null;
           myUserId?: string;
+          myLastReadAt?: string | null;
+          memberReads?: ChatMemberReadState[];
           error?: string;
           code?: string;
           quotaExceeded?: boolean;
@@ -381,7 +414,14 @@ function ChatView({
         saveCachedChatMessages(token, roomId, nextMessages);
         setPrevBucketId(typeof data.prevBucketId === 'string' ? data.prevBucketId : null);
         setPeerLastReadAt(typeof data.peerLastReadAt === 'string' ? data.peerLastReadAt : null);
-        if (data.myUserId) setMyUserId(data.myUserId);
+        if (data.myUserId) {
+          myUserIdRef.current = data.myUserId;
+          setMyUserId(data.myUserId);
+        }
+        const nextMyLastReadAt = typeof data.myLastReadAt === 'string' ? data.myLastReadAt : null;
+        myLastReadAtRef.current = nextMyLastReadAt;
+        setMyLastReadAt(nextMyLastReadAt);
+        setMemberReadStates(Array.isArray(data.memberReads) ? data.memberReads : []);
         lastRoomFetchAtRef.current = Date.now();
         setError('');
 
@@ -389,8 +429,15 @@ function ChatView({
           shouldScrollBottomRef.current = true;
         }
 
+        // 他の人の新着メッセージを表示したら既読時刻を更新する（ルーム一覧の未読フラグに依存しない）
         const roomMeta = roomsRef.current.find((r) => r.roomId === roomId);
-        if (roomMeta?.unread) {
+        const latestMessage = nextMessages[nextMessages.length - 1];
+        const hasUnreadIncoming = Boolean(
+          latestMessage &&
+            latestMessage.senderId !== data.myUserId &&
+            (!nextMyLastReadAt || latestMessage.createdAt > nextMyLastReadAt)
+        );
+        if (roomMeta?.unread || hasUnreadIncoming) {
           void markRoomRead(roomId);
         }
       } catch (e) {
@@ -418,6 +465,9 @@ function ChatView({
     const id = window.setTimeout(() => {
       setArchiveMessages([]);
       setOpenReactionForId(null);
+      setPeerLastReadAt(null);
+      setMyLastReadAt(null);
+      setMemberReadStates([]);
       const cached = loadCachedChatMessages(token, activeRoomId);
       if (cached.length > 0) {
         setMessages(cached);
@@ -548,6 +598,21 @@ function ChatView({
       if (Array.isArray(data?.messages)) {
         setMessages(data.messages);
         saveCachedChatMessages(token, activeRoomId, data.messages);
+        const sentMessage = data.messages[data.messages.length - 1];
+        if (sentMessage) {
+          myLastReadAtRef.current = sentMessage.createdAt;
+          setMyLastReadAt(sentMessage.createdAt);
+          const actorId = myUserIdRef.current;
+          if (actorId) {
+            setMemberReadStates((prev) =>
+              prev.map((member) =>
+                member.userId === actorId
+                  ? { ...member, lastReadAt: sentMessage.createdAt }
+                  : member
+              )
+            );
+          }
+        }
       }
       if (data && 'prevBucketId' in data) {
         setPrevBucketId(typeof data.prevBucketId === 'string' ? data.prevBucketId : null);
@@ -949,6 +1014,19 @@ function ChatView({
                 isMine &&
                 !msg.deleted &&
                 Boolean(peerLastReadAt && msg.createdAt <= peerLastReadAt);
+              const readReceivers =
+                activeRoom?.type === 'group' && isMine && !msg.deleted
+                  ? memberReadStates
+                      .filter(
+                        (member) =>
+                          member.userId !== myUserId &&
+                          Boolean(member.lastReadAt && member.lastReadAt >= msg.createdAt)
+                      )
+                      .sort((a, b) => (a.lastReadAt || '').localeCompare(b.lastReadAt || ''))
+                  : [];
+              const visibleReadReceivers = readReceivers.slice(0, MAX_VISIBLE_READ_AVATARS);
+              const hiddenReadReceiverCount = readReceivers.length - visibleReadReceivers.length;
+              const readReceiverNames = readReceivers.map((member) => member.name).join('、');
 
               return (
                 <div key={msg.id} className="space-y-2 cv-chat-item">
@@ -1019,6 +1097,37 @@ function ChatView({
                           </span>
                         </div>
                       </div>
+
+                      {readReceivers.length > 0 && (
+                        <div
+                          className="mt-1 flex items-center justify-end gap-1 pl-1"
+                          title={`既読: ${readReceiverNames}`}
+                          aria-label={`既読: ${readReceiverNames}`}
+                        >
+                          <span className="text-[10px] font-bold text-primary-ink leading-none">
+                            既読
+                          </span>
+                          <span className="flex items-center -space-x-1">
+                            {visibleReadReceivers.map((member) => (
+                              <StudentAvatar
+                                key={member.userId}
+                                avatarUrl={member.avatarUrl}
+                                icon={member.icon}
+                                color={member.color}
+                                name={member.name}
+                                size="xs"
+                                shape="circle"
+                                className="!size-[18px] !text-[9px] !ring-1"
+                              />
+                            ))}
+                          </span>
+                          {hiddenReadReceiverCount > 0 && (
+                            <span className="text-[10px] font-bold text-muted font-numbers leading-none">
+                              +{hiddenReadReceiverCount}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {/* リアクション＆操作行 */}
                       {!msg.deleted && (

@@ -28,6 +28,16 @@ export interface ChatBucketDoc {
   updatedAt: string;
 }
 
+export interface ChatMemberReadState {
+  userId: string;
+  studentId: string;
+  name: string;
+  color: string;
+  icon: string;
+  avatarUrl?: string;
+  lastReadAt: string | null;
+}
+
 export interface ChatRoomSummary {
   roomId: string;
   type: ChatRoomType;
