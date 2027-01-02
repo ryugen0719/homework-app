@@ -9,6 +9,10 @@ import {
   PAIR_CODE_PATTERN,
   RelayHttpError,
   resolveActiveStudyQuestLink,
+  saveStudyQuestLinkPair,
+  sha256Hex,
+  timingSafeEqualHex,
+  unlinkStudyQuestByUid,
   verifyStudyQuestBearerToken,
 } from '../../../../lib/studyquest-relay';
 
@@ -137,17 +141,115 @@ export async function POST(request: Request) {
       );
     }
 
+    const handoffTicket =
+      typeof body.handoffTicket === 'string' ? body.handoffTicket.trim() : '';
     const pairingCode =
       typeof body.pairingCode === 'string' ? body.pairingCode.trim() : '';
     const integrationKey =
       typeof body.integrationKey === 'string' ? body.integrationKey.trim() : '';
+    const studyQuestDisplayName =
+      (typeof body.studyQuestDisplayName === 'string' &&
+        body.studyQuestDisplayName.trim()) ||
+      verified.name ||
+      'Study Quest';
+    const studyQuestEmail =
+      (typeof body.studyQuestEmail === 'string' && body.studyQuestEmail.trim()) ||
+      verified.email ||
+      null;
 
     const db = database();
     let studentId = '';
     let tokenHash = '';
     let studentData: Record<string, unknown> = {};
 
-    if (pairingCode) {
+    if (handoffTicket) {
+      if (handoffTicket.length < 20 || handoffTicket.length > 256) {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: '引き継ぎチケットの形式が不正です。',
+            code: 'invalid_handoff_ticket_format',
+          },
+          400
+        );
+      }
+
+      const ticketHash = sha256Hex(handoffTicket);
+      const ticketRef = db.collection('studyquest_handoff_tickets').doc(ticketHash);
+      const consumed = await db.runTransaction(async (tx) => {
+        const snap = await tx.get(ticketRef);
+        if (!snap.exists) return null;
+        const data = (snap.data() || {}) as Record<string, unknown>;
+        tx.delete(ticketRef);
+        return data;
+      });
+
+      if (
+        !consumed ||
+        consumed.direction !== 'to_studyquest' ||
+        consumed.intent !== 'link_existing'
+      ) {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: '引き継ぎチケットが見つからないか、既に使用されています。',
+            code: 'invalid_handoff_ticket',
+          },
+          401
+        );
+      }
+
+      const expiresAtMs = Date.parse(String(consumed.expiresAt || ''));
+      if (Number.isNaN(expiresAtMs) || expiresAtMs <= Date.now()) {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: '引き継ぎチケットの有効期限が切れました。宿題ノートからやり直してください。',
+            code: 'handoff_ticket_expired',
+          },
+          401
+        );
+      }
+
+      const targetStudentId =
+        typeof consumed.studentId === 'string' ? consumed.studentId.trim() : '';
+      const targetTokenHash =
+        typeof consumed.boundTokenHash === 'string'
+          ? consumed.boundTokenHash.trim()
+          : '';
+      const studentSnap = targetStudentId
+        ? await db.collection('students').doc(targetStudentId).get()
+        : null;
+      const currentHash =
+        studentSnap && typeof studentSnap.get('integrationTokenHash') === 'string'
+          ? (studentSnap.get('integrationTokenHash') as string).trim()
+          : '';
+
+      if (
+        !studentSnap?.exists ||
+        studentSnap.get('status') === 'suspended' ||
+        !targetTokenHash ||
+        !currentHash ||
+        !timingSafeEqualHex(currentHash, targetTokenHash)
+      ) {
+        return corsJson(
+          request,
+          ALLOW_METHODS,
+          {
+            error: '引き継ぎチケットが無効になりました。宿題ノートからやり直してください。',
+            code: 'handoff_ticket_revoked',
+          },
+          401
+        );
+      }
+
+      studentId = studentSnap.id;
+      tokenHash = targetTokenHash;
+      studentData = (studentSnap.data() || {}) as Record<string, unknown>;
+    } else if (pairingCode) {
       if (!PAIR_CODE_PATTERN.test(pairingCode)) {
         return corsJson(
           request,
@@ -264,14 +366,14 @@ export async function POST(request: Request) {
       (typeof studentData.name === 'string' && studentData.name.trim()) ||
       '生徒';
 
-    const nowIso = new Date().toISOString();
-    await db.collection('studyquest_links').doc(verified.uid).set({
+    const { linkedAt } = await saveStudyQuestLinkPair(db, {
       studyQuestUid: verified.uid,
       studentId,
       boundTokenHash: tokenHash,
       signInProvider: verified.signInProvider,
-      linkedAt: nowIso,
-      updatedAt: nowIso,
+      studyQuestDisplayName,
+      studyQuestEmail,
+      createdFromStudyNote: false,
     });
 
     return corsJson(
@@ -281,7 +383,7 @@ export async function POST(request: Request) {
         ok: true,
         connected: true,
         studentName,
-        linkedAt: nowIso,
+        linkedAt,
         reason: null,
         isAnonymous: verified.isAnonymous,
       },
@@ -325,7 +427,7 @@ export async function DELETE(request: Request) {
   try {
     const verified = await verifyStudyQuestBearerToken(request);
     const db = database();
-    await db.collection('studyquest_links').doc(verified.uid).delete();
+    await unlinkStudyQuestByUid(db, verified.uid);
 
     return corsJson(
       request,

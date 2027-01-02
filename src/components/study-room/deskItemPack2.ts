@@ -577,19 +577,19 @@ registerVoxelItemBuilders({
     vx(g, chrome, 0.180, 0.010, 0.010, 0, 0.165, -0.044);
     vx(g, chrome, 0.180, 0.010, 0.010, 0, 0.165, 0.044);
 
-    // 5つの振り子球（両端が交互に wiggle 回転）
+    // 5つの振り子球（両端が運動量保存の法則に従い交互に外側へスイング）
     for (let i = -2; i <= 2; i += 1) {
       const pend = new THREE.Group();
-      pend.position.set(i * 0.028, 0.162, 0);
+      pend.position.set(i * 0.028, 0.165, 0);
       if (i === -2 || i === 2) {
-        pend.userData.animateKind = 'wiggle';
-        pend.userData.animSpeed = 1.65;
-        pend.userData.animAmp = 0.24;
-        pend.userData.animPhase = i === -2 ? 0 : Math.PI;
+        pend.userData.animateKind = i === -2 ? 'cradle-left' : 'cradle-right';
+        pend.userData.animSpeed = 1.75;
+        pend.userData.animAmp = 0.46;
+        pend.userData.animPhase = 0;
       }
-      vx(pend, wire, 0.003, 0.106, 0.003, 0, -0.052, -0.020, { rx: 0.36, cast: false });
-      vx(pend, wire, 0.003, 0.106, 0.003, 0, -0.052, 0.020, { rx: -0.36, cast: false });
-      addVoxelSphere(pend, chrome, 0.027, 0, -0.102, 0);
+      vx(pend, wire, 0.003, 0.105, 0.003, 0, -0.0475, -0.022, { rx: -0.434, cast: false });
+      vx(pend, wire, 0.003, 0.105, 0.003, 0, -0.0475, 0.022, { rx: 0.434, cast: false });
+      addVoxelSphere(pend, chrome, 0.027, 0, -0.105, 0);
       g.add(pend);
     }
     // 飾りの真鍮プレート

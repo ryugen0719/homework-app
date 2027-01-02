@@ -3939,10 +3939,17 @@ export default function StudyRoom3D({
           canvas.style.cursor = nextSpot || clickableOther ? 'pointer' : 'grab';
           if (nextSpot) {
             const me = membersRef.current.find((x) => x.isMe);
-            const isHere =
-              me &&
-              me.status !== 'idle' &&
-              (me.studySpot || 'communal') === nextSpot;
+            const effectiveSpot: StudySpot | null =
+              !me || me.status === 'idle'
+                ? null
+                : me.status === 'paused'
+                  ? me.studySpot === 'courtyard'
+                    ? 'courtyard'
+                    : 'lounge'
+                  : me.studySpot === 'personal'
+                    ? 'personal'
+                    : 'communal';
+            const isHere = effectiveSpot === nextSpot;
             const spotLabel = getStudySpotLabel(nextSpot);
             const actionWord = isRestSpot(nextSpot) ? '休憩する' : '勉強する';
             const text = isHere ? `いまここ（${spotLabel}）` : `${spotLabel}で${actionWord}`;

@@ -135,6 +135,14 @@ export function updateDeskAnimatedNodes(nodes: DeskAnimatedNode[], tSec: number)
       n.object.rotation.y = Math.cos(ang) > 0 ? 0 : Math.PI;
     } else if (n.kind === 'wiggle') {
       n.object.rotation.z = Math.sin(tSec * spd * 2.4 + ph) * amp;
+    } else if (n.kind === 'cradle-left') {
+      // ニュートンのゆりかご（左端球）：半周期だけ外側（-X方向 = 負のZ回転）へ振り上げ、衝突時は0で停止
+      const s = Math.sin(tSec * spd * 2.4 + ph);
+      n.object.rotation.z = s > 0 ? -s * amp : 0;
+    } else if (n.kind === 'cradle-right') {
+      // ニュートンのゆりかご（右端球）：逆の半周期だけ外側（+X方向 = 正のZ回転）へ振り上げ、衝突時は0で停止
+      const s = Math.sin(tSec * spd * 2.4 + ph);
+      n.object.rotation.z = s < 0 ? -s * amp : 0;
     } else if (n.kind === 'pulse') {
       const mesh = n.object as THREE.Mesh;
       const mat = mesh.material;

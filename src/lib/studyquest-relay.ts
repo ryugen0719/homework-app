@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
-import type { Firestore } from 'firebase-admin/firestore';
+import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { NextResponse } from 'next/server';
+
+const DEFAULT_STUDYQUEST_WEB_URL = 'https://kotedai-study-quest.web.app';
 
 const DEFAULT_STUDYQUEST_ORIGINS = [
   'https://kotedai-study-quest.web.app',
@@ -8,6 +10,56 @@ const DEFAULT_STUDYQUEST_ORIGINS = [
   'https://quest-study.web.app',
   'https://quest-study.firebaseapp.com',
 ];
+
+export function getStudyQuestWebUrl(): string {
+  return (process.env.STUDYQUEST_WEB_URL || DEFAULT_STUDYQUEST_WEB_URL)
+    .trim()
+    .replace(/\/+$/, '');
+}
+
+export function sha256Hex(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+function getStudyQuestAvatarSigningSecret(): string | null {
+  const secret = (
+    process.env.SESSION_SECRET ||
+    process.env.GATE_SESSION_SECRET ||
+    process.env.FIREBASE_PRIVATE_KEY ||
+    ''
+  ).trim();
+  return secret || null;
+}
+
+export function createSignedStudyQuestAvatarToken(pathname: string): string {
+  const secret = getStudyQuestAvatarSigningSecret();
+  if (!secret) {
+    throw new RelayHttpError(
+      503,
+      'アバター署名シークレットが未設定です。',
+      'server_misconfigured'
+    );
+  }
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`studynote-sq-avatar-v1:${pathname}`)
+    .digest('hex');
+}
+
+export function verifySignedStudyQuestAvatarToken(pathname: string, sig: string): boolean {
+  if (!pathname || !sig || !/^[a-f0-9]{64}$/i.test(sig)) {
+    return false;
+  }
+  const secret = getStudyQuestAvatarSigningSecret();
+  if (!secret) {
+    return false;
+  }
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`studynote-sq-avatar-v1:${pathname}`)
+    .digest('hex');
+  return timingSafeEqualHex(expected, sig);
+}
 
 const DEV_STUDYQUEST_ORIGINS = [
   'http://localhost:3000',
@@ -32,6 +84,14 @@ export class RelayHttpError extends Error {
 
 export function getAllowedStudyQuestOrigins(): Set<string> {
   const allowed = new Set<string>(DEFAULT_STUDYQUEST_ORIGINS);
+  try {
+    const parsedWebUrl = new URL(getStudyQuestWebUrl());
+    if (parsedWebUrl.protocol === 'https:' || parsedWebUrl.protocol === 'http:') {
+      allowed.add(parsedWebUrl.origin);
+    }
+  } catch {
+    // Ignore malformed STUDYQUEST_WEB_URL
+  }
   if (process.env.NODE_ENV !== 'production') {
     for (const devOrigin of DEV_STUDYQUEST_ORIGINS) {
       allowed.add(devOrigin);
@@ -166,6 +226,8 @@ export type VerifiedStudyQuestUser = {
   uid: string;
   signInProvider: string;
   isAnonymous: boolean;
+  email: string | null;
+  name: string | null;
 };
 
 export async function verifyStudyQuestBearerToken(
@@ -321,10 +383,21 @@ export async function verifyStudyQuestBearerToken(
     );
   }
 
+  const email =
+    typeof payload.email === 'string' && payload.email.trim()
+      ? payload.email.trim()
+      : null;
+  const name =
+    typeof payload.name === 'string' && payload.name.trim()
+      ? payload.name.trim()
+      : null;
+
   return {
     uid: sub,
     signInProvider,
     isAnonymous: false,
+    email,
+    name,
   };
 }
 
@@ -344,6 +417,367 @@ export function timingSafeEqualHex(a: string, b: string): boolean {
 
 export const PAIR_CODE_TTL_MS = 5 * 60 * 1000;
 export const PAIR_CODE_PATTERN = /^\d{6}$/;
+export const HANDOFF_TICKET_TTL_MS = 3 * 60 * 1000;
+export const SSO_CODE_TTL_MS = 2 * 60 * 1000;
+
+export type StudentStudyQuestLinkInfo = {
+  uid: string;
+  displayName: string;
+  email: string | null;
+  signInProvider: string;
+  createdFromStudyNote: boolean;
+  linkedAt: string;
+};
+
+export async function getStudentStudyQuestLink(
+  db: Firestore,
+  studentId: string
+): Promise<StudentStudyQuestLinkInfo | null> {
+  const studentSnap = await db.collection('students').doc(studentId).get();
+  if (!studentSnap.exists) return null;
+  const studentData = (studentSnap.data() || {}) as Record<string, unknown>;
+  if (studentData.status === 'suspended') return null;
+
+  const currentHash =
+    typeof studentData.integrationTokenHash === 'string'
+      ? studentData.integrationTokenHash.trim()
+      : '';
+  if (!currentHash) return null;
+
+  let linkDocData: Record<string, unknown> | null = null;
+  let linkUid = '';
+
+  const linksSnap = await db
+    .collection('studyquest_links')
+    .where('studentId', '==', studentId)
+    .limit(5)
+    .get();
+
+  for (const doc of linksSnap.docs) {
+    const data = (doc.data() || {}) as Record<string, unknown>;
+    const boundTokenHash =
+      typeof data.boundTokenHash === 'string' ? data.boundTokenHash.trim() : '';
+    if (boundTokenHash && timingSafeEqualHex(currentHash, boundTokenHash)) {
+      linkDocData = data;
+      linkUid = (typeof data.studyQuestUid === 'string' && data.studyQuestUid.trim()) || doc.id;
+      break;
+    }
+  }
+
+  const embedded =
+    studentData.studyQuestLink && typeof studentData.studyQuestLink === 'object'
+      ? (studentData.studyQuestLink as Record<string, unknown>)
+      : null;
+
+  if (!linkDocData && embedded && typeof embedded.uid === 'string' && embedded.uid.trim()) {
+    const fallbackUid = embedded.uid.trim();
+    const fallbackSnap = await db.collection('studyquest_links').doc(fallbackUid).get();
+    if (fallbackSnap.exists) {
+      const data = (fallbackSnap.data() || {}) as Record<string, unknown>;
+      const boundTokenHash =
+        typeof data.boundTokenHash === 'string' ? data.boundTokenHash.trim() : '';
+      const boundStudentId =
+        typeof data.studentId === 'string' ? data.studentId.trim() : '';
+      if (
+        boundStudentId === studentId &&
+        boundTokenHash &&
+        timingSafeEqualHex(currentHash, boundTokenHash)
+      ) {
+        linkDocData = data;
+        linkUid = fallbackUid;
+      }
+    }
+  }
+
+  if (!linkDocData || !linkUid) return null;
+
+  const displayName =
+    (typeof linkDocData.studyQuestDisplayName === 'string' &&
+      linkDocData.studyQuestDisplayName.trim()) ||
+    (embedded &&
+      typeof embedded.displayName === 'string' &&
+      embedded.displayName.trim()) ||
+    'Study Quest';
+  const emailRaw =
+    typeof linkDocData.studyQuestEmail === 'string'
+      ? linkDocData.studyQuestEmail.trim()
+      : embedded && typeof embedded.email === 'string'
+        ? embedded.email.trim()
+        : '';
+  const signInProvider =
+    (typeof linkDocData.signInProvider === 'string' && linkDocData.signInProvider.trim()) ||
+    (embedded &&
+      typeof embedded.signInProvider === 'string' &&
+      embedded.signInProvider.trim()) ||
+    'unknown';
+  const createdFromStudyNote = Boolean(
+    linkDocData.createdFromStudyNote ?? embedded?.createdFromStudyNote
+  );
+  const linkedAt =
+    (typeof linkDocData.linkedAt === 'string' && linkDocData.linkedAt) ||
+    (embedded && typeof embedded.linkedAt === 'string' && embedded.linkedAt) ||
+    '';
+
+  return {
+    uid: linkUid,
+    displayName,
+    email: emailRaw || null,
+    signInProvider,
+    createdFromStudyNote,
+    linkedAt,
+  };
+}
+
+export async function saveStudyQuestLinkPair(
+  db: Firestore,
+  params: {
+    studyQuestUid: string;
+    studentId: string;
+    boundTokenHash: string;
+    signInProvider: string;
+    studyQuestDisplayName?: string | null;
+    studyQuestEmail?: string | null;
+    createdFromStudyNote?: boolean;
+  }
+): Promise<{ linkedAt: string; linkInfo: StudentStudyQuestLinkInfo }> {
+  const studyQuestUid = params.studyQuestUid.trim();
+  const studentId = params.studentId.trim();
+  const boundTokenHash = params.boundTokenHash.trim();
+  const signInProvider = params.signInProvider.trim() || 'unknown';
+  const studyQuestDisplayName = (params.studyQuestDisplayName || '').trim() || 'Study Quest';
+  const studyQuestEmail =
+    typeof params.studyQuestEmail === 'string' && params.studyQuestEmail.trim()
+      ? params.studyQuestEmail.trim()
+      : null;
+  const createdFromStudyNote = Boolean(params.createdFromStudyNote);
+
+  if (!studyQuestUid || !studentId || !boundTokenHash) {
+    throw new RelayHttpError(400, 'リンク情報が不足しています。', 'invalid_link_params');
+  }
+
+  const nowIso = new Date().toISOString();
+  const linkRef = db.collection('studyquest_links').doc(studyQuestUid);
+  const studentRef = db.collection('students').doc(studentId);
+  const existingForStudentQuery = db
+    .collection('studyquest_links')
+    .where('studentId', '==', studentId)
+    .limit(5);
+
+  await db.runTransaction(async (tx) => {
+    // 1. Read target link doc, target student doc, and any existing links for studentId
+    const [existingLinkSnap, studentSnap, studentLinksSnap] = await Promise.all([
+      tx.get(linkRef),
+      tx.get(studentRef),
+      tx.get(existingForStudentQuery),
+    ]);
+
+    if (!studentSnap.exists || studentSnap.get('status') === 'suspended') {
+      throw new RelayHttpError(404, '生徒アカウントが見つかりません。', 'student_unavailable');
+    }
+
+    const studentData = (studentSnap.data() || {}) as Record<string, unknown>;
+    const currentHash =
+      typeof studentData.integrationTokenHash === 'string'
+        ? studentData.integrationTokenHash.trim()
+        : '';
+    if (!currentHash || !timingSafeEqualHex(currentHash, boundTokenHash)) {
+      throw new RelayHttpError(
+        401,
+        '連携キーが無効化されました。宿題ノートでやり直してください。',
+        'token_revoked'
+      );
+    }
+
+    // 2. Enforce: studyQuestUid must not already be actively linked to a DIFFERENT studentId
+    if (existingLinkSnap.exists) {
+      const existingData = (existingLinkSnap.data() || {}) as Record<string, unknown>;
+      const existingStudentId =
+        typeof existingData.studentId === 'string' ? existingData.studentId.trim() : '';
+      const existingBoundHash =
+        typeof existingData.boundTokenHash === 'string'
+          ? existingData.boundTokenHash.trim()
+          : '';
+      if (existingStudentId && existingStudentId !== studentId && existingBoundHash) {
+        const otherStudentSnap = await tx.get(db.collection('students').doc(existingStudentId));
+        if (otherStudentSnap.exists && otherStudentSnap.get('status') !== 'suspended') {
+          const otherHash =
+            typeof otherStudentSnap.get('integrationTokenHash') === 'string'
+              ? (otherStudentSnap.get('integrationTokenHash') as string).trim()
+              : '';
+          if (otherHash && timingSafeEqualHex(otherHash, existingBoundHash)) {
+            throw new RelayHttpError(
+              409,
+              'この Study Quest アカウントはすでに別の宿題ノートアカウントとリンクされています。',
+              'studyquest_already_linked'
+            );
+          }
+        }
+      }
+    }
+
+    // 3. Enforce: studentId must not already be actively linked to a DIFFERENT studyQuestUid
+    const embeddedLink =
+      studentData.studyQuestLink && typeof studentData.studyQuestLink === 'object'
+        ? (studentData.studyQuestLink as Record<string, unknown>)
+        : null;
+    const embeddedUid =
+      embeddedLink && typeof embeddedLink.uid === 'string' ? embeddedLink.uid.trim() : '';
+
+    if (embeddedUid && embeddedUid !== studyQuestUid) {
+      const embeddedLinkRef = db.collection('studyquest_links').doc(embeddedUid);
+      const embeddedLinkSnap = await tx.get(embeddedLinkRef);
+      if (embeddedLinkSnap.exists) {
+        const data = (embeddedLinkSnap.data() || {}) as Record<string, unknown>;
+        const boundStudentId =
+          typeof data.studentId === 'string' ? data.studentId.trim() : '';
+        const existingBoundHash =
+          typeof data.boundTokenHash === 'string' ? data.boundTokenHash.trim() : '';
+        if (
+          boundStudentId === studentId &&
+          existingBoundHash &&
+          timingSafeEqualHex(currentHash, existingBoundHash)
+        ) {
+          throw new RelayHttpError(
+            409,
+            'この宿題ノートアカウントはすでに別の Study Quest アカウントとリンクされています。',
+            'student_already_linked'
+          );
+        }
+      }
+    }
+
+    for (const doc of studentLinksSnap.docs) {
+      if (doc.id === studyQuestUid) continue;
+      const data = (doc.data() || {}) as Record<string, unknown>;
+      const existingBoundHash =
+        typeof data.boundTokenHash === 'string' ? data.boundTokenHash.trim() : '';
+      if (existingBoundHash && timingSafeEqualHex(currentHash, existingBoundHash)) {
+        throw new RelayHttpError(
+          409,
+          'この宿題ノートアカウントはすでに別の Study Quest アカウントとリンクされています。',
+          'student_already_linked'
+        );
+      }
+    }
+
+    // 4. Write both documents atomically
+    const linkInfo: StudentStudyQuestLinkInfo = {
+      uid: studyQuestUid,
+      displayName: studyQuestDisplayName,
+      email: studyQuestEmail,
+      signInProvider,
+      createdFromStudyNote,
+      linkedAt: nowIso,
+    };
+
+    tx.set(linkRef, {
+      studyQuestUid,
+      studentId,
+      boundTokenHash,
+      signInProvider,
+      studyQuestDisplayName,
+      studyQuestEmail,
+      createdFromStudyNote,
+      linkedAt: nowIso,
+      updatedAt: nowIso,
+    });
+
+    tx.update(studentRef, {
+      studyQuestLink: linkInfo,
+      updatedAt: nowIso,
+    });
+  });
+
+  return {
+    linkedAt: nowIso,
+    linkInfo: {
+      uid: studyQuestUid,
+      displayName: studyQuestDisplayName,
+      email: studyQuestEmail,
+      signInProvider,
+      createdFromStudyNote,
+      linkedAt: nowIso,
+    },
+  };
+}
+
+export async function unlinkStudyQuestByStudentId(
+  db: Firestore,
+  studentId: string
+): Promise<void> {
+  const trimmedId = studentId.trim();
+  if (!trimmedId) return;
+
+  const studentRef = db.collection('students').doc(trimmedId);
+  const [studentSnap, linksSnap] = await Promise.all([
+    studentRef.get(),
+    db.collection('studyquest_links').where('studentId', '==', trimmedId).get(),
+  ]);
+
+  const batch = db.batch();
+  const deletedUids = new Set<string>();
+
+  for (const doc of linksSnap.docs) {
+    batch.delete(doc.ref);
+    deletedUids.add(doc.id);
+  }
+
+  if (studentSnap.exists) {
+    const data = (studentSnap.data() || {}) as Record<string, unknown>;
+    const embedded =
+      data.studyQuestLink && typeof data.studyQuestLink === 'object'
+        ? (data.studyQuestLink as Record<string, unknown>)
+        : null;
+    const embeddedUid =
+      embedded && typeof embedded.uid === 'string' ? embedded.uid.trim() : '';
+    if (embeddedUid && !deletedUids.has(embeddedUid)) {
+      batch.delete(db.collection('studyquest_links').doc(embeddedUid));
+    }
+    batch.update(studentRef, {
+      studyQuestLink: FieldValue.delete(),
+    });
+  }
+
+  await batch.commit();
+}
+
+export async function unlinkStudyQuestByUid(
+  db: Firestore,
+  studyQuestUid: string
+): Promise<void> {
+  const trimmedUid = studyQuestUid.trim();
+  if (!trimmedUid) return;
+
+  const linkRef = db.collection('studyquest_links').doc(trimmedUid);
+  const linkSnap = await linkRef.get();
+  const batch = db.batch();
+  batch.delete(linkRef);
+
+  if (linkSnap.exists) {
+    const studentId =
+      typeof linkSnap.get('studentId') === 'string'
+        ? (linkSnap.get('studentId') as string).trim()
+        : '';
+    if (studentId) {
+      const studentRef = db.collection('students').doc(studentId);
+      const studentSnap = await studentRef.get();
+      if (studentSnap.exists) {
+        const embedded = studentSnap.get('studyQuestLink') as
+          | Record<string, unknown>
+          | undefined;
+        const embeddedUid =
+          embedded && typeof embedded.uid === 'string' ? embedded.uid.trim() : '';
+        if (!embeddedUid || embeddedUid === trimmedUid) {
+          batch.update(studentRef, {
+            studyQuestLink: FieldValue.delete(),
+          });
+        }
+      }
+    }
+  }
+
+  await batch.commit();
+}
 
 export type ResolvedStudyQuestLink =
   | {

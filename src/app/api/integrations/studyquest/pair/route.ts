@@ -4,9 +4,7 @@ import { verifySameOrigin } from '../../../../../lib/auth-session';
 import { isFirestoreQuotaError, quotaExceededResponse } from '../../../../../lib/firestore-quota';
 import { authenticateOrQuota, database } from '../../../../../lib/homework-server';
 import { checkRateLimit } from '../../../../../lib/login-rate-limit';
-import { PAIR_CODE_TTL_MS } from '../../../../../lib/studyquest-relay';
-
-const STUDYQUEST_WEB_URL = 'https://kotedai-study-quest.web.app';
+import { getStudyQuestWebUrl, PAIR_CODE_TTL_MS } from '../../../../../lib/studyquest-relay';
 
 function json(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -95,7 +93,7 @@ export async function POST(request: Request) {
       code,
       expiresAt,
       integrationEnabled: true,
-      studyQuestPairUrl: `${STUDYQUEST_WEB_URL}/settings#hwPair=${code}`,
+      studyQuestPairUrl: `${getStudyQuestWebUrl()}/settings?hwPair=${code}`,
     });
   } catch (error) {
     if (isFirestoreQuotaError(error)) return quotaExceededResponse();

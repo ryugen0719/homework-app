@@ -276,6 +276,7 @@ export async function getLiveStateForStudent(
           isStale: myTimer.isStale,
           isCapped: myTimer.isCapped,
           studyNote: myTimer.studyNote,
+          ...(myTimer.studySpot ? { studySpot: myTimer.studySpot } : {}),
           ...(myTimer.sourceApp ? { sourceApp: myTimer.sourceApp } : {}),
           ...(myTimer.phase ? { phase: myTimer.phase } : {}),
           ...(myTimer.preset ? { preset: myTimer.preset } : {}),
@@ -373,6 +374,7 @@ export async function mutateLiveTimerForStudent(
       if (!snap.exists) return null;
       const raw = snap.data() as LiveTimerDoc;
       const current = computeLiveTimerState(raw, nowMs);
+      const wasRunning = current.status === 'running';
       const doc: LiveTimerDoc = {
         status: 'paused',
         startedAt: current.startedAt,
@@ -390,7 +392,7 @@ export async function mutateLiveTimerForStudent(
         ...(raw.targetEndAt !== undefined ? { targetEndAt: null } : {}),
       };
       tx.set(timerRef, doc);
-      return { doc, state: computeLiveTimerState(doc, nowMs) };
+      return { doc, state: computeLiveTimerState(doc, nowMs), wasRunning };
     });
 
     if (!outcome) {
@@ -403,7 +405,7 @@ export async function mutateLiveTimerForStudent(
       studentId,
       outcome.doc,
       undefined,
-      action === 'pause' ? 'pause' : undefined
+      action === 'pause' && outcome.wasRunning ? 'pause' : undefined
     ).catch(() => undefined);
     invalidateRankingCache();
 
@@ -430,9 +432,9 @@ export async function mutateLiveTimerForStudent(
       const current = computeLiveTimerState(raw, nowMs);
       const studyNote = sanitizeStudyNote(raw.studyNote) || null;
       const keptSourceApp = sanitizeLiveSourceApp(raw.sourceApp);
-      const keptSpot = sanitizeStudySpot(raw.studySpot);
+      const rawSpot = sanitizeStudySpot(raw.studySpot);
       const keptPreset = sanitizeLivePreset(raw.preset);
-      const keptPhase = nextPhase || sanitizeLivePhase(raw.phase);
+      const rawPhase = nextPhase || sanitizeLivePhase(raw.phase);
       if (current.isCapped) {
         const doc: LiveTimerDoc = {
           status: 'paused',
@@ -441,20 +443,27 @@ export async function mutateLiveTimerForStudent(
           accumulatedSec: current.elapsedSec,
           lastHeartbeatAt: nowIso,
           updatedAt: nowIso,
+          autoPausedReason: 'capped',
+          offlineSince: null,
           studyNote,
-          ...(keptSpot ? { studySpot: keptSpot } : {}),
+          ...(rawSpot ? { studySpot: rawSpot } : {}),
           ...(keptSourceApp ? { sourceApp: keptSourceApp } : {}),
           ...(keptPreset ? { preset: keptPreset } : {}),
-          ...(keptPhase ? { phase: keptPhase } : {}),
+          ...(rawPhase ? { phase: rawPhase } : {}),
         };
         tx.set(timerRef, doc);
         return { doc, state: computeLiveTimerState(doc, nowMs), resumed: false };
       }
+      // 休憩スポット（lounge / courtyard）からの再開時は勉強スポットへ戻す
+      const keptSpot = rawSpot && isRestSpot(rawSpot) ? 'communal' : rawSpot;
+      const keptPhase = rawPhase === 'rest' ? 'work' : rawPhase;
+      const wasRunning = current.status === 'running';
+      const keepRunningInterval = wasRunning && !(rawSpot && isRestSpot(rawSpot));
       const doc: LiveTimerDoc = {
         status: 'running',
         startedAt: current.startedAt,
-        resumedAt: nowIso,
-        accumulatedSec: current.elapsedSec,
+        resumedAt: keepRunningInterval ? current.resumedAt : nowIso,
+        accumulatedSec: keepRunningInterval ? current.accumulatedSec : current.elapsedSec,
         lastHeartbeatAt: nowIso,
         updatedAt: nowIso,
         autoPausedReason: null,
@@ -466,7 +475,7 @@ export async function mutateLiveTimerForStudent(
         ...(keptPhase ? { phase: keptPhase } : {}),
       };
       tx.set(timerRef, doc);
-      return { doc, state: computeLiveTimerState(doc, nowMs), resumed: true };
+      return { doc, state: computeLiveTimerState(doc, nowMs), resumed: !wasRunning };
     });
     if (outcome) {
       await upsertGroupLiveEntry(
@@ -537,6 +546,10 @@ export async function mutateLiveTimerForStudent(
       }
 
       const keepRunningInterval = wasRunning && nextStatus === 'running';
+      const nextPhase =
+        nextStatus === 'running' && sanitizeLivePhase(raw.phase) === 'rest'
+          ? 'work'
+          : sanitizeLivePhase(raw.phase);
 
       const updatedDoc: LiveTimerDoc = {
         ...raw,
@@ -548,6 +561,8 @@ export async function mutateLiveTimerForStudent(
         updatedAt: nowIso,
         autoPausedReason: null,
         offlineSince: null,
+        ...(nextPhase ? { phase: nextPhase } : {}),
+        ...(raw.targetEndAt !== undefined && nextStatus === 'paused' ? { targetEndAt: null } : {}),
       };
       tx.set(timerRef, updatedDoc);
       return { doc: updatedDoc, state: computeLiveTimerState(updatedDoc, nowMs), eventType };
@@ -636,19 +651,29 @@ export async function mutateLiveTimerForStudent(
     const outcome = await db.runTransaction(async (tx) => {
       const snap = await tx.get(timerRef);
       const prev = snap.exists ? (snap.data() as LiveTimerDoc) : null;
-      const eventType = resolveSyncStateEventType(prev, effectiveStatus);
       const startedAt = requestedStartedAt || prev?.startedAt || nowIso;
       const studyNote =
         requestedNote !== undefined
           ? requestedNote || null
           : sanitizeStudyNote(prev?.studyNote) || null;
-      const studySpot =
-        sanitizeStudySpot(body.studySpot) || sanitizeStudySpot(prev?.studySpot) || 'communal';
+      const explicitSpot = sanitizeStudySpot(body.studySpot);
+      const prevSpot = sanitizeStudySpot(prev?.studySpot);
+      const studySpot: StudySpot = explicitSpot
+        ? explicitSpot
+        : effectiveStatus === 'running' && prevSpot && isRestSpot(prevSpot)
+          ? 'communal'
+          : prevSpot || 'communal';
+      const resolvedStatus: 'running' | 'paused' =
+        explicitSpot && isRestSpot(explicitSpot) ? 'paused' : effectiveStatus;
+      const eventType = resolveSyncStateEventType(prev, resolvedStatus);
       const sourceApp =
         sanitizeLiveSourceApp(body.sourceApp) ||
         sanitizeLiveSourceApp(prev?.sourceApp) ||
         defaultSourceApp;
-      const phase = requestedPhase || sanitizeLivePhase(prev?.phase);
+      const prevPhase = sanitizeLivePhase(prev?.phase);
+      const phase =
+        requestedPhase ||
+        (resolvedStatus === 'running' && prevPhase === 'rest' ? 'work' : prevPhase);
       const preset = requestedPreset || sanitizeLivePreset(prev?.preset);
       const targetEndAt =
         requestedTargetEndAt !== undefined
@@ -659,9 +684,9 @@ export async function mutateLiveTimerForStudent(
       const isCapped = clampedAccumulated >= LIVE_MAX_SESSION_SEC;
 
       const doc: LiveTimerDoc = {
-        status: effectiveStatus,
+        status: resolvedStatus,
         startedAt,
-        resumedAt: effectiveStatus === 'running' ? nowIso : null,
+        resumedAt: resolvedStatus === 'running' ? nowIso : null,
         accumulatedSec: clampedAccumulated,
         lastHeartbeatAt: nowIso,
         updatedAt: nowIso,
@@ -672,7 +697,7 @@ export async function mutateLiveTimerForStudent(
         sourceApp,
         ...(phase ? { phase } : {}),
         ...(preset ? { preset } : {}),
-        targetEndAt: effectiveStatus === 'running' ? targetEndAt : null,
+        targetEndAt: resolvedStatus === 'running' ? targetEndAt : null,
       };
       tx.set(timerRef, doc);
       return {

@@ -845,11 +845,19 @@ function StudyRoomSection({
   const visibleEvents = mergedEvents.slice(0, 6);
 
   const handleMoveSpot = (spot: StudySpot) => {
+    if (liveBusy) return;
     setDockMoreOpen(false);
     setMovePopoverOpen(false);
     setNotePopoverOpen(false);
     setStatusPopoverOpen(false);
     if (myTimer) {
+      const currentSpot: StudySpot = myTimer.studySpot || 'communal';
+      if (myTimer.status === 'running' && currentSpot === spot) {
+        return;
+      }
+      if (myTimer.status === 'paused' && isRestSpot(spot) && currentSpot === spot) {
+        return;
+      }
       onUpdateLiveSpot?.(spot);
       return;
     }
@@ -1328,7 +1336,16 @@ function StudyRoomSection({
                       { id: 'courtyard', label: '中庭' },
                     ] as const
                   ).map((spot) => {
-                    const active = Boolean(myTimer) && (myTimer?.studySpot || 'communal') === spot.id;
+                    const effectiveSpot: StudySpot | null = !myTimer
+                      ? null
+                      : myTimer.status === 'paused'
+                        ? myTimer.studySpot === 'courtyard'
+                          ? 'courtyard'
+                          : 'lounge'
+                        : myTimer.studySpot === 'personal'
+                          ? 'personal'
+                          : 'communal';
+                    const active = effectiveSpot === spot.id;
                     return (
                       <button
                         key={spot.id}
@@ -2107,7 +2124,16 @@ function StudyRoomSection({
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {group.spots.map((sp) => {
-                      const isHere = Boolean(myTimer) && (myTimer?.studySpot || 'communal') === sp;
+                      const effectiveSpot: StudySpot | null = !myTimer
+                        ? null
+                        : myTimer.status === 'paused'
+                          ? myTimer.studySpot === 'courtyard'
+                            ? 'courtyard'
+                            : 'lounge'
+                          : myTimer.studySpot === 'personal'
+                            ? 'personal'
+                            : 'communal';
+                      const isHere = effectiveSpot === sp;
                       const count = spotOccupancy[sp];
                       return (
                         <button

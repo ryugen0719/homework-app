@@ -802,18 +802,27 @@ function RankingView({
   }, [isLiveEligible, token, quotaExceeded, loadSnapshot]);
 
   // スナップショット内または自分が勉強中なら1秒ごとにローカル補間を更新（非表示時は停止）
+  const weeklySourceData = rankingCache.get(`${token}:current`) ?? currentData;
+
   const hasAnyRunningInSnapshot = useMemo(() => {
     if (myTimer?.status === 'running') return true;
-    if (!isLiveEligible || !currentData) return false;
-    return currentData.members.some((m) => m.liveTimer?.status === 'running');
-  }, [myTimer, isLiveEligible, currentData]);
+    if (isLiveEligible && currentData?.members.some((m) => m.liveTimer?.status === 'running')) {
+      return true;
+    }
+    if (weeklySourceData?.members.some((m) => m.liveTimer?.status === 'running')) {
+      return true;
+    }
+    return false;
+  }, [myTimer, isLiveEligible, currentData, weeklySourceData]);
 
   useEffect(() => {
     if (!hasAnyRunningInSnapshot) return;
-    const id = window.setInterval(() => {
+    const syncTick = () => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
       setTickNow(Date.now());
-    }, 1000);
+    };
+    const initId = window.setTimeout(syncTick, 0);
+    const id = window.setInterval(syncTick, 1000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
         setTickNow(Date.now());
@@ -821,12 +830,13 @@ function RankingView({
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.clearTimeout(initId);
       window.clearInterval(id);
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [hasAnyRunningInSnapshot]);
 
-  const effectiveOffsetMs = serverOffsetMs || propServerOffsetMs;
+  const effectiveOffsetMs = propServerOffsetMs || serverOffsetMs;
   const estimatedServerNowMs = tickNow > 0 ? tickNow + effectiveOffsetMs : 0;
   const myElapsedSec =
     myTimer && myTimer.status === 'running' && estimatedServerNowMs > 0
@@ -835,67 +845,81 @@ function RankingView({
         ? myTimer.elapsedSec
         : propMyElapsedSec;
 
-  // 確定スコアと同じスナップショット由来の liveTimer に、自分の最新 myTimer を即時オーバーレイ（0ms反映）
-  const liveByStudentId = useMemo(() => {
-    const map = new Map<string, LiveMemberComputed>();
-    if (!isLiveEligible || !currentData) return map;
-    for (const m of currentData.members) {
-      if (!m.liveTimer) continue;
-      const liveElapsedSec = computeInterpolatedSec(m.liveTimer, estimatedServerNowMs);
-      map.set(m.studentId, {
-        studentId: m.studentId,
-        displayName: m.displayName,
-        color: m.color,
-        icon: m.icon,
-        avatarUrl: m.avatarUrl || '',
-        isMe: Boolean(m.isMe),
-        status: m.liveTimer.status,
-        elapsedSec: m.liveTimer.elapsedSec,
-        accumulatedSec: m.liveTimer.accumulatedSec,
-        startedAt: m.liveTimer.startedAt,
-        resumedAt: m.liveTimer.resumedAt,
-        isStale: m.liveTimer.isStale,
-        isCapped: m.liveTimer.isCapped,
-        studyNote: m.liveTimer.studyNote || '',
-        studySpot: m.liveTimer.studySpot,
-        liveElapsedSec,
-        liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
-      });
-    }
-    const meMember = currentData.members.find(
-      (m) => m.isMe || (currentStudentId && m.studentId === currentStudentId)
-    );
-    if (meMember) {
-      if (myTimer) {
-        const liveElapsedSec =
-          myTimer.status === 'running' && estimatedServerNowMs > 0
-            ? computeInterpolatedSec(myTimer, estimatedServerNowMs)
-            : myTimer.elapsedSec;
-        map.set(meMember.studentId, {
-          studentId: meMember.studentId,
-          displayName: meMember.displayName,
-          color: meMember.color,
-          icon: meMember.icon,
-          avatarUrl: meMember.avatarUrl || '',
-          isMe: true,
-          status: myTimer.status,
-          elapsedSec: myTimer.elapsedSec,
-          accumulatedSec: myTimer.accumulatedSec,
-          startedAt: myTimer.startedAt,
-          resumedAt: myTimer.resumedAt,
-          isStale: myTimer.isStale,
-          isCapped: myTimer.isCapped,
-          studyNote: myTimer.studyNote || '',
-          studySpot: myTimer.studySpot,
+  const buildLiveOverlayMap = useCallback(
+    (source: RankingData | null) => {
+      const map = new Map<string, LiveMemberComputed>();
+      if (!source) return map;
+      for (const m of source.members) {
+        if (!m.liveTimer) continue;
+        const liveElapsedSec = computeInterpolatedSec(m.liveTimer, estimatedServerNowMs);
+        map.set(m.studentId, {
+          studentId: m.studentId,
+          displayName: m.displayName,
+          color: m.color,
+          icon: m.icon,
+          avatarUrl: m.avatarUrl || '',
+          isMe: Boolean(m.isMe),
+          status: m.liveTimer.status,
+          elapsedSec: m.liveTimer.elapsedSec,
+          accumulatedSec: m.liveTimer.accumulatedSec,
+          startedAt: m.liveTimer.startedAt,
+          resumedAt: m.liveTimer.resumedAt,
+          isStale: m.liveTimer.isStale,
+          isCapped: m.liveTimer.isCapped,
+          studyNote: m.liveTimer.studyNote || '',
+          studySpot: m.liveTimer.studySpot,
           liveElapsedSec,
           liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
         });
-      } else if (liveLoaded) {
-        map.delete(meMember.studentId);
       }
-    }
-    return map;
-  }, [currentData, isLiveEligible, estimatedServerNowMs, myTimer, liveLoaded, currentStudentId]);
+      const meMember = source.members.find(
+        (m) => m.isMe || (currentStudentId && m.studentId === currentStudentId)
+      );
+      if (meMember) {
+        if (myTimer) {
+          const liveElapsedSec =
+            myTimer.status === 'running' && estimatedServerNowMs > 0
+              ? computeInterpolatedSec(myTimer, estimatedServerNowMs)
+              : myTimer.elapsedSec;
+          map.set(meMember.studentId, {
+            studentId: meMember.studentId,
+            displayName: meMember.displayName,
+            color: meMember.color,
+            icon: meMember.icon,
+            avatarUrl: meMember.avatarUrl || '',
+            isMe: true,
+            status: myTimer.status,
+            elapsedSec: myTimer.elapsedSec,
+            accumulatedSec: myTimer.accumulatedSec,
+            startedAt: myTimer.startedAt,
+            resumedAt: myTimer.resumedAt,
+            isStale: myTimer.isStale,
+            isCapped: myTimer.isCapped,
+            studyNote: myTimer.studyNote || '',
+            studySpot: myTimer.studySpot,
+            liveElapsedSec,
+            liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
+          });
+        } else if (liveLoaded) {
+          map.delete(meMember.studentId);
+        }
+      }
+      return map;
+    },
+    [estimatedServerNowMs, myTimer, liveLoaded, currentStudentId]
+  );
+
+  // 確定スコアと同じスナップショット由来の liveTimer に、自分の最新 myTimer を即時オーバーレイ（0ms反映）
+  const liveByStudentId = useMemo(
+    () => (isLiveEligible ? buildLiveOverlayMap(currentData) : new Map<string, LiveMemberComputed>()),
+    [isLiveEligible, buildLiveOverlayMap, currentData]
+  );
+
+  // 3D自習室はレースシートで過去期間を閲覧していても常に現在の入室状態を表示する
+  const studyRoomLiveByStudentId = useMemo(
+    () => buildLiveOverlayMap(weeklySourceData),
+    [buildLiveOverlayMap, weeklySourceData]
+  );
 
   const activeRunningCount = useMemo(() => {
     let count = 0;
@@ -953,12 +977,30 @@ function RankingView({
   const myStanding = useMemo(() => standings.find((m) => m.isMe) ?? null, [standings]);
 
   // 初期スケルトン・エラーはフルブリード中央表示にするためここで分岐前に goalValue を参照できるよう後段で構築
-  const weeklySourceData = rankingCache.get(`${token}:current`) ?? currentData;
+  const studyRoomLiveMinutesKey = useMemo(() => {
+    const parts: string[] = [];
+    for (const [id, m] of studyRoomLiveByStudentId.entries()) {
+      if (m.liveFlooredMinutes > 0) parts.push(`${id}:${m.liveFlooredMinutes}`);
+    }
+    return parts.sort().join(',');
+  }, [studyRoomLiveByStudentId]);
+
+  const stableStudyRoomLiveMinutes = useMemo(() => {
+    const map = new Map<string, number>();
+    if (!studyRoomLiveMinutesKey) return map;
+    for (const part of studyRoomLiveMinutesKey.split(',')) {
+      const idx = part.lastIndexOf(':');
+      if (idx > 0) {
+        map.set(part.slice(0, idx), Number(part.slice(idx + 1)) || 0);
+      }
+    }
+    return map;
+  }, [studyRoomLiveMinutesKey]);
 
   const studyRoomStandings = useMemo(() => {
     if (!weeklySourceData) return [];
     const mergedMembers = weeklySourceData.members.map((m) => {
-      const addMin = stableLiveMinutes.get(m.studentId) ?? 0;
+      const addMin = stableStudyRoomLiveMinutes.get(m.studentId) ?? 0;
       if (addMin <= 0) return m;
       return {
         ...m,
@@ -967,7 +1009,7 @@ function RankingView({
       };
     });
     return computeStandings(mergedMembers, 'minutes');
-  }, [weeklySourceData, stableLiveMinutes]);
+  }, [weeklySourceData, stableStudyRoomLiveMinutes]);
 
   // 自習室では順位変動で席が入れ替わらないよう安定した順序（studentId順）に配置
   const studyRoomMembers = useMemo<StudyRoomMember[]>(() => {
@@ -978,7 +1020,7 @@ function RankingView({
       120;
     const sorted = [...studyRoomStandings].sort((a, b) => a.studentId.localeCompare(b.studentId));
     return sorted.map((m) => {
-      const live = liveByStudentId.get(m.studentId);
+      const live = studyRoomLiveByStudentId.get(m.studentId);
       return {
         studentId: m.studentId,
         displayName: m.displayName,
@@ -1009,7 +1051,7 @@ function RankingView({
         goalReached: m.hasScore && m.weekMinutes >= weeklyGoalMin,
       };
     });
-  }, [studyRoomStandings, weeklySourceData, liveByStudentId, myAvatarConfig, deskProgress]);
+  }, [studyRoomStandings, weeklySourceData, studyRoomLiveByStudentId, myAvatarConfig, deskProgress]);
 
   // 同一期間内での順位変動フィードバック
   useEffect(() => {

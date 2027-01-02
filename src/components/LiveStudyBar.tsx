@@ -61,12 +61,13 @@ function LiveStudyBar({
     };
   }, [isRunning]);
 
-  const elapsedSec =
-    isRunning && localNowMs > 0
+  const elapsedSec = isRunning
+    ? localNowMs > 0
       ? computeInterpolatedSec(timer, localNowMs + serverOffsetMs)
       : fallbackElapsedSec > 0
         ? fallbackElapsedSec
-        : timer.elapsedSec;
+        : timer.elapsedSec
+    : timer.elapsedSec;
   const isStalePaused = !isRunning && (timer.isStale || timer.autoPausedReason === 'stale');
   const flooredMinutes = Math.floor(elapsedSec / 60);
   const { lapNumber, minuteProgressPct } = getLapProgress(elapsedSec);

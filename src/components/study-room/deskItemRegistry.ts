@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 export interface DeskAnimatedNode {
   object: THREE.Object3D;
-  kind: 'spin-y' | 'spin-slow' | 'orbit' | 'bob' | 'swim' | 'pulse' | 'wiggle';
+  kind: 'spin-y' | 'spin-slow' | 'orbit' | 'bob' | 'swim' | 'pulse' | 'wiggle' | 'cradle-left' | 'cradle-right';
   baseY?: number;
   baseX?: number;
   baseZ?: number;

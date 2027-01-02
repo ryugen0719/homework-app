@@ -369,6 +369,17 @@ export function saveLocalTimer(token: string, timer: OfflineLiveTimerSnapshot | 
 
 export type LocalTimerPendingAction = 'sync' | 'cancel';
 
+export function getLocalTimerStorageKeys(token: string): {
+  timerKey: string;
+  pendingKey: string;
+} {
+  const hash = hashTokenForStorage(token);
+  return {
+    timerKey: `${LOCAL_TIMER_PREFIX}${hash}`,
+    pendingKey: `${LOCAL_TIMER_PENDING_PREFIX}${hash}`,
+  };
+}
+
 export function loadLocalTimerPending(token: string): LocalTimerPendingAction | null {
   if (typeof window === 'undefined' || !token) return null;
   try {

@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   Layers,
+  Link2,
   LoaderCircle,
   Mail,
   Moon,
@@ -118,6 +119,7 @@ interface LoginViewProps {
   inviteCode?: string;
   invitePreview?: InvitePreview | null;
   addAccountMode?: boolean;
+  nextPath?: string;
   savedAccounts?: SavedAccountSummary[];
   onAuthenticated: (data: SessionPayloadResponse) => void;
 }
@@ -168,6 +170,7 @@ export default function LoginView({
   inviteCode,
   invitePreview,
   addAccountMode = false,
+  nextPath,
   savedAccounts: initialSavedAccounts,
   onAuthenticated,
 }: LoginViewProps) {
@@ -193,6 +196,7 @@ export default function LoginView({
 
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [sqLoading, setSqLoading] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [isDark, setIsDark] = useState(false);
@@ -356,6 +360,36 @@ export default function LoginView({
       window.clearInterval(pollId);
     };
   }, [screen, deviceChallenge, onAuthenticated]);
+
+  async function handleStudyQuestLogin() {
+    setError('');
+    setNotice('');
+    setSqLoading(true);
+    try {
+      const res = await fetch('/api/auth/studyquest/start', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(inviteCode ? { inviteCode } : {}),
+          addAccountMode,
+          ...(nextPath ? { next: nextPath } : {}),
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        authorizeUrl?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.authorizeUrl) {
+        setError(data.error || 'Study Quest ログインを開始できませんでした。');
+        setSqLoading(false);
+        return;
+      }
+      window.location.href = data.authorizeUrl;
+    } catch {
+      setError('通信エラーが発生しました。');
+      setSqLoading(false);
+    }
+  }
 
   async function handleGoogleLogin() {
     setError('');
@@ -805,12 +839,28 @@ export default function LoginView({
                 <button
                   type="button"
                   onClick={() => void handleGoogleLogin()}
-                  disabled={googleLoading || loading || !firebaseReady}
+                  disabled={googleLoading || sqLoading || loading || Boolean(switchingAccountId) || !firebaseReady}
                   className="flex h-12 w-full items-center justify-center gap-2.5 rounded-xl bg-white px-4 text-sm font-semibold text-slate-900 shadow-[0_2px_8px_rgba(15,23,42,0.08)] transition hover:bg-slate-50 active:scale-[0.99] disabled:opacity-60 sm:h-11 cursor-pointer"
                 >
                   {googleLoading ? <LoaderCircle size={16} className="animate-spin" /> : <GoogleMark />}
                   Google で続ける
                 </button>
+
+                {screen === 'main' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleStudyQuestLogin()}
+                    disabled={sqLoading || googleLoading || loading || Boolean(switchingAccountId)}
+                    className="flex h-12 w-full items-center justify-center gap-2.5 rounded-xl border border-line bg-card px-4 text-sm font-semibold text-ink transition hover:bg-card-subtle active:scale-[0.99] disabled:opacity-60 sm:h-11 cursor-pointer"
+                  >
+                    {sqLoading ? (
+                      <LoaderCircle size={16} className="animate-spin text-primary" />
+                    ) : (
+                      <Link2 size={16} className="text-primary" aria-hidden="true" />
+                    )}
+                    Study Quest でログイン
+                  </button>
+                )}
 
                 <div className="flex items-center gap-3">
                   <div className="h-px flex-1 bg-line" />
@@ -875,7 +925,7 @@ export default function LoginView({
 
                   <button
                     type="submit"
-                    disabled={loading || googleLoading || !firebaseReady}
+                    disabled={loading || googleLoading || sqLoading || !firebaseReady}
                     className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary-fill px-4 text-sm font-semibold text-white transition hover:bg-primary-hover active:scale-[0.99] disabled:opacity-60 sm:h-11 cursor-pointer"
                   >
                     {loading && <LoaderCircle size={16} className="animate-spin" />}

@@ -88,6 +88,38 @@ interface ProfileModalProps {
   onUpdated: (updated: Partial<StudentProfile>, message?: string) => void;
 }
 
+interface StudyQuestAccountState {
+  linked: boolean;
+  studyQuestUid: string | null;
+  studyQuestDisplayName: string | null;
+  studyQuestEmail: string | null;
+  signInProvider: string | null;
+  createdFromStudyNote: boolean;
+  linkedAt: string | null;
+  integrationEnabled: boolean;
+}
+
+const SQ_GRADE_OPTIONS = [
+  '中1',
+  '中2',
+  '中3',
+  '高1',
+  '高2',
+  '高3',
+  '浪人',
+  '大学生',
+  '社会人',
+  'その他',
+] as const;
+
+const SQ_CLASS_PRESETS = ['1', '2', '3', '4', '5', '6'] as const;
+
+const SQ_VISIBILITY_OPTIONS = [
+  { value: 'public', label: '公開' },
+  { value: 'followers_only', label: 'フォロワーのみ' },
+  { value: 'private', label: '非公開' },
+] as const;
+
 function formatJoinedDate(isoString?: string) {
   if (!isoString) return '';
   const date = new Date(isoString);
@@ -96,6 +128,18 @@ function formatJoinedDate(isoString?: string) {
     timeZone: 'Asia/Tokyo',
     year: 'numeric',
     month: 'long',
+  }).format(date);
+}
+
+function formatLinkedDate(isoString?: string | null) {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '';
+  return new Intl.DateTimeFormat('ja-JP', {
+    timeZone: 'Asia/Tokyo',
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
   }).format(date);
 }
 
@@ -163,6 +207,31 @@ export default function ProfileModal({
   const [pairBusy, setPairBusy] = useState(false);
   const [showLegacyKey, setShowLegacyKey] = useState(false);
   const [sqExpanded, setSqExpanded] = useState(false);
+  const [sqAccount, setSqAccount] = useState<StudyQuestAccountState>({
+    linked: false,
+    studyQuestUid: null,
+    studyQuestDisplayName: null,
+    studyQuestEmail: null,
+    signInProvider: null,
+    createdFromStudyNote: false,
+    linkedAt: null,
+    integrationEnabled: false,
+  });
+  const [sqHandoffBusy, setSqHandoffBusy] = useState<'sso' | 'create' | 'link' | null>(null);
+  const [sqEmailExistsError, setSqEmailExistsError] = useState(false);
+  const [sqUnlinkConfirm, setSqUnlinkConfirm] = useState(false);
+  const [sqUnlinkBusy, setSqUnlinkBusy] = useState(false);
+  const [sqShowOtherMethods, setSqShowOtherMethods] = useState(false);
+  const [sqShowCreateForm, setSqShowCreateForm] = useState(false);
+  const [sqCreateDisplayName, setSqCreateDisplayName] = useState(student.displayName || student.name);
+  const [sqCreateGrade, setSqCreateGrade] = useState<string>(
+    student.schoolLevel === 'junior_high' ? '中1' : '高1'
+  );
+  const [sqCreateClassName, setSqCreateClassName] = useState('');
+  const [sqCreateSchool, setSqCreateSchool] = useState('');
+  const [sqCreateVisibility, setSqCreateVisibility] = useState<'public' | 'followers_only' | 'private'>('public');
+  const [sqCreateInheritAvatar, setSqCreateInheritAvatar] = useState(true);
+  const [sqCreateUseEmail, setSqCreateUseEmail] = useState(true);
   const [pendingCropFile, setPendingCropFile] = useState<File | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -213,12 +282,131 @@ export default function ProfileModal({
     };
   }, [onClose, pendingCropFile]);
 
+  const refreshStudyQuestAccount = async () => {
+    try {
+      const response = await fetch('/api/integrations/studyquest/account', { cache: 'no-store' });
+      if (!response.ok) return;
+      const data = (await response.json()) as Partial<StudyQuestAccountState>;
+      setSqAccount({
+        linked: Boolean(data.linked),
+        studyQuestUid: data.studyQuestUid ?? null,
+        studyQuestDisplayName: data.studyQuestDisplayName ?? null,
+        studyQuestEmail: data.studyQuestEmail ?? null,
+        signInProvider: data.signInProvider ?? null,
+        createdFromStudyNote: Boolean(data.createdFromStudyNote),
+        linkedAt: data.linkedAt ?? null,
+        integrationEnabled: Boolean(data.integrationEnabled),
+      });
+      setIntegrationEnabled(Boolean(data.integrationEnabled));
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
-    fetch('/api/integrations', { cache: 'no-store' })
-      .then((response) => response.ok ? response.json() : null)
-      .then((data) => { if (data) setIntegrationEnabled(Boolean(data.enabled)); })
+    let active = true;
+    fetch('/api/integrations/studyquest/account', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: Partial<StudyQuestAccountState> | null) => {
+        if (!active || !data) return;
+        setSqAccount({
+          linked: Boolean(data.linked),
+          studyQuestUid: data.studyQuestUid ?? null,
+          studyQuestDisplayName: data.studyQuestDisplayName ?? null,
+          studyQuestEmail: data.studyQuestEmail ?? null,
+          signInProvider: data.signInProvider ?? null,
+          createdFromStudyNote: Boolean(data.createdFromStudyNote),
+          linkedAt: data.linkedAt ?? null,
+          integrationEnabled: Boolean(data.integrationEnabled),
+        });
+        setIntegrationEnabled(Boolean(data.integrationEnabled));
+      })
       .catch(() => undefined);
+    return () => {
+      active = false;
+    };
   }, [token]);
+
+  const startStudyQuestHandoff = async (
+    action: 'sso' | 'create' | 'link',
+    payload: Record<string, unknown>,
+    openInNewTab = false
+  ) => {
+    setSqHandoffBusy(action);
+    setError('');
+    setSqEmailExistsError(false);
+    try {
+      const response = await fetch('/api/integrations/studyquest/handoff', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        handoffUrl?: string;
+        error?: string;
+        code?: string;
+      };
+      if (!response.ok || !data.handoffUrl) {
+        if (response.status === 409 && data.code === 'email_already_exists_in_studyquest') {
+          setSqEmailExistsError(true);
+        }
+        throw new Error(data.error || 'Study Quest への移動URLを発行できませんでした');
+      }
+      if (openInNewTab) {
+        const opened = window.open(data.handoffUrl, '_blank', 'noopener,noreferrer');
+        if (!opened) {
+          window.location.href = data.handoffUrl;
+        }
+      } else {
+        window.location.href = data.handoffUrl;
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '通信エラーが発生しました');
+    } finally {
+      setSqHandoffBusy(null);
+    }
+  };
+
+  const handleUnlinkStudyQuest = async () => {
+    setSqUnlinkBusy(true);
+    setError('');
+    try {
+      const response = await fetch('/api/integrations/studyquest/account', {
+        method: 'DELETE',
+      });
+      const data = (await response.json().catch(() => ({}))) as { error?: string };
+      if (!response.ok) {
+        throw new Error(data.error || 'リンクを解除できませんでした');
+      }
+      setSqUnlinkConfirm(false);
+      await refreshStudyQuestAccount();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '通信エラーが発生しました');
+    } finally {
+      setSqUnlinkBusy(false);
+    }
+  };
+
+  const handleSubmitSqCreate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = sqCreateDisplayName.trim();
+    if (!trimmedName) {
+      setError('表示名を入力してください');
+      return;
+    }
+    void startStudyQuestHandoff('create', {
+      intent: 'create_account',
+      createProfile: {
+        displayName: trimmedName,
+        grade: sqCreateGrade,
+        ...(sqCreateClassName.trim() ? { className: sqCreateClassName.trim() } : {}),
+        ...(sqCreateSchool.trim() ? { school: sqCreateSchool.trim() } : {}),
+        visibility: sqCreateVisibility,
+        inheritAvatar: Boolean(avatarUrl) ? sqCreateInheritAvatar : false,
+        useEmail: Boolean(email) ? sqCreateUseEmail : false,
+      },
+    });
+  };
 
   const updateIntegration = async (method: 'POST' | 'DELETE') => {
     setIntegrationBusy(true);
@@ -229,6 +417,9 @@ export default function ProfileModal({
       if (!response.ok) throw new Error(data.error || '連携設定を変更できませんでした');
       setIntegrationEnabled(method === 'POST');
       setNewIntegrationToken(method === 'POST' ? data.token : '');
+      if (method === 'DELETE') {
+        await refreshStudyQuestAccount();
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '通信エラーが発生しました');
     } finally {
@@ -848,9 +1039,22 @@ export default function ProfileModal({
             </div>
 
             {error && (
-              <p className="text-xs font-semibold text-danger bg-danger/10 border border-danger/20 rounded-xl px-3 py-2 text-center">
-                {error}
-              </p>
+              <div className="space-y-2 rounded-xl border border-danger/20 bg-danger/10 px-3 py-2 text-center">
+                <p className="m-0 text-xs font-semibold text-danger">{error}</p>
+                {sqEmailExistsError && (
+                  <button
+                    type="button"
+                    disabled={sqHandoffBusy !== null}
+                    onClick={() =>
+                      void startStudyQuestHandoff('link', { intent: 'link_existing' })
+                    }
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white transition hover:bg-primary-hover cursor-pointer disabled:opacity-50"
+                  >
+                    {sqHandoffBusy === 'link' && <LoaderCircle size={13} className="animate-spin" />}
+                    既存の Study Quest アカウントとリンクする
+                  </button>
+                )}
+              </div>
             )}
 
             {/* グループ1：学習設定（自習室キャラ・レース設定は自習室画面内へ移動） */}
@@ -1002,12 +1206,14 @@ export default function ProfileModal({
                     <div className="flex items-center gap-1.5 shrink-0">
                       <span
                         className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          integrationEnabled
+                          sqAccount.linked
                             ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                            : 'bg-card border border-line text-muted'
+                            : integrationEnabled
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : 'bg-card border border-line text-muted'
                         }`}
                       >
-                        {integrationEnabled ? '連携中' : '未設定'}
+                        {sqAccount.linked ? 'リンク中' : integrationEnabled ? 'キー有効' : '未連携'}
                       </span>
                       <ChevronRight
                         size={15}
@@ -1020,129 +1226,416 @@ export default function ProfileModal({
 
                   {(sqExpanded || pairCode || newIntegrationToken) && (
                     <div className="px-3.5 pb-3 pt-1 space-y-2.5 bg-card/40">
-                      {pairCode ? (
-                        <div className="space-y-2 rounded-xl bg-card border border-line p-2.5">
-                          <p className="m-0 text-[11px] font-semibold text-muted">
-                            6桁ペアリングコード（5分間有効）
-                          </p>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xl font-extrabold font-numbers tracking-[0.22em] text-ink select-all">
-                              {pairCode}
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => void copyPairCode()}
-                              className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-card-subtle border border-line text-ink cursor-pointer"
-                            >
-                              コピー
-                            </button>
-                          </div>
-                          {pairExpiresAt && (
-                            <p className="m-0 text-[10px] text-muted font-numbers">
-                              有効期限:{' '}
-                              {new Intl.DateTimeFormat('ja-JP', {
-                                timeZone: 'Asia/Tokyo',
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                hour12: false,
-                              }).format(new Date(pairExpiresAt))}
-                              まで
-                            </p>
-                          )}
-                          {pairUrl && (
-                            <a
-                              href={pairUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex w-full items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-colors"
-                            >
-                              Study Quest を開いて自動接続
-                            </a>
-                          )}
-                          {pairCopyMessage && (
-                            <p role="status" className="m-0 text-[11px] text-muted">
-                              {pairCopyMessage}
-                            </p>
-                          )}
-                          <button
-                            type="button"
-                            disabled={pairBusy}
-                            onClick={() => void issuePairingCode()}
-                            className="text-[11px] font-semibold text-primary hover:underline cursor-pointer disabled:opacity-50"
-                          >
-                            {pairBusy ? '再発行中…' : 'コードを再発行'}
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            disabled={pairBusy}
-                            onClick={() => void issuePairingCode()}
-                            className="px-3.5 py-1.5 rounded-full text-xs font-bold bg-primary text-white hover:bg-primary-hover transition-colors cursor-pointer disabled:opacity-50"
-                          >
-                            {pairBusy ? '発行中…' : '6桁コードでかんたん連携'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setShowLegacyKey((v) => !v)}
-                            className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-card border border-line text-muted hover:text-ink cursor-pointer"
-                          >
-                            {showLegacyKey ? '連携キーを閉じる' : '連携キー管理'}
-                          </button>
-                        </div>
-                      )}
-
-                      {integrationEnabled && !pairCode && (
-                        <p className="m-0 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
-                          連携は有効です。無効にすると外部アプリから同期できなくなります。
-                        </p>
-                      )}
-
-                      {(showLegacyKey || newIntegrationToken) && (
-                        <div className="space-y-2 pt-2 border-t border-line/60">
-                          {newIntegrationToken ? (
-                            <div className="space-y-2">
-                              <p className="m-0 text-[11px] text-amber-700 dark:text-amber-300">
-                                このキーは今だけ表示されます。連携先のサーバーで安全に保管してください。
+                      {sqAccount.linked ? (
+                        <div className="space-y-2.5 rounded-xl bg-card border border-line p-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="m-0 truncate text-xs font-bold text-ink">
+                                {sqAccount.studyQuestDisplayName || 'Study Quest アカウント'}
                               </p>
-                              <input
-                                id="integration-token"
-                                aria-label="連携キー"
-                                readOnly
-                                value={newIntegrationToken}
-                                onFocus={(event) => event.currentTarget.select()}
-                                className="block w-full rounded-lg bg-card p-2 text-xs text-ink border border-line select-all"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => void copyIntegrationToken()}
-                                className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer"
-                              >
-                                キーをコピー
-                              </button>
-                              {integrationCopyMessage && (
-                                <p role="status" className="m-0 text-[11px] text-muted">
-                                  {integrationCopyMessage}
+                              {sqAccount.studyQuestEmail && (
+                                <p className="m-0 truncate text-[10px] text-muted">
+                                  {sqAccount.studyQuestEmail}
+                                </p>
+                              )}
+                              {formatLinkedDate(sqAccount.linkedAt) && (
+                                <p className="m-0 mt-0.5 text-[10px] text-muted font-numbers">
+                                  連携日: {formatLinkedDate(sqAccount.linkedAt)}
                                 </p>
                               )}
                             </div>
-                          ) : (
+                            <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                              学習記録の双方向同期 ON
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            disabled={sqHandoffBusy !== null || sqUnlinkBusy}
+                            onClick={() =>
+                              void startStudyQuestHandoff('sso', { intent: 'sso_login' }, true)
+                            }
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white transition hover:bg-primary-hover cursor-pointer disabled:opacity-50"
+                          >
+                            {sqHandoffBusy === 'sso' && <LoaderCircle size={13} className="animate-spin" />}
+                            Study Quest を開く（自動ログイン）
+                          </button>
+
+                          {!sqUnlinkConfirm ? (
                             <button
                               type="button"
-                              disabled={integrationBusy}
-                              onClick={() => void updateIntegration(integrationEnabled ? 'DELETE' : 'POST')}
-                              className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink cursor-pointer disabled:opacity-50"
+                              disabled={sqUnlinkBusy || sqHandoffBusy !== null}
+                              onClick={() => setSqUnlinkConfirm(true)}
+                              className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
                             >
-                              {integrationBusy
-                                ? '処理中…'
-                                : integrationEnabled
-                                  ? '連携キーを無効にする'
-                                  : '連携キーを発行する'}
+                              リンクを解除
                             </button>
+                          ) : (
+                            <div className="space-y-2 rounded-lg bg-rose-500/8 border border-rose-500/20 p-2.5">
+                              <p className="m-0 text-[11px] text-ink">
+                                Study Quest とのアカウント連携を解除しますか？
+                              </p>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={sqUnlinkBusy}
+                                  onClick={() => void handleUnlinkStudyQuest()}
+                                  className="px-3 py-1 rounded-full bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-700 cursor-pointer disabled:opacity-50"
+                                >
+                                  {sqUnlinkBusy ? '解除中…' : '解除する'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={sqUnlinkBusy}
+                                  onClick={() => setSqUnlinkConfirm(false)}
+                                  className="px-3 py-1 rounded-full bg-card border border-line text-[11px] font-bold text-muted hover:text-ink cursor-pointer"
+                                >
+                                  キャンセル
+                                </button>
+                              </div>
+                            </div>
                           )}
                         </div>
+                      ) : (
+                        <div className="space-y-2">
+                          <button
+                            type="button"
+                            disabled={sqHandoffBusy !== null}
+                            onClick={() => {
+                              setError('');
+                              if (!sqShowCreateForm) {
+                                setSqCreateDisplayName(student.displayName || student.name);
+                                setSqCreateGrade(student.schoolLevel === 'junior_high' ? '中1' : '高1');
+                              }
+                              setSqShowCreateForm((v) => !v);
+                            }}
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-primary px-3 py-2 text-xs font-bold text-white transition hover:bg-primary-hover cursor-pointer disabled:opacity-50"
+                          >
+                            リンク済みの Study Quest アカウントを作成
+                          </button>
+
+                          {sqShowCreateForm && (
+                            <form
+                              onSubmit={handleSubmitSqCreate}
+                              className="space-y-2.5 rounded-xl bg-card border border-line p-3"
+                            >
+                              <div>
+                                <label
+                                  htmlFor="sq-create-name"
+                                  className="mb-1 block text-[11px] font-bold text-muted"
+                                >
+                                  表示名
+                                </label>
+                                <input
+                                  id="sq-create-name"
+                                  type="text"
+                                  maxLength={30}
+                                  value={sqCreateDisplayName}
+                                  onChange={(e) => setSqCreateDisplayName(e.target.value)}
+                                  className="w-full rounded-lg border border-line bg-card-subtle/40 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-primary"
+                                  required
+                                />
+                              </div>
+
+                              <div>
+                                <p className="m-0 mb-1 text-[11px] font-bold text-muted">学年</p>
+                                <div className="flex flex-wrap gap-1">
+                                  {SQ_GRADE_OPTIONS.map((g) => (
+                                    <button
+                                      key={g}
+                                      type="button"
+                                      onClick={() => setSqCreateGrade(g)}
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
+                                        sqCreateGrade === g
+                                          ? 'bg-primary text-white'
+                                          : 'bg-card-subtle border border-line text-muted hover:text-ink'
+                                      }`}
+                                    >
+                                      {g}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="sq-create-class"
+                                  className="mb-1 block text-[11px] font-bold text-muted"
+                                >
+                                  クラス（任意）
+                                </label>
+                                <div className="mb-1 flex flex-wrap gap-1">
+                                  {SQ_CLASS_PRESETS.map((c) => (
+                                    <button
+                                      key={c}
+                                      type="button"
+                                      onClick={() => setSqCreateClassName(`${c}組`)}
+                                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition cursor-pointer ${
+                                        sqCreateClassName === `${c}組`
+                                          ? 'bg-primary text-white'
+                                          : 'bg-card-subtle border border-line text-muted hover:text-ink'
+                                      }`}
+                                    >
+                                      {c}組
+                                    </button>
+                                  ))}
+                                </div>
+                                <input
+                                  id="sq-create-class"
+                                  type="text"
+                                  maxLength={20}
+                                  value={sqCreateClassName}
+                                  onChange={(e) => setSqCreateClassName(e.target.value)}
+                                  placeholder="例: 2組 / A組"
+                                  className="w-full rounded-lg border border-line bg-card-subtle/40 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-primary"
+                                />
+                              </div>
+
+                              <div>
+                                <label
+                                  htmlFor="sq-create-school"
+                                  className="mb-1 block text-[11px] font-bold text-muted"
+                                >
+                                  学校名（任意）
+                                </label>
+                                <input
+                                  id="sq-create-school"
+                                  type="text"
+                                  maxLength={40}
+                                  value={sqCreateSchool}
+                                  onChange={(e) => setSqCreateSchool(e.target.value)}
+                                  placeholder="学校名"
+                                  className="w-full rounded-lg border border-line bg-card-subtle/40 px-2.5 py-1.5 text-xs text-ink outline-none focus:border-primary"
+                                />
+                              </div>
+
+                              <div>
+                                <p className="m-0 mb-1 text-[11px] font-bold text-muted">公開範囲</p>
+                                <div className="grid grid-cols-3 gap-1">
+                                  {SQ_VISIBILITY_OPTIONS.map((opt) => (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      onClick={() => setSqCreateVisibility(opt.value)}
+                                      className={`rounded-lg py-1 text-[10px] font-bold transition cursor-pointer ${
+                                        sqCreateVisibility === opt.value
+                                          ? 'bg-primary text-white'
+                                          : 'bg-card-subtle border border-line text-muted hover:text-ink'
+                                      }`}
+                                    >
+                                      {opt.label}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+
+                              <div className="space-y-1">
+                                {Boolean(avatarUrl) && (
+                                  <label className="flex items-center gap-2 text-[11px] text-ink cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={sqCreateInheritAvatar}
+                                      onChange={(e) => setSqCreateInheritAvatar(e.target.checked)}
+                                      className="rounded border-line accent-primary"
+                                    />
+                                    <span>現在のアイコン画像を引き継ぐ</span>
+                                  </label>
+                                )}
+                                {Boolean(email) && (
+                                  <label className="flex items-center gap-2 text-[11px] text-ink cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={sqCreateUseEmail}
+                                      onChange={(e) => setSqCreateUseEmail(e.target.checked)}
+                                      className="rounded border-line accent-primary"
+                                    />
+                                    <span className="truncate">メールアドレスを引き継ぐ</span>
+                                  </label>
+                                )}
+                              </div>
+
+                              <div className="flex items-center justify-end gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  disabled={sqHandoffBusy !== null}
+                                  onClick={() => setSqShowCreateForm(false)}
+                                  className="px-3 py-1 rounded-full bg-card-subtle border border-line text-[11px] font-bold text-muted hover:text-ink cursor-pointer"
+                                >
+                                  キャンセル
+                                </button>
+                                <button
+                                  type="submit"
+                                  disabled={sqHandoffBusy !== null || !sqCreateDisplayName.trim()}
+                                  className="inline-flex items-center gap-1 px-3.5 py-1 rounded-full bg-primary text-white text-[11px] font-bold hover:bg-primary-hover cursor-pointer disabled:opacity-50"
+                                >
+                                  {sqHandoffBusy === 'create' && (
+                                    <LoaderCircle size={12} className="animate-spin" />
+                                  )}
+                                  作成して連携
+                                </button>
+                              </div>
+                            </form>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={sqHandoffBusy !== null}
+                            onClick={() =>
+                              void startStudyQuestHandoff('link', { intent: 'link_existing' })
+                            }
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-card border border-line px-3 py-2 text-xs font-bold text-ink transition hover:bg-card-subtle cursor-pointer disabled:opacity-50"
+                          >
+                            {sqHandoffBusy === 'link' && <LoaderCircle size={13} className="animate-spin" />}
+                            既存の Study Quest アカウントとリンク
+                          </button>
+                        </div>
                       )}
+
+                      {/* Compact disclosure for legacy pairing code & integration key */}
+                      <div className="pt-1 border-t border-line/60">
+                        <button
+                          type="button"
+                          aria-expanded={sqShowOtherMethods || Boolean(pairCode) || Boolean(newIntegrationToken)}
+                          onClick={() => setSqShowOtherMethods((v) => !v)}
+                          className="flex w-full items-center justify-between py-1 text-[11px] font-semibold text-muted hover:text-ink cursor-pointer"
+                        >
+                          <span>その他の連携方法（6桁コード・連携キー）</span>
+                          <ChevronRight
+                            size={13}
+                            className={`transition-transform ${
+                              sqShowOtherMethods || pairCode || newIntegrationToken ? 'rotate-90' : ''
+                            }`}
+                          />
+                        </button>
+
+                        {(sqShowOtherMethods || pairCode || newIntegrationToken) && (
+                          <div className="mt-2 space-y-2.5">
+                            {pairCode ? (
+                              <div className="space-y-2 rounded-xl bg-card border border-line p-2.5">
+                                <p className="m-0 text-[11px] font-semibold text-muted">
+                                  6桁ペアリングコード（5分間有効）
+                                </p>
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xl font-extrabold font-numbers tracking-[0.22em] text-ink select-all">
+                                    {pairCode}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyPairCode()}
+                                    className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-card-subtle border border-line text-ink cursor-pointer"
+                                  >
+                                    コピー
+                                  </button>
+                                </div>
+                                {pairExpiresAt && (
+                                  <p className="m-0 text-[10px] text-muted font-numbers">
+                                    有効期限:{' '}
+                                    {new Intl.DateTimeFormat('ja-JP', {
+                                      timeZone: 'Asia/Tokyo',
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                      hour12: false,
+                                    }).format(new Date(pairExpiresAt))}
+                                    まで
+                                  </p>
+                                )}
+                                {pairUrl && (
+                                  <a
+                                    href={pairUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex w-full items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-primary text-white text-xs font-bold hover:bg-primary-hover transition-colors"
+                                  >
+                                    Study Quest を開いて自動接続
+                                  </a>
+                                )}
+                                {pairCopyMessage && (
+                                  <p role="status" className="m-0 text-[11px] text-muted">
+                                    {pairCopyMessage}
+                                  </p>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={pairBusy}
+                                  onClick={() => void issuePairingCode()}
+                                  className="text-[11px] font-semibold text-primary hover:underline cursor-pointer disabled:opacity-50"
+                                >
+                                  {pairBusy ? '再発行中…' : 'コードを再発行'}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  disabled={pairBusy}
+                                  onClick={() => void issuePairingCode()}
+                                  className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-card border border-line text-ink hover:bg-card-subtle transition-colors cursor-pointer disabled:opacity-50"
+                                >
+                                  {pairBusy ? '発行中…' : '6桁コードを発行'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setShowLegacyKey((v) => !v)}
+                                  className="px-3 py-1.5 rounded-full text-[11px] font-bold bg-card border border-line text-muted hover:text-ink cursor-pointer"
+                                >
+                                  {showLegacyKey ? '連携キーを閉じる' : '連携キー管理'}
+                                </button>
+                              </div>
+                            )}
+
+                            {integrationEnabled && !pairCode && (
+                              <p className="m-0 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold">
+                                連携キーは有効です。無効にすると外部アプリから同期できなくなります。
+                              </p>
+                            )}
+
+                            {(showLegacyKey || newIntegrationToken) && (
+                              <div className="space-y-2 pt-2 border-t border-line/60">
+                                {newIntegrationToken ? (
+                                  <div className="space-y-2">
+                                    <p className="m-0 text-[11px] text-amber-700 dark:text-amber-300">
+                                      このキーは今だけ表示されます。連携先のサーバーで安全に保管してください。
+                                    </p>
+                                    <input
+                                      id="integration-token"
+                                      aria-label="連携キー"
+                                      readOnly
+                                      value={newIntegrationToken}
+                                      onFocus={(event) => event.currentTarget.select()}
+                                      className="block w-full rounded-lg bg-card p-2 text-xs text-ink border border-line select-all"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() => void copyIntegrationToken()}
+                                      className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line text-ink cursor-pointer"
+                                    >
+                                      キーをコピー
+                                    </button>
+                                    {integrationCopyMessage && (
+                                      <p role="status" className="m-0 text-[11px] text-muted">
+                                        {integrationCopyMessage}
+                                      </p>
+                                    )}
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={integrationBusy}
+                                    onClick={() => void updateIntegration(integrationEnabled ? 'DELETE' : 'POST')}
+                                    className="px-3 py-1.5 rounded-full text-xs font-bold bg-card border border-line hover:border-primary/50 text-ink cursor-pointer disabled:opacity-50"
+                                  >
+                                    {integrationBusy
+                                      ? '処理中…'
+                                      : integrationEnabled
+                                        ? '連携キーを無効にする'
+                                        : '連携キーを発行する'}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1240,7 +1733,11 @@ export default function ProfileModal({
                       </div>
                     </div>
                     <span className="shrink-0 rounded-full bg-card border border-line px-2 py-0.5 text-[10px] font-semibold text-muted">
-                      {provider === 'google.com' ? 'Google' : 'メール'}
+                      {provider === 'google.com'
+                        ? 'Google'
+                        : provider === 'studyquest'
+                          ? 'Study Quest'
+                          : 'メール'}
                     </span>
                   </div>
                 )}

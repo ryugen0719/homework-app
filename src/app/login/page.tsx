@@ -8,10 +8,18 @@ import LoginView, {
 } from '../LoginView';
 import PageLoadingView from '../../components/PageLoadingView';
 
+function sanitizeNextPath(raw: string | null): string {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) {
+    return '/';
+  }
+  return raw;
+}
+
 function LoginPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const isAddMode = searchParams.get('mode') === 'add';
+  const safeNext = sanitizeNextPath(searchParams.get('next'));
 
   const [checking, setChecking] = useState(true);
   const [redirecting, setRedirecting] = useState(false);
@@ -28,7 +36,7 @@ function LoginPageContent() {
         }
         if (data?.authenticated && !isAddMode) {
           setRedirecting(true);
-          router.replace('/');
+          router.replace(safeNext);
           return;
         }
         setChecking(false);
@@ -41,10 +49,10 @@ function LoginPageContent() {
     return () => {
       active = false;
     };
-  }, [router, isAddMode]);
+  }, [router, isAddMode, safeNext]);
 
   if (redirecting) {
-    return <PageLoadingView label="ホームへ移動しています" />;
+    return <PageLoadingView label={safeNext === '/' ? 'ホームへ移動しています' : '元の画面へ移動しています'} />;
   }
 
   if (checking) {
@@ -54,10 +62,11 @@ function LoginPageContent() {
   return (
     <LoginView
       addAccountMode={isAddMode}
+      nextPath={safeNext}
       savedAccounts={savedAccounts}
       onAuthenticated={() => {
         setRedirecting(true);
-        router.replace('/');
+        router.replace(safeNext);
       }}
     />
   );

@@ -487,6 +487,7 @@ export default function Home() {
   const [loadedMonths, setLoadedMonths] = useState<Record<string, boolean>>({});
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [error, setError] = useState('');
   const [uploading, setUploading] = useState('');
   const [uploadPercent, setUploadPercent] = useState(0);
@@ -1388,6 +1389,7 @@ export default function Home() {
   }
 
   async function performCancelLiveStudy() {
+    if (live.busy) return;
     const ok = await live.cancel();
     if (ok) {
       setPendingLiveMeta(null);
@@ -1434,7 +1436,9 @@ export default function Home() {
     }
 
     if (result.totalSec === 0) {
-      await live.cancel();
+      if (!result.alreadyCleared) {
+        await live.cancel();
+      }
       setPendingLiveMeta(null);
       notify('退室しました');
       return;
@@ -1462,7 +1466,7 @@ export default function Home() {
       setSelectedMonth(today.slice(0, 7));
       setSelectedDate(today);
     }
-    const prefillNote = live.myTimer?.studyNote?.trim() || '';
+    const prefillNote = result.studyNote?.trim() || live.myTimer?.studyNote?.trim() || '';
     setDrafts((current) => ({
       ...current,
       [targetDay]: {
@@ -1478,11 +1482,13 @@ export default function Home() {
   }
 
   async function saveSession(): Promise<boolean> {
+    if (savingRef.current) return false;
     const content = draft.content.trim();
     const subjectTrimmed = draft.subject ? normalizeSubjectName(draft.subject) : '';
     const minutes = draft.minutes.trim() ? Number(draft.minutes) : undefined;
     if ((!dataReady && !quotaExceeded) || !canLog || !content) { setError('勉強した内容を入力してください。'); return false; }
     if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) { setError('学習時間は1〜1440分で入力してください。'); return false; }
+    savingRef.current = true;
     const id = draft.id || crypto.randomUUID();
     const existing = sessions.find((session) => session.id === id);
     const now = new Date().toISOString();
@@ -1534,67 +1540,76 @@ export default function Home() {
     };
 
     const finishOfflineSave = () => {
-      enqueueLocalOp(payload, { createdOffline: !existing });
+      // 復旧時のリプレイで後から開始した新しいタイマーを誤消去しないよう、
+      // オフラインキュー側の clearLiveTimer は外して live.cancel() に一元化する
+      const offlinePayload: PendingSessionSavePayload = payload.clearLiveTimer
+        ? { ...payload, clearLiveTimer: false }
+        : payload;
+      enqueueLocalOp(offlinePayload, { createdOffline: !existing });
       setDrafts((current) => { const nextDrafts = { ...current }; delete nextDrafts[day]; return nextDrafts; });
       if (isLiveFinish) {
         setPendingLiveMeta(null);
         // サーバー側の一時停止タイマーも復旧時に確実に破棄されるようキャンセルを予約する
         void live.cancel();
       }
+      savingRef.current = false;
       setSaving(false);
       toast.info('端末に一時保存しました（データベース復旧後に自動同期されます）');
       return true;
     };
 
     setSaving(true); setError('');
-    if (isQuotaExceededNow()) {
-      return finishOfflineSave();
-    }
-
-    const result = await sendPut(payload);
-    if (!result.ok) {
-      if (result.fallbackEligible) {
+    try {
+      if (isQuotaExceededNow()) {
         return finishOfflineSave();
       }
-      setError(result.errorMessage || '記録を保存できませんでした。入力は残っています。もう一度お試しください。');
-      setSaving(false);
-      return false;
-    }
 
-    clearQuotaExceeded();
-    setBaseEntries((current) => {
-      const baseSessions = current[day]?.sessions || [];
-      const existsInBase = baseSessions.some((item) => item.id === id);
-      const updatedSessions = existsInBase
-        ? baseSessions.map((item) => (item.id === id ? next : item))
-        : [...baseSessions, next];
-      const nextMap = {
-        ...current,
-        [day]: { ...blankEntry(day), ...current[day], sessions: updatedSessions },
-      };
-      if (storageScopeRef.current) saveEntriesCache(storageScopeRef.current, nextMap);
-      return nextMap;
-    });
-    removePendingSessionOp(id);
-    setDrafts((current) => { const nextDrafts = { ...current }; delete nextDrafts[day]; return nextDrafts; });
-    if (isLiveFinish) {
-      setPendingLiveMeta(null);
-      live.clearLocalTimer();
-      void live.refresh();
+      const result = await sendPut(payload);
+      if (!result.ok) {
+        if (result.fallbackEligible) {
+          return finishOfflineSave();
+        }
+        setError(result.errorMessage || '記録を保存できませんでした。入力は残っています。もう一度お試しください。');
+        return false;
+      }
+
+      clearQuotaExceeded();
+      setBaseEntries((current) => {
+        const baseSessions = current[day]?.sessions || [];
+        const existsInBase = baseSessions.some((item) => item.id === id);
+        const updatedSessions = existsInBase
+          ? baseSessions.map((item) => (item.id === id ? next : item))
+          : [...baseSessions, next];
+        const nextMap = {
+          ...current,
+          [day]: { ...blankEntry(day), ...current[day], sessions: updatedSessions },
+        };
+        if (storageScopeRef.current) saveEntriesCache(storageScopeRef.current, nextMap);
+        return nextMap;
+      });
+      removePendingSessionOp(id);
+      setDrafts((current) => { const nextDrafts = { ...current }; delete nextDrafts[day]; return nextDrafts; });
+      if (isLiveFinish) {
+        setPendingLiveMeta(null);
+        live.clearLocalTimer();
+        void live.refresh();
+      }
+      setProfileRefreshKey((k) => k + 1);
+      setBoardRefreshKey((k) => k + 1);
+      if (role !== '先生' && result.deskReward) {
+        playAppSound('treasure');
+        setDeskReward(result.deskReward);
+      }
+      if (existing) {
+        notify('記録を更新しました（タイムラインにも反映）');
+      } else {
+        notify('勉強を記録し、タイムラインに投稿しました');
+      }
+      return true;
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    setProfileRefreshKey((k) => k + 1);
-    setBoardRefreshKey((k) => k + 1);
-    setSaving(false);
-    if (role !== '先生' && result.deskReward) {
-      playAppSound('treasure');
-      setDeskReward(result.deskReward);
-    }
-    if (existing) {
-      notify('記録を更新しました（タイムラインにも反映）');
-    } else {
-      notify('勉強を記録し、タイムラインに投稿しました');
-    }
-    return true;
   }
 
   function deleteSession(session: StudySession) {
