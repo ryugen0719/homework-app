@@ -18,6 +18,7 @@ import {
   type DeskCategoryProgress,
   type DeskChestCategory,
   type DeskEquipped,
+  type DeskMemberCollection,
   type DeskProgressView,
   type DeskPublicConfig,
   type DeskRewardDelta,
@@ -304,6 +305,33 @@ export async function getDeskProgressView(
     return buildProgressView(createInitialDoc(nowIso), false);
   }
   return buildProgressView(parseDeskDoc(snap.data(), nowIso), true);
+}
+
+export async function getDeskMemberCollection(
+  db: FirebaseFirestore.Firestore,
+  studentId: string
+): Promise<DeskMemberCollection> {
+  const snap = await deskDocRef(db, studentId).get();
+  const nowIso = new Date().toISOString();
+  if (!snap.exists) {
+    return {
+      studentId,
+      level: 1,
+      totalMinutes: 0,
+      equipped: {},
+      unlockedItems: [],
+      roomStatus: null,
+    };
+  }
+  const doc = parseDeskDoc(snap.data(), nowIso);
+  return {
+    studentId,
+    level: computeDeskLevel(doc.totalMinutes),
+    totalMinutes: doc.totalMinutes,
+    equipped: doc.equipped,
+    unlockedItems: doc.unlockedItems,
+    roomStatus: doc.roomStatus ?? null,
+  };
 }
 
 export interface DeskSessionChangeInput {

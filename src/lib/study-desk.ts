@@ -226,6 +226,15 @@ export interface DeskPublicConfig {
   roomStatus?: DeskRoomStatus | null;
 }
 
+export interface DeskMemberCollection {
+  studentId: string;
+  level: DeskLevel;
+  totalMinutes: number;
+  equipped: DeskEquipped;
+  unlockedItems: string[];
+  roomStatus?: DeskRoomStatus | null;
+}
+
 export interface DeskRewardDelta {
   unlockedItemIds: string[];
   gainedChests: Partial<Record<DeskChestCategory, number>>;

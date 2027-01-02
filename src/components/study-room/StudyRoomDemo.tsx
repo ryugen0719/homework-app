@@ -15,6 +15,7 @@ import {
   getNextDeskLevelInfo,
   type DeskChestCategory,
   type DeskEquipped,
+  type DeskMemberCollection,
   type DeskProgressView,
   type DeskRoomStatus,
   type DeskSlotId,
@@ -188,6 +189,75 @@ const BASE_DEMO_MEMBERS: ReadonlyArray<StudyRoomMember> = [
     },
   },
 ];
+
+const DEMO_MEMBER_COLLECTIONS: Record<string, DeskMemberCollection> = {
+  'demo-haru': {
+    studentId: 'demo-haru',
+    level: 3,
+    totalMinutes: 350,
+    equipped: {
+      mat: 'en_mat_parchment',
+      lamp: 'en_lamp_bankers',
+      leftProp: 'en_left_dictionary',
+      rightProp: 'en_rare_owl',
+      symbol: 'jp_sym_sakura_bonsai',
+    },
+    unlockedItems: [
+      'en_mat_parchment',
+      'en_lamp_bankers',
+      'en_left_dictionary',
+      'en_rare_owl',
+      'jp_sym_sakura_bonsai',
+      'en_sym_phonebox',
+      'jp_mat_manuscript',
+      'ot_left_mug',
+    ],
+  },
+  'demo-minato': {
+    studentId: 'demo-minato',
+    level: 3,
+    totalMinutes: 320,
+    equipped: {
+      mat: 'sc_mat_lined',
+      lamp: 'sc_lamp_crystal',
+      leftProp: 'sc_rare_crystal',
+      rightProp: 'sc_right_flask',
+      symbol: 'sc_rare_orrery',
+    },
+    unlockedItems: [
+      'sc_mat_lined',
+      'sc_lamp_crystal',
+      'sc_rare_crystal',
+      'sc_right_flask',
+      'sc_rare_orrery',
+      'sc_sym_microscope',
+      'ma_mat_grid',
+      'ma_right_calc',
+    ],
+  },
+  'demo-yuna': {
+    studentId: 'demo-yuna',
+    level: 2,
+    totalMinutes: 120,
+    roomStatus: { preset: 'break', text: '休憩中', updatedAt: '2026-12-29T12:00:00Z' },
+    equipped: {
+      mat: 'so_mat_parchment',
+      lamp: 'so_lamp_amber',
+      leftProp: 'hw_rare_shiba',
+      rightProp: 'ot_rare_blackcat',
+      symbol: 'so_sym_globe',
+    },
+    unlockedItems: [
+      'so_mat_parchment',
+      'so_lamp_amber',
+      'hw_rare_shiba',
+      'ot_rare_blackcat',
+      'so_sym_globe',
+      'so_left_compass',
+      'hw_mat_dots',
+    ],
+  },
+};
 
 function buildDemoRaceBoard(members: StudyRoomMember[]): LibraryRaceBoardData {
   const sorted = [...members].sort((a, b) => a.rank - b.rank || b.studyPoints - a.studyPoints);
@@ -667,6 +737,7 @@ export default function StudyRoomDemo() {
               pendingChestCount={demoProgress.totalPendingChests}
               myRoomStatus={myRoomStatus}
               onToggleCustomizeDesk={() => setDemoCustomizeOpen((v) => !v)}
+              onFetchMemberDesk={async (sid) => DEMO_MEMBER_COLLECTIONS[sid] ?? null}
               onOpenAvatarCustomize={() => setDemoAvatarOpen(true)}
               onSetRoomStatus={(st: { preset?: RoomStatusPresetId; text?: string } | null) => {
                 setMyRoomStatus(

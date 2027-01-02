@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 export const APP_RELEASE_DATE = '2027-01-02';
 
 export interface ReleaseEntry {
@@ -15,10 +15,28 @@ export interface ReleaseEntry {
 
 export const RELEASE_NOTES: ReadonlyArray<ReleaseEntry> = [
   {
+    version: '1.2.0',
+    date: '2027-01-02',
+    title: '自習室でメンバーの配置・所持アイテムを閲覧可能に',
+    badge: 'latest',
+    summary:
+      '同じグループのメンバーが2F個人ルームに配置しているアイテムや所持済みアイテムを閲覧できるようになり、3D上のアイテムタップからも詳細を確認できるようになりました。',
+    changes: [
+      {
+        category: 'new',
+        text: '2F個人ルーム閲覧時の上部バーやアバター詳細カードに「持ち物を見る」を追加し、メンバーの「配置中」「所持済み」アイテム一覧を閲覧専用パネルで確認できるようになりました',
+      },
+      {
+        category: 'new',
+        text: '閲覧専用パネルや3D上のアイテムタップ（「詳しく見る」）から、アイテムの3D拡大プレビュー・説明・入手条件を確認できるようになりました',
+      },
+    ],
+  },
+  {
     version: '1.1.0',
     date: '2027-01-02',
     title: 'Study Quest アカウント連携・2F個室での計測表示＆タイマー安定化',
-    badge: 'latest',
+    badge: 'update',
     summary:
       'Study Quest とのワンクリック連携・アカウント作成・相互ログインに対応し、Study Quest で計測中であることを2F個室に表示できるようになりました。あわせて自習室タイマーの安定性を見直しました。',
     changes: [

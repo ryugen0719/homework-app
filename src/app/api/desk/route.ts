@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   equipDeskItem,
+  getDeskMemberCollection,
   getDeskProgressView,
   openDeskChest,
   setDeskRoomStatus,
@@ -35,6 +36,20 @@ export async function GET(request: NextRequest) {
 
   try {
     const db = database();
+    const requestedStudentId = request.nextUrl.searchParams.get('studentId')?.trim() || '';
+    if (requestedStudentId && requestedStudentId !== auth.studentId) {
+      const memberSnap = await db
+        .collection('groups')
+        .doc(auth.groupId)
+        .collection('members')
+        .doc(requestedStudentId)
+        .get();
+      if (!memberSnap.exists || memberSnap.data()?.status === 'suspended') {
+        return respondError('同じグループのメンバーのみ閲覧できます', 403);
+      }
+      const memberDesk = await getDeskMemberCollection(db, requestedStudentId);
+      return json({ memberDesk });
+    }
     const progress = await getDeskProgressView(db, auth.studentId);
     return json({ progress });
   } catch (error) {

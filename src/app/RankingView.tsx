@@ -50,6 +50,7 @@ import type { VoxelAvatarConfig } from '../lib/avatar-config';
 import {
   DESK_SLOTS,
   type DeskChestCategory,
+  type DeskMemberCollection,
   type DeskProgressView,
   type DeskPublicConfig,
   type DeskSlotId,
@@ -577,6 +578,29 @@ function RankingView({
       }
     },
     [token, fetchDeskProgress]
+  );
+
+  const handleFetchMemberDesk = useCallback(
+    async (studentId: string): Promise<DeskMemberCollection | null> => {
+      if (!studentId) return null;
+      try {
+        const res = await fetch(`/api/desk?studentId=${encodeURIComponent(studentId)}`, {
+          cache: 'no-store',
+        });
+        const json = (await res.json().catch(() => null)) as {
+          memberDesk?: DeskMemberCollection;
+          error?: string;
+        } | null;
+        if (!res.ok) {
+          inspectQuotaResponse(res, json);
+          return null;
+        }
+        return json?.memberDesk ?? null;
+      } catch {
+        return null;
+      }
+    },
+    []
   );
 
   const handleOpenDeskChest = useCallback(
@@ -1363,6 +1387,7 @@ function RankingView({
               }
             : undefined
         }
+        onFetchMemberDesk={handleFetchMemberDesk}
         onSetRoomStatus={isStudent ? handleSetRoomStatus : undefined}
         onOpenAvatarCustomize={isStudent ? () => setAvatarModalOpen(true) : undefined}
         onOpenGroupManage={onOpenGroupManage}

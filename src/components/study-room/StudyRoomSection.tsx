@@ -28,6 +28,7 @@ import {
   Moon,
   MoonStar,
   MoreHorizontal,
+  Package,
   Palette,
   Pause,
   Play,
@@ -48,15 +49,20 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  getDeskItemById,
   getStudySpotLabel,
   isRestSpot,
   MAX_ROOM_STATUS_LENGTH,
   ROOM_STATUS_PRESETS,
+  type DeskItemDef,
+  type DeskMemberCollection,
   type DeskRoomStatus,
   type DeskSlotId,
   type RoomStatusPresetId,
   type StudySpot,
 } from '../../lib/study-desk';
+import MemberDeskDrawer from './MemberDeskDrawer';
+import DeskItemPreviewModal from './DeskItemPreviewModal';
 import StudentAvatar from '../StudentAvatar';
 import { formatDuration } from '../../lib/format-duration';
 import { useModalBackgroundLock } from '../../hooks/useModalBackgroundLock';
@@ -215,6 +221,7 @@ interface StudyRoomSectionProps {
   pendingChestCount?: number;
   myRoomStatus?: DeskRoomStatus | null;
   onToggleCustomizeDesk?: () => void;
+  onFetchMemberDesk?: (studentId: string) => Promise<DeskMemberCollection | null>;
   onOpenAvatarCustomize?: () => void;
   onOpenGroupManage?: () => void;
   rankingOptOut?: boolean;
@@ -252,6 +259,7 @@ function StudyRoomSection({
   pendingChestCount = 0,
   myRoomStatus = null,
   onToggleCustomizeDesk,
+  onFetchMemberDesk,
   onOpenAvatarCustomize,
   onOpenGroupManage,
   rankingOptOut = false,
@@ -379,11 +387,55 @@ function StudyRoomSection({
   const [topMoreOpen, setTopMoreOpen] = useState(false);
   const [dockMoreOpen, setDockMoreOpen] = useState(false);
   const [movePopoverOpen, setMovePopoverOpen] = useState(false);
+  const [inspectedMemberId, setInspectedMemberId] = useState<string | null>(null);
+  const [memberDeskCache, setMemberDeskCache] = useState<Record<string, DeskMemberCollection>>({});
+  const [memberDeskLoadingId, setMemberDeskLoadingId] = useState<string | null>(null);
+  const [memberDeskError, setMemberDeskError] = useState<string | null>(null);
+  const [previewItemState, setPreviewItemState] = useState<{
+    item: DeskItemDef;
+    ownerName?: string;
+    slotLabel?: string;
+  } | null>(null);
+  const memberDeskReqRef = useRef<number>(0);
   const dockContainerRef = useRef<HTMLDivElement | null>(null);
   const presetMenuRef = useRef<HTMLDivElement | null>(null);
   const cameraHelpRef = useRef<HTMLDivElement | null>(null);
   const activityRef = useRef<HTMLDivElement | null>(null);
   const topMoreRef = useRef<HTMLDivElement | null>(null);
+
+  const openMemberDesk = (studentId: string) => {
+    if (!onFetchMemberDesk) return;
+    const target = members.find((m) => m.studentId === studentId);
+    if (!target || target.isMe) return;
+    setInspectedMemberId(studentId);
+    setMemberDeskError(null);
+    if (memberDeskCache[studentId]) {
+      setMemberDeskLoadingId(null);
+      return;
+    }
+    const reqId = memberDeskReqRef.current + 1;
+    memberDeskReqRef.current = reqId;
+    setMemberDeskLoadingId(studentId);
+    void onFetchMemberDesk(studentId)
+      .then((data) => {
+        if (memberDeskReqRef.current !== reqId) return;
+        if (data) {
+          setMemberDeskCache((prev) => ({ ...prev, [studentId]: data }));
+          setMemberDeskError(null);
+        } else {
+          setMemberDeskError('持ち物を読み込めませんでした');
+        }
+      })
+      .catch(() => {
+        if (memberDeskReqRef.current !== reqId) return;
+        setMemberDeskError('通信エラーが発生しました');
+      })
+      .finally(() => {
+        if (memberDeskReqRef.current === reqId) {
+          setMemberDeskLoadingId(null);
+        }
+      });
+  };
 
   const [prevCustomizingDesk, setPrevCustomizingDesk] = useState(customizingDesk);
   if (customizingDesk !== prevCustomizingDesk) {
@@ -391,6 +443,7 @@ function StudyRoomSection({
     if (customizingDesk) {
       setActiveEditorAngle('front');
       setFirstPersonMode(false);
+      setInspectedMemberId(null);
     }
   }
 
@@ -410,6 +463,7 @@ function StudyRoomSection({
     setNotePopoverOpen(false);
     setFocusedStudentId(null);
     setFocusedPersonalRoomId(null);
+    setInspectedMemberId(null);
     setFirstPersonMode(true);
     setFpvAnchorCommand((prev) => ({ seq: (prev?.seq ?? 0) + 1, anchor }));
   };
@@ -521,6 +575,18 @@ function StudyRoomSection({
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [firstPersonMode]);
+
+  useEffect(() => {
+    if (!inspectedMemberId || previewItemState) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setInspectedMemberId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [inspectedMemberId, previewItemState]);
 
   // 没入モード：Fullscreen API / Escape / Wake Lock
   useModalBackgroundLock(immersiveMode);
@@ -714,6 +780,14 @@ function StudyRoomSection({
 
   const focusedMember = focusedStudentId
     ? displayMembers.find((m) => m.studentId === focusedStudentId) ?? null
+    : null;
+
+  const focusedPersonalMember = focusedPersonalRoomId
+    ? displayMembers.find((m) => m.studentId === focusedPersonalRoomId) ?? null
+    : null;
+
+  const inspectedMember = inspectedMemberId
+    ? displayMembers.find((m) => m.studentId === inspectedMemberId && !m.isMe) ?? null
     : null;
 
   const boardSummary = useMemo(
@@ -955,6 +1029,10 @@ function StudyRoomSection({
           raceBoardData={computedRaceBoard}
           onClickRaceBoard={onOpenRaceSheet}
           onMoveSpot={showControls ? handleMoveSpot : undefined}
+          onInspectItem={(itemId, meta) => {
+            const def = getDeskItemById(itemId);
+            if (def) setPreviewItemState({ item: def, ...meta });
+          }}
           canControl={showControls && (Boolean(onStartLive) || Boolean(onUpdateLiveSpot))}
           onClickMyBubble={
             showControls && myTimer && onUpdateLiveNote
@@ -1512,9 +1590,17 @@ function StudyRoomSection({
                     type="button"
                     onClick={() => {
                       setFocusedStudentId(null);
-                      setFocusedPersonalRoomId(active ? null : m.studentId);
+                      const nextId = active ? null : m.studentId;
+                      setFocusedPersonalRoomId(nextId);
                       if (active) {
+                        setInspectedMemberId(null);
                         selectCameraPreset('personal');
+                      } else if (inspectedMemberId) {
+                        if (m.isMe) {
+                          setInspectedMemberId(null);
+                        } else {
+                          openMemberDesk(m.studentId);
+                        }
                       }
                     }}
                     className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
@@ -1547,10 +1633,36 @@ function StudyRoomSection({
                   </button>
                 );
               })}
+              {focusedPersonalMember && !focusedPersonalMember.isMe && onFetchMemberDesk && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (inspectedMemberId === focusedPersonalMember.studentId) {
+                      setInspectedMemberId(null);
+                    } else {
+                      openMemberDesk(focusedPersonalMember.studentId);
+                    }
+                  }}
+                  aria-pressed={inspectedMemberId === focusedPersonalMember.studentId}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    inspectedMemberId === focusedPersonalMember.studentId
+                      ? 'bg-[#3E5870] text-white'
+                      : isDark
+                        ? 'bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                        : 'bg-sky-100 text-[#3E5870] hover:bg-sky-200/80'
+                  }`}
+                >
+                  <Package size={12} />
+                  <span>{inspectedMemberId === focusedPersonalMember.studentId ? '持ち物' : '持ち物を見る'}</span>
+                </button>
+              )}
               {showControls && onToggleCustomizeDesk && (
                 <button
                   type="button"
-                  onClick={onToggleCustomizeDesk}
+                  onClick={() => {
+                    setInspectedMemberId(null);
+                    onToggleCustomizeDesk();
+                  }}
                   className={`relative inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-bold cursor-pointer whitespace-nowrap shrink-0 bg-amber-500/18 hover:bg-amber-500/28 transition-colors ${isDark ? 'text-amber-200' : 'text-amber-800'}`}
                 >
                   <Palette size={12} />
@@ -1734,6 +1846,27 @@ function StudyRoomSection({
                     <span>部屋をのぞく</span>
                   </button>
                 )}
+                {!focusedMember.isMe && onFetchMemberDesk && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetId = focusedMember.studentId;
+                      setFocusedStudentId(null);
+                      setFocusedPersonalRoomId(targetId);
+                      const idx = CAMERA_PRESETS.findIndex((p) => p.id === 'personal');
+                      setActivePresetIdx(idx >= 0 ? idx : 0);
+                      openMemberDesk(targetId);
+                    }}
+                    className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold cursor-pointer transition-colors ${
+                      isDark
+                        ? 'bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                        : 'bg-sky-100 text-[#3E5870] hover:bg-sky-200/80'
+                    }`}
+                  >
+                    <Package size={12} />
+                    <span>持ち物を見る</span>
+                  </button>
+                )}
                 {focusedMember.isMe && showControls && myTimer && focusedMember.sourceApp !== 'studyquest' && onUpdateLiveNote && (
                   <button
                     type="button"
@@ -1753,11 +1886,11 @@ function StudyRoomSection({
         );
       })()}
 
-      {/* 右中央：ズーム・視点コントロール（模様替え時はPCはドロワー左、モバイルは上側へシフト） */}
+      {/* 右中央：ズーム・視点コントロール（模様替え・持ち物閲覧時はPCはドロワー左、モバイルは上側へシフト） */}
       {effective3D && !firstPersonMode && (
         <div
           className={`absolute right-3 sm:right-4 z-20 flex flex-col transition-all duration-300 ${
-            customizingDesk
+            customizingDesk || Boolean(inspectedMember)
               ? 'top-24 sm:top-20 translate-y-0 gap-1 md:top-1/2 md:-translate-y-1/2 md:gap-1.5 md:right-[388px]'
               : 'top-1/2 -translate-y-1/2 gap-1.5'
           } ${hudQuiet ? 'opacity-25 hover:opacity-100' : 'opacity-100'}`}
@@ -1909,8 +2042,8 @@ function StudyRoomSection({
 
       {/* 左下の常時表示「最近の活動」カードは撤去し、左上ピルクリック時のドロップダウンへ集約 */}
 
-      {/* 下部中央：スリム固定高の操作ドック ＋ 分離された付箋ポップオーバー（模様替え中は非表示） */}
-      {!customizingDesk && !firstPersonMode && (
+      {/* 下部中央：スリム固定高の操作ドック ＋ 分離された付箋ポップオーバー（模様替え・持ち物閲覧中は非表示） */}
+      {!customizingDesk && !firstPersonMode && !inspectedMember && (
       <div
         className={`pointer-events-none absolute inset-x-0 bottom-3 sm:bottom-4 z-20 flex justify-center px-3 transition-opacity duration-500 ${
           hudQuiet ? 'opacity-45 hover:opacity-100' : 'opacity-100'
@@ -2474,6 +2607,27 @@ function StudyRoomSection({
         </div>
       </div>
       )}
+
+      {/* 相手メンバーの持ち物閲覧ドロワー */}
+      <MemberDeskDrawer
+        open={Boolean(inspectedMember) && !customizingDesk && !firstPersonMode}
+        member={inspectedMember}
+        collection={inspectedMember ? memberDeskCache[inspectedMember.studentId] ?? null : null}
+        loading={Boolean(inspectedMember && memberDeskLoadingId === inspectedMember.studentId)}
+        error={memberDeskError}
+        isDark={isDark}
+        onClose={() => setInspectedMemberId(null)}
+        onPreviewItem={(item, meta) => setPreviewItemState({ item, ...meta })}
+      />
+
+      {/* 閲覧専用 3Dアイテムプレビューモーダル */}
+      <DeskItemPreviewModal
+        item={previewItemState?.item ?? null}
+        ownerName={previewItemState?.ownerName}
+        slotLabel={previewItemState?.slotLabel}
+        isDark={isDark}
+        onClose={() => setPreviewItemState(null)}
+      />
     </section>
   );
 }

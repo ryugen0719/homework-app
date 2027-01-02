@@ -138,6 +138,7 @@ interface StudyRoom3DProps {
   onClickRaceBoard?: () => void;
   onClickMyBubble?: () => void;
   onMoveSpot?: (spot: StudySpot) => void;
+  onInspectItem?: (itemId: string, meta?: { ownerName?: string; slotLabel?: string }) => void;
   canControl?: boolean;
   onWebGLUnsupported?: () => void;
   externalShell?: ExternalModelSpec | null;
@@ -601,6 +602,7 @@ export default function StudyRoom3D({
   onClickRaceBoard,
   onClickMyBubble,
   onMoveSpot,
+  onInspectItem,
   canControl = false,
   onWebGLUnsupported,
   externalShell = null,
@@ -611,18 +613,38 @@ export default function StudyRoom3D({
   const hoverLabelRef = useRef<HTMLDivElement | null>(null);
   const hoverPrimaryRef = useRef<HTMLSpanElement | null>(null);
   const hoverSubRef = useRef<HTMLSpanElement | null>(null);
-  const [tappedItem, setTappedItem] = useState<{ name: string; sub: string } | null>(null);
+  const [tappedItem, setTappedItem] = useState<{
+    id: string;
+    name: string;
+    sub: string;
+    ownerName?: string;
+    slotLabel?: string;
+  } | null>(null);
   const tappedItemTimerRef = useRef<number | null>(null);
 
-  const showTappedItem = (name: string, sub: string) => {
-    setTappedItem({ name, sub });
+  const clearTappedItem = () => {
+    if (tappedItemTimerRef.current !== null) {
+      window.clearTimeout(tappedItemTimerRef.current);
+      tappedItemTimerRef.current = null;
+    }
+    setTappedItem(null);
+  };
+
+  const showTappedItem = (
+    id: string,
+    name: string,
+    sub: string,
+    ownerName?: string,
+    slotLabel?: string
+  ) => {
+    setTappedItem({ id, name, sub, ownerName, slotLabel });
     if (tappedItemTimerRef.current !== null) {
       window.clearTimeout(tappedItemTimerRef.current);
     }
     tappedItemTimerRef.current = window.setTimeout(() => {
       tappedItemTimerRef.current = null;
       setTappedItem(null);
-    }, 3200);
+    }, 5000);
   };
 
   useEffect(() => {
@@ -4047,7 +4069,13 @@ export default function StudyRoom3D({
         if (focusedPersonalRoomIdRef.current !== null || currentZoom >= 1.6) {
           const tapped = pickDeskItemData(getAllPersonalItemHitboxes(), true);
           if (tapped) {
-            showTappedItem(tapped.deskItemName, formatItemTooltipSub(tapped));
+            showTappedItem(
+              tapped.deskItemId,
+              tapped.deskItemName,
+              formatItemTooltipSub(tapped),
+              tapped.deskOwnerName,
+              getDeskSlotMeta(tapped.deskItemSlot).shortLabel
+            );
             lastTapMs = 0;
             return;
           }
@@ -6054,20 +6082,54 @@ export default function StudyRoom3D({
         {tappedItem && !customizingDesk && (
           <div className="pointer-events-none absolute inset-x-0 bottom-20 z-30 flex justify-center px-3">
             <div
-              className={`rounded-2xl px-3.5 py-2 shadow-[0_8px_24px_rgba(15,23,42,0.22)] sm:backdrop-blur-md text-center ${
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className={`pointer-events-auto flex items-center gap-2.5 rounded-2xl px-3.5 py-2 shadow-[0_8px_24px_rgba(15,23,42,0.22)] sm:backdrop-blur-md ${
                 isDark
                   ? 'bg-[#1E293B]/95 text-slate-50 ring-1 ring-white/12'
                   : 'bg-white/95 text-slate-900 ring-1 ring-slate-900/10'
               }`}
             >
-              <p className="m-0 text-xs font-extrabold leading-tight">{tappedItem.name}</p>
-              <p
-                className={`m-0 mt-0.5 text-[10px] font-semibold leading-tight ${
-                  isDark ? 'text-slate-300' : 'text-slate-500'
+              <div className="min-w-0 text-left">
+                <p className="m-0 text-xs font-extrabold leading-tight truncate">{tappedItem.name}</p>
+                <p
+                  className={`m-0 mt-0.5 text-[10px] font-semibold leading-tight truncate ${
+                    isDark ? 'text-slate-300' : 'text-slate-500'
+                  }`}
+                >
+                  {tappedItem.sub}
+                </p>
+              </div>
+              {onInspectItem && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const target = tappedItem;
+                    clearTappedItem();
+                    onInspectItem(target.id, {
+                      ownerName: target.ownerName,
+                      slotLabel: target.slotLabel,
+                    });
+                  }}
+                  className="shrink-0 rounded-xl bg-[#3E5870] hover:bg-[#32485C] text-white px-2.5 py-1.5 text-[11px] font-bold cursor-pointer active:scale-95 transition-all whitespace-nowrap"
+                >
+                  詳しく見る
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearTappedItem();
+                }}
+                aria-label="閉じる"
+                className={`shrink-0 grid size-6 place-items-center rounded-full cursor-pointer transition-colors ${
+                  isDark ? 'hover:bg-white/12 text-slate-300' : 'hover:bg-slate-900/8 text-slate-500'
                 }`}
               >
-                {tappedItem.sub}
-              </p>
+                ×
+              </button>
             </div>
           </div>
         )}
