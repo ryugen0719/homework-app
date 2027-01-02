@@ -904,6 +904,15 @@ export function buildSeatProps(
   }
 }
 
+export interface BookStackVisualRuntime {
+  topDropGroup: THREE.Group | null;
+  topDropTargetY: number;
+  goalSparkles: THREE.Points | null;
+  goalSparkleBaseY: Float32Array | null;
+  hitbox: THREE.Mesh | null;
+  stackTopPos: THREE.Vector3;
+}
+
 /**
  * 勉強時間に応じた「本＋プリント束」の山を再構築する。
  * テーブル奥行き (z ∈ [-0.44, -1.58]) に対して十分な余裕を持って配置し、空中はみ出しを完全にゼロ化。
@@ -914,14 +923,27 @@ export function rebuildBookStack(
   isMe: boolean,
   goalReached: boolean,
   isDark: boolean,
-  tableTopSurfaceY: number
-): void {
+  tableTopSurfaceY: number,
+  options?: {
+    animateTopCount?: number;
+    studentId?: string;
+    softParticleTex?: THREE.Texture;
+  }
+): BookStackVisualRuntime {
   while (container.children.length > 0) {
     const child = container.children[0];
     disposeObjectTreeLocal(child);
     container.remove(child);
   }
-  if (count <= 0) return;
+  const emptyResult: BookStackVisualRuntime = {
+    topDropGroup: null,
+    topDropTargetY: 0,
+    goalSparkles: null,
+    goalSparkleBaseY: null,
+    hitbox: null,
+    stackTopPos: new THREE.Vector3(0.44, tableTopSurfaceY, -1.12),
+  };
+  if (count <= 0) return emptyResult;
 
   const paperPalette = isDark
     ? ['#EAE4D8', '#E2DACB', '#F0EBDD']
@@ -933,6 +955,7 @@ export function rebuildBookStack(
     : isDark
       ? ['#829E91', '#C48F65', '#6B8599', '#B87B6C', '#9BB2C2']
       : ['#829E91', '#C48F65', '#536C80', '#B87B6C', '#DCE8EF'];
+  const tabPalette = ['#FDE047', '#86EFAC', '#F9A8D4', '#93C5FD'];
 
   // テーブル内側へしっかり収まる3つの山（中央寄りにゆったりレイアウト）
   const piles: Array<{ x: number; z: number; h: number }> = [
@@ -943,6 +966,9 @@ export function rebuildBookStack(
 
   const jitter = (idx: number, seed: number) => Math.sin(idx * 12.9898 + seed * 78.233) * 0.5;
 
+  const animateTopCount = Math.min(3, Math.max(0, Math.min(count, options?.animateTopCount ?? 0)));
+  const staticCount = count - animateTopCount;
+
   // InstancedMesh で冊数上限なしでも 2 ドローコール（表紙/紙束 + ページ側面）に統合
   const unitGeo = new THREE.BoxGeometry(1, 1, 1);
   const coverMat = new THREE.MeshStandardMaterial({
@@ -950,13 +976,40 @@ export function rebuildBookStack(
     roughness: 0.76,
     metalness: 0.03,
   });
-  const coversMesh = new THREE.InstancedMesh(unitGeo, coverMat, count);
-  coversMesh.castShadow = true;
-  coversMesh.receiveShadow = true;
+  const pagesMat = new THREE.MeshStandardMaterial({
+    color: '#FFFEFC',
+    roughness: 0.92,
+  });
+
+  const coversMesh = staticCount > 0 ? new THREE.InstancedMesh(unitGeo, coverMat, staticCount) : null;
+  if (coversMesh) {
+    coversMesh.castShadow = true;
+    coversMesh.receiveShadow = true;
+  }
+
+  let topDropGroup: THREE.Group | null = null;
+  if (animateTopCount > 0) {
+    topDropGroup = new THREE.Group();
+    container.add(topDropGroup);
+  }
 
   const pageMatrices: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
+
+  const goldBandMat =
+    count >= 12 || goalReached
+      ? new THREE.MeshStandardMaterial({
+          color: '#E5B043',
+          roughness: 0.3,
+          metalness: 0.62,
+        })
+      : null;
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
 
   for (let i = 0; i < count; i += 1) {
     let pileIdx = 0;
@@ -979,42 +1032,105 @@ export function rebuildBookStack(
     const ox = jitter(i, 3) * 0.022;
     const oz = jitter(i, 4) * 0.018;
     const rotY = jitter(i, 5) * 0.13;
+    const bx = pile.x + ox;
     const py = pile.h + h / 2;
+    const bz = pile.z + oz;
 
-    dummy.position.set(pile.x + ox, py, pile.z + oz);
-    dummy.rotation.set(0, rotY, 0);
-    dummy.scale.set(w, h, d);
-    dummy.updateMatrix();
-    coversMesh.setMatrixAt(i, dummy.matrix);
-    coversMesh.setColorAt(i, tmpColor.set(color));
+    minX = Math.min(minX, bx - w / 2);
+    maxX = Math.max(maxX, bx + w / 2);
+    minZ = Math.min(minZ, bz - d / 2);
+    maxZ = Math.max(maxZ, bz + d / 2);
 
-    if (!isPaperBundle) {
-      const pageMat4 = new THREE.Matrix4();
-      dummy.position.set(
-        pile.x + ox + Math.cos(rotY) * 0.012,
-        py,
-        pile.z + oz - Math.sin(rotY) * 0.012
-      );
+    const isAnimatedTop = i >= staticCount && topDropGroup !== null;
+
+    if (isAnimatedTop && topDropGroup) {
+      const bookMat = new THREE.MeshStandardMaterial({
+        color,
+        roughness: 0.76,
+        metalness: 0.03,
+      });
+      const bookMesh = new THREE.Mesh(unitGeo, bookMat);
+      bookMesh.position.set(bx, py, bz);
+      bookMesh.rotation.set(0, rotY, 0);
+      bookMesh.scale.set(w, h, d);
+      bookMesh.castShadow = true;
+      bookMesh.receiveShadow = true;
+      topDropGroup.add(bookMesh);
+
+      if (!isPaperBundle) {
+        const pageMesh = new THREE.Mesh(unitGeo, pagesMat);
+        pageMesh.position.set(
+          bx + Math.cos(rotY) * 0.012,
+          py,
+          bz - Math.sin(rotY) * 0.012
+        );
+        pageMesh.rotation.set(0, rotY, 0);
+        pageMesh.scale.set(w - 0.012, h * 0.72, d - 0.02);
+        topDropGroup.add(pageMesh);
+      }
+    } else if (coversMesh) {
+      dummy.position.set(bx, py, bz);
       dummy.rotation.set(0, rotY, 0);
-      dummy.scale.set(w - 0.012, h * 0.72, d - 0.02);
+      dummy.scale.set(w, h, d);
       dummy.updateMatrix();
-      pageMat4.copy(dummy.matrix);
-      pageMatrices.push(pageMat4);
+      coversMesh.setMatrixAt(i, dummy.matrix);
+      coversMesh.setColorAt(i, tmpColor.set(color));
+
+      if (!isPaperBundle) {
+        const pageMat4 = new THREE.Matrix4();
+        dummy.position.set(
+          bx + Math.cos(rotY) * 0.012,
+          py,
+          bz - Math.sin(rotY) * 0.012
+        );
+        dummy.rotation.set(0, rotY, 0);
+        dummy.scale.set(w - 0.012, h * 0.72, d - 0.02);
+        dummy.updateMatrix();
+        pageMat4.copy(dummy.matrix);
+        pageMatrices.push(pageMat4);
+      }
+    }
+
+    // 3冊〜: 本の小口からちょこんと覗くカラフルな付箋タブ（最大6個まで）
+    if (count >= 3 && !isPaperBundle && i % 2 === 0 && i < 12) {
+      const tabParent = isAnimatedTop && topDropGroup ? topDropGroup : container;
+      const tabMat = new THREE.MeshStandardMaterial({
+        color: tabPalette[i % tabPalette.length],
+        roughness: 0.85,
+      });
+      const tab = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.008, 0.026), tabMat);
+      const sideSign = i % 4 === 0 ? 1 : -1;
+      const localOffX = sideSign * (w * 0.5 + 0.01);
+      const localOffZ = jitter(i, 7) * (d * 0.55);
+      tab.position.set(
+        bx + Math.cos(rotY) * localOffX + Math.sin(rotY) * localOffZ,
+        py + 0.003,
+        bz - Math.sin(rotY) * localOffX + Math.cos(rotY) * localOffZ
+      );
+      tab.rotation.y = rotY;
+      tabParent.add(tab);
+    }
+
+    // 12冊〜: 背表紙に金箔風の帯アクセント（達成感のあるプレミアム装丁）
+    if (count >= 12 && goldBandMat && !isPaperBundle && i % 4 === 0 && i < 20) {
+      const bandParent = isAnimatedTop && topDropGroup ? topDropGroup : container;
+      const band = new THREE.Mesh(new THREE.BoxGeometry(w * 0.14, h * 1.03, d * 1.03), goldBandMat);
+      band.position.set(bx, py, bz);
+      band.rotation.y = rotY;
+      bandParent.add(band);
     }
 
     pile.h += h + 0.002;
   }
 
-  coversMesh.instanceMatrix.needsUpdate = true;
-  if (coversMesh.instanceColor) coversMesh.instanceColor.needsUpdate = true;
-  coversMesh.computeBoundingSphere();
-  container.add(coversMesh);
+  if (coversMesh) {
+    coversMesh.instanceMatrix.needsUpdate = true;
+    if (coversMesh.instanceColor) coversMesh.instanceColor.needsUpdate = true;
+    coversMesh.computeBoundingSphere();
+    container.add(coversMesh);
+  }
 
   if (pageMatrices.length > 0) {
-    const pagesMat = new THREE.MeshStandardMaterial({
-      color: '#FFFEFC',
-      roughness: 0.92,
-    });
     const pagesMesh = new THREE.InstancedMesh(unitGeo, pagesMat, pageMatrices.length);
     pagesMesh.castShadow = false;
     pagesMesh.receiveShadow = false;
@@ -1026,27 +1142,130 @@ export function rebuildBookStack(
     container.add(pagesMesh);
   }
 
-  // 週間目標達成のご褒美：ゴールドのミニブックエンド＆栞
-  if (goalReached) {
-    const goldMat = new THREE.MeshStandardMaterial({
-      color: '#E5B043',
-      roughness: 0.3,
-      metalness: 0.65,
+  // 一番高い山を特定
+  let tallestPile = piles[0];
+  for (let p = 1; p < piles.length; p += 1) {
+    if (piles[p].h > tallestPile.h) tallestPile = piles[p];
+  }
+  const stackTopPos = new THREE.Vector3(tallestPile.x, tallestPile.h, tallestPile.z);
+
+  // 6冊〜（90分以上）: 最上段に小さな木製鉛筆＆メモ付箋を添える
+  if (count >= 6) {
+    const topperParent = topDropGroup ?? container;
+    const memoMat = new THREE.MeshStandardMaterial({
+      color: '#FEF08A',
+      roughness: 0.88,
     });
-    const bookendBase = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.14), goldMat);
+    const memo = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.006, 0.085), memoMat);
+    memo.position.set(tallestPile.x - 0.03, tallestPile.h + 0.004, tallestPile.z + 0.02);
+    memo.rotation.y = -0.22;
+    topperParent.add(memo);
+
+    const pencilGroup = new THREE.Group();
+    pencilGroup.position.set(tallestPile.x + 0.035, tallestPile.h + 0.011, tallestPile.z - 0.015);
+    pencilGroup.rotation.y = 0.58;
+
+    const shaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.007, 0.007, 0.16, 6),
+      new THREE.MeshStandardMaterial({ color: '#E09F3E', roughness: 0.72 })
+    );
+    shaft.rotation.z = Math.PI / 2;
+    pencilGroup.add(shaft);
+
+    const tip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.007, 0.024, 6),
+      new THREE.MeshStandardMaterial({ color: '#EAD3B3', roughness: 0.85 })
+    );
+    tip.rotation.z = -Math.PI / 2;
+    tip.position.x = 0.092;
+    pencilGroup.add(tip);
+
+    const eraser = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.0072, 0.0072, 0.018, 6),
+      new THREE.MeshStandardMaterial({ color: '#F48FB1', roughness: 0.82 })
+    );
+    eraser.rotation.z = Math.PI / 2;
+    eraser.position.x = -0.089;
+    pencilGroup.add(eraser);
+
+    topperParent.add(pencilGroup);
+  }
+
+  // 週間目標達成のご褒美：ゴールドのミニブックエンド＆栞＆きらめきパーティクル
+  let goalSparkles: THREE.Points | null = null;
+  let goalSparkleBaseY: Float32Array | null = null;
+
+  if (goalReached && goldBandMat) {
+    const bookendBase = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.014, 0.14), goldBandMat);
     bookendBase.position.set(piles[0].x + 0.19, tableTopSurfaceY + 0.007, piles[0].z);
     container.add(bookendBase);
 
-    const bookendWall = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.21, 0.12), goldMat);
+    const bookendWall = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.21, 0.12), goldBandMat);
     bookendWall.position.set(piles[0].x + 0.18, tableTopSurfaceY + 0.105, piles[0].z);
     bookendWall.castShadow = true;
     container.add(bookendWall);
 
-    const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.012, 0.11), goldMat);
+    const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.012, 0.11), goldBandMat);
     ribbon.position.set(piles[0].x - 0.03, piles[0].h + 0.006, piles[0].z + 0.07);
     ribbon.rotation.y = 0.28;
     container.add(ribbon);
+
+    const sparkleCount = 10;
+    const positions = new Float32Array(sparkleCount * 3);
+    const baseYs = new Float32Array(sparkleCount);
+    for (let s = 0; s < sparkleCount; s += 1) {
+      const ang = (s / sparkleCount) * Math.PI * 2 + 0.35;
+      const rad = 0.14 + (s % 3) * 0.09;
+      const baseY = tableTopSurfaceY + 0.08 + (s % 4) * 0.065;
+      positions[s * 3] = tallestPile.x + Math.cos(ang) * rad;
+      positions[s * 3 + 1] = baseY;
+      positions[s * 3 + 2] = tallestPile.z + Math.sin(ang) * rad;
+      baseYs[s] = baseY;
+    }
+    const sparkleGeo = new THREE.BufferGeometry();
+    sparkleGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const sparkleMat = new THREE.PointsMaterial({
+      color: '#FFE08A',
+      size: 0.095,
+      map: options?.softParticleTex,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    goalSparkles = new THREE.Points(sparkleGeo, sparkleMat);
+    goalSparkles.renderOrder = 25;
+    container.add(goalSparkles);
+    goalSparkleBaseY = baseYs;
   }
+
+  // ホバー／タップ用ヒットボックス（本の山全体をタイトに包む）
+  const maxStackH = Math.max(0.14, tallestPile.h - tableTopSurfaceY + 0.04);
+  const hbW = Math.max(0.32, maxX - minX + 0.08);
+  const hbD = Math.max(0.28, maxZ - minZ + 0.08);
+  const hitbox = new THREE.Mesh(
+    new THREE.BoxGeometry(hbW, maxStackH, hbD),
+    new THREE.MeshBasicMaterial({ visible: false })
+  );
+  hitbox.position.set(
+    (minX + maxX) / 2,
+    tableTopSurfaceY + maxStackH / 2,
+    (minZ + maxZ) / 2
+  );
+  hitbox.userData = {
+    bookStackStudentId: options?.studentId || '',
+    bookStackCount: count,
+  };
+  container.add(hitbox);
+
+  return {
+    topDropGroup,
+    topDropTargetY: 0,
+    goalSparkles,
+    goalSparkleBaseY,
+    hitbox,
+    stackTopPos,
+  };
 }
 
 /**

@@ -1566,9 +1566,13 @@ function StudyRoomSection({
         (CAMERA_PRESETS[activePresetIdx]?.id === 'personal' ||
           CAMERA_PRESETS[activePresetIdx]?.id === 'myroom' ||
           Boolean(focusedPersonalRoomId)) && (
-          <div className="pointer-events-none absolute inset-x-0 top-28 sm:top-[68px] z-20 flex justify-center px-3">
+          <div
+            className={`pointer-events-none absolute inset-x-0 top-28 sm:top-[68px] z-20 flex justify-center px-3 transition-all duration-300 ${
+              inspectedMember ? 'md:pr-[396px]' : ''
+            }`}
+          >
             <div
-              className={`pointer-events-auto inline-flex items-center gap-1 overflow-x-auto max-w-full rounded-2xl px-2 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}
+              className={`pointer-events-auto inline-flex items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-w-full rounded-2xl px-2 py-1.5 sm:backdrop-blur-md ${surfaceClass}`}
             >
               <button
                 type="button"

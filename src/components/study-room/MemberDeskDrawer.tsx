@@ -160,7 +160,7 @@ export default function MemberDeskDrawer({
   return (
     <aside
       aria-label={`${member.displayName}の持ち物パネル`}
-      className={`fixed z-30 backdrop-blur-xl flex flex-col overflow-hidden transition-all
+      className={`absolute z-30 backdrop-blur-xl flex flex-col overflow-hidden transition-all
         inset-x-0 bottom-0 rounded-t-3xl
         ${mobileTall ? 'max-h-[70dvh]' : 'max-h-[46dvh]'}
         md:inset-x-auto md:top-16 md:right-4 md:bottom-4 md:w-[356px] md:max-h-none md:rounded-3xl ${panelClass}`}

@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
 export const APP_RELEASE_DATE = '2027-01-02';
 
 export interface ReleaseEntry {
@@ -15,10 +15,32 @@ export interface ReleaseEntry {
 
 export const RELEASE_NOTES: ReadonlyArray<ReleaseEntry> = [
   {
+    version: '1.2.1',
+    date: '2027-01-02',
+    title: '2F個人ルームの開放レイアウト化・積み上がる本の演出強化＆PCドロワー修正',
+    badge: 'latest',
+    summary:
+      'PC画面で持ち物／模様替えパネルがヘッダーに重なる不具合を修正し、2F個人ルーム間の仕切り壁を撤去して見通しを良くしました。1F大机に積み上がる本にも段階ディテールやタップ演出を追加しています。',
+    changes: [
+      {
+        category: 'fix',
+        text: 'PC画面で「持ち物を見る」「模様替え」ドロワーが上部ヘッダーに重なって閉じられない不具合を修正し、上部メンバー切替ピルの余白とスクロールバー表示も調整しました',
+      },
+      {
+        category: 'improved',
+        text: '2F個人ルーム間の仕切り壁と壁掛けシェルフを撤去し、隣のデスクやアイテムも見渡しやすい開放的なレイアウトにしました',
+      },
+      {
+        category: 'new',
+        text: '1F大机の積み上がる本に、冊数に応じた付箋・鉛筆・金箔帯・目標達成きらめきパーティクル、新刊ドロップ＆バウンス演出、タップ時の揺れ・冊数表示を追加しました',
+      },
+    ],
+  },
+  {
     version: '1.2.0',
     date: '2027-01-02',
     title: '自習室でメンバーの配置・所持アイテムを閲覧可能に',
-    badge: 'latest',
+    badge: 'update',
     summary:
       '同じグループのメンバーが2F個人ルームに配置しているアイテムや所持済みアイテムを閲覧できるようになり、3D上のアイテムタップからも詳細を確認できるようになりました。',
     changes: [

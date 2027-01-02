@@ -6,6 +6,7 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { Coffee } from 'lucide-react';
 import StudentAvatar from '../StudentAvatar';
 import { formatTimerClock } from '../../hooks/useLiveTimer';
+import { formatDuration } from '../../lib/format-duration';
 import { serializeAvatarConfig } from '../../lib/avatar-config';
 import type { ExternalModelSpec } from '../../lib/study-desk';
 import {
@@ -42,6 +43,7 @@ import {
   createSoftBoxGeometry,
   rebuildBookStack,
   STANDING_HIP_Y,
+  type BookStackVisualRuntime,
   type VoxelAvatarRig,
 } from './geometryBuilders';
 import {
@@ -169,6 +171,12 @@ interface DeskRuntime {
   seedIndex: number;
   seat: CommunalSeatPosition;
   bookStackGroup: THREE.Group;
+  bookStackRuntime: BookStackVisualRuntime;
+  bookDropProgress: number;
+  bookWobbleTimer: number;
+  bookBurstGroup: THREE.Group;
+  bookBurstTimer: number;
+  bookBurstVelocities: THREE.Vector3[];
   chairGroup: THREE.Group;
   avatarGroup: THREE.Group;
   rig: VoxelAvatarRig;
@@ -614,7 +622,7 @@ export default function StudyRoom3D({
   const hoverPrimaryRef = useRef<HTMLSpanElement | null>(null);
   const hoverSubRef = useRef<HTMLSpanElement | null>(null);
   const [tappedItem, setTappedItem] = useState<{
-    id: string;
+    id?: string;
     name: string;
     sub: string;
     ownerName?: string;
@@ -631,7 +639,7 @@ export default function StudyRoom3D({
   };
 
   const showTappedItem = (
-    id: string,
+    id: string | undefined,
     name: string,
     sub: string,
     ownerName?: string,
@@ -2899,14 +2907,39 @@ export default function StudyRoom3D({
       const bookStackGroup = new THREE.Group();
       seatGroup.add(bookStackGroup);
       const initBookCount = computeBookStackCount(member.studyMinutes);
-      rebuildBookStack(
+      const bookStackRuntime = rebuildBookStack(
         bookStackGroup,
         initBookCount,
         member.isMe,
         member.goalReached,
         initPreset.isDarkSurface,
-        tabletopSurfaceY
+        tabletopSurfaceY,
+        {
+          studentId: member.studentId,
+          softParticleTex,
+        }
       );
+
+      // 新刊追加／タップ時の軽量スパークルバースト粒子
+      const bookBurstGroup = new THREE.Group();
+      bookBurstGroup.visible = false;
+      const burstColors = ['#FDE047', '#FFE08A', '#86EFAC', '#93C5FD', '#F9A8D4', '#FFFFFF'];
+      const bookBurstVelocities: THREE.Vector3[] = [];
+      for (let b = 0; b < 8; b += 1) {
+        const spMat = new THREE.SpriteMaterial({
+          map: softParticleTex,
+          color: burstColors[b % burstColors.length],
+          transparent: true,
+          opacity: 0,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        });
+        const sp = new THREE.Sprite(spMat);
+        sp.scale.set(0.085, 0.085, 1);
+        bookBurstGroup.add(sp);
+        bookBurstVelocities.push(new THREE.Vector3());
+      }
+      seatGroup.add(bookBurstGroup);
 
       // 北欧チェア（木製座面＋ファブリッククッション＋傾斜背もたれ＋テーパー脚）
       const chairGroup = new THREE.Group();
@@ -2989,6 +3022,12 @@ export default function StudyRoom3D({
         seedIndex: idx,
         seat,
         bookStackGroup,
+        bookStackRuntime,
+        bookDropProgress: 1,
+        bookWobbleTimer: 0,
+        bookBurstGroup,
+        bookBurstTimer: 0,
+        bookBurstVelocities,
         chairGroup,
         avatarGroup: rig.group,
         rig,
@@ -3886,6 +3925,47 @@ export default function StudyRoom3D({
       return all;
     };
 
+    const getAllBookStackHitboxes = (): THREE.Mesh[] => {
+      const all: THREE.Mesh[] = [];
+      for (let i = 0; i < desks.length; i += 1) {
+        const hb = desks[i].bookStackRuntime.hitbox;
+        if (hb) all.push(hb);
+      }
+      return all;
+    };
+
+    const triggerBookBurst = (d: DeskRuntime) => {
+      if (prefersReducedMotion) return;
+      d.bookBurstGroup.visible = true;
+      d.bookBurstTimer = 0.65;
+      const origin = d.bookStackRuntime.stackTopPos;
+      for (let i = 0; i < d.bookBurstGroup.children.length; i += 1) {
+        const sp = d.bookBurstGroup.children[i] as THREE.Sprite;
+        const ang = (i / d.bookBurstGroup.children.length) * Math.PI * 2 + (d.seedIndex % 3) * 0.4;
+        const speed = 0.32 + (i % 3) * 0.14;
+        sp.position.set(origin.x, origin.y + 0.03, origin.z);
+        (sp.material as THREE.SpriteMaterial).opacity = 0.95;
+        d.bookBurstVelocities[i].set(
+          Math.cos(ang) * speed,
+          0.52 + (i % 2) * 0.24,
+          Math.sin(ang) * speed
+        );
+      }
+    };
+
+    const pickBookStackHit = (): { studentId: string; count: number } | null => {
+      const boxes = getAllBookStackHitboxes();
+      if (boxes.length === 0) return null;
+      const hits = raycaster.intersectObjects(boxes, false);
+      if (hits.length === 0) return null;
+      const ud = hits[0].object.userData as {
+        bookStackStudentId?: string;
+        bookStackCount?: number;
+      };
+      if (!ud.bookStackStudentId || !ud.bookStackCount) return null;
+      return { studentId: ud.bookStackStudentId, count: ud.bookStackCount };
+    };
+
     const formatItemTooltipSub = (data: PersonalRoomItemHitboxData): string => {
       const slotMeta = getDeskSlotMeta(data.deskItemSlot);
       const catLabel = getCategoryLabel(data.deskItemCategory);
@@ -3951,6 +4031,23 @@ export default function StudyRoom3D({
               rect
             );
             return;
+          }
+
+          const bookHit = pickBookStackHit();
+          if (bookHit) {
+            const bm = membersRef.current.find((x) => x.studentId === bookHit.studentId);
+            if (bm) {
+              hoveredSpot = null;
+              canvas.style.cursor = 'pointer';
+              setHoverTooltip(
+                `${bm.displayName}の積み上げ本`,
+                `${bookHit.count}冊 · ${formatDuration(bm.studyMinutes)}`,
+                e.clientX,
+                e.clientY,
+                rect
+              );
+              return;
+            }
           }
 
           const hits = raycaster.intersectObjects(hitboxes, false);
@@ -4075,6 +4172,25 @@ export default function StudyRoom3D({
               formatItemTooltipSub(tapped),
               tapped.deskOwnerName,
               getDeskSlotMeta(tapped.deskItemSlot).shortLabel
+            );
+            lastTapMs = 0;
+            return;
+          }
+        }
+
+        const tappedBook = pickBookStackHit();
+        if (tappedBook) {
+          const targetDesk = desks.find((dr) => dr.studentId === tappedBook.studentId);
+          const bm = membersRef.current.find((x) => x.studentId === tappedBook.studentId);
+          if (targetDesk && bm) {
+            if (!prefersReducedMotion) {
+              targetDesk.bookWobbleTimer = 0.65;
+              triggerBookBurst(targetDesk);
+            }
+            showTappedItem(
+              undefined,
+              `${bm.displayName}の積み上げ本`,
+              `${tappedBook.count}冊 · ${formatDuration(bm.studyMinutes)}`
             );
             lastTapMs = 0;
             return;
@@ -5038,18 +5154,100 @@ export default function StudyRoom3D({
           nextGoal !== d.lastGoalReached ||
           preset.isDarkSurface !== d.lastIsDark
         ) {
+          const addedBooks =
+            nextBookCount > d.lastBookCount ? Math.min(3, nextBookCount - d.lastBookCount) : 0;
           d.lastBookCount = nextBookCount;
           d.lastGoalReached = nextGoal;
           d.lastIsDark = preset.isDarkSurface;
-          rebuildBookStack(
+          d.bookStackRuntime = rebuildBookStack(
             d.bookStackGroup,
             nextBookCount,
             d.isMe,
             nextGoal,
             preset.isDarkSurface,
-            tabletopSurfaceY
+            tabletopSurfaceY,
+            {
+              animateTopCount: !prefersReducedMotion ? addedBooks : 0,
+              studentId: d.studentId,
+              softParticleTex,
+            }
           );
+          if (!prefersReducedMotion && addedBooks > 0 && d.bookStackRuntime.topDropGroup) {
+            d.bookDropProgress = 0;
+            triggerBookBurst(d);
+          } else {
+            d.bookDropProgress = 1;
+          }
           shadowDirty = true;
+        }
+
+        // 新刊ドロップ＆バウンス演出
+        if (d.bookDropProgress < 1 && d.bookStackRuntime.topDropGroup) {
+          d.bookDropProgress = Math.min(1, d.bookDropProgress + dt / 0.55);
+          const p = d.bookDropProgress;
+          const tg = d.bookStackRuntime.topDropGroup;
+          if (p < 0.68) {
+            const fallT = p / 0.68;
+            const easedFall = 1 - Math.pow(1 - fallT, 3);
+            tg.position.y = (1 - easedFall) * 0.42;
+            tg.scale.set(1, 1, 1);
+          } else {
+            const bounceT = (p - 0.68) / 0.32;
+            const squash = Math.sin(bounceT * Math.PI) * 0.14;
+            tg.position.y = 0;
+            tg.scale.set(1 + squash * 0.6, 1 - squash, 1 + squash * 0.6);
+          }
+          if (d.bookDropProgress >= 1) {
+            tg.position.y = 0;
+            tg.scale.set(1, 1, 1);
+          }
+        }
+
+        // タップ時のぽよん揺れ演出
+        if (d.bookWobbleTimer > 0) {
+          d.bookWobbleTimer = Math.max(0, d.bookWobbleTimer - dt);
+          const decay = d.bookWobbleTimer / 0.65;
+          const wave = Math.sin((1 - decay) * Math.PI * 3.5) * 0.08 * decay;
+          d.bookStackGroup.scale.set(1 - wave * 0.5, 1 + wave, 1 - wave * 0.5);
+          if (d.bookWobbleTimer <= 0) {
+            d.bookStackGroup.scale.set(1, 1, 1);
+          }
+        }
+
+        // スパークルバースト更新
+        if (d.bookBurstTimer > 0) {
+          d.bookBurstTimer = Math.max(0, d.bookBurstTimer - dt);
+          const ratio = d.bookBurstTimer / 0.65;
+          for (let bi = 0; bi < d.bookBurstGroup.children.length; bi += 1) {
+            const sp = d.bookBurstGroup.children[bi] as THREE.Sprite;
+            const vel = d.bookBurstVelocities[bi];
+            sp.position.x += vel.x * dt;
+            sp.position.y += vel.y * dt;
+            sp.position.z += vel.z * dt;
+            vel.y -= 1.25 * dt;
+            (sp.material as THREE.SpriteMaterial).opacity = Math.max(0, ratio * 0.95);
+          }
+          if (d.bookBurstTimer <= 0) {
+            d.bookBurstGroup.visible = false;
+          }
+        }
+
+        // 週間目標達成時のゴールドきらめきパーティクル
+        if (
+          !prefersReducedMotion &&
+          d.bookStackRuntime.goalSparkles &&
+          d.bookStackRuntime.goalSparkleBaseY
+        ) {
+          const pts = d.bookStackRuntime.goalSparkles;
+          const posAttr = pts.geometry.getAttribute('position') as THREE.BufferAttribute;
+          const baseYs = d.bookStackRuntime.goalSparkleBaseY;
+          for (let si = 0; si < baseYs.length; si += 1) {
+            const rise = ((tSec * 0.16 + si * 0.11 + d.seedIndex * 0.17) % 0.34);
+            posAttr.setY(si, baseYs[si] + rise);
+          }
+          posAttr.needsUpdate = true;
+          const mat = pts.material as THREE.PointsMaterial;
+          mat.opacity = 0.42 + 0.34 * (0.5 + 0.5 * Math.sin(tSec * 2.4 + d.seedIndex));
         }
 
         d.accentStripMat.opacity = isRunning && m?.studySpot !== 'personal' ? 0.94 : isPaused ? 0.38 : 0.28;
@@ -5914,10 +6112,14 @@ export default function StudyRoom3D({
       rafId = 0;
       if (!isVisible || !isIntersecting || pausedRef.current || contextLost) return;
       if (isLite) {
+        const anyBookAnimating = desks.some(
+          (dr) => dr.bookDropProgress < 1 || dr.bookWobbleTimer > 0 || dr.bookBurstTimer > 0
+        );
         const isInteracting =
           activePointers.size > 0 ||
           pressedKeys.size > 0 ||
           enterAnimRef.current.active ||
+          anyBookAnimating ||
           Math.abs(targetAzimuth - azimuth) > 0.003 ||
           Math.abs(targetElevation - elevation) > 0.003 ||
           Math.abs(targetZoom - currentZoom) > 0.003 ||
@@ -6100,12 +6302,13 @@ export default function StudyRoom3D({
                   {tappedItem.sub}
                 </p>
               </div>
-              {onInspectItem && (
+              {tappedItem.id && onInspectItem && (
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     const target = tappedItem;
+                    if (!target.id) return;
                     clearTappedItem();
                     onInspectItem(target.id, {
                       ownerName: target.ownerName,

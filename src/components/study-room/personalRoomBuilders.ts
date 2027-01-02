@@ -1445,25 +1445,23 @@ export function buildPersonalRoomsAnnex(params: {
   const divEndZ = cubicleFrontZ;
   const divLen = divEndZ - divStartZ;
 
-  // 仕切り壁（Room 1〜4 をすっきり区切るクリーム壁＋バーチ笠木）
-  for (let dIdx = 0; dIdx <= rowCount; dIdx += 1) {
-    const dx = ALCOVE_MAX_X + dIdx * CUBICLE_W;
-    const divMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.08, dividerH, divLen),
-      dividerMat
-    );
-    divMesh.position.set(dx, FLOOR_2_Y + dividerH / 2, (divStartZ + divEndZ) / 2);
-    divMesh.castShadow = true;
-    divMesh.receiveShadow = true;
-    annexGroup.add(divMesh);
+  // 東端の外壁のみ配置（Room 1〜4 間の仕切り壁は撤去して開放的な2Fフロアに）
+  const eastEndX = ALCOVE_MAX_X + rowCount * CUBICLE_W;
+  const eastWallMesh = new THREE.Mesh(
+    new THREE.BoxGeometry(0.08, dividerH, divLen),
+    dividerMat
+  );
+  eastWallMesh.position.set(eastEndX, FLOOR_2_Y + dividerH / 2, (divStartZ + divEndZ) / 2);
+  eastWallMesh.castShadow = true;
+  eastWallMesh.receiveShadow = true;
+  annexGroup.add(eastWallMesh);
 
-    const divCap = new THREE.Mesh(
-      new THREE.BoxGeometry(0.10, 0.042, divLen),
-      birchMat
-    );
-    divCap.position.set(dx, FLOOR_2_Y + dividerH + 0.021, (divStartZ + divEndZ) / 2);
-    annexGroup.add(divCap);
-  }
+  const eastWallCap = new THREE.Mesh(
+    new THREE.BoxGeometry(0.10, 0.042, divLen),
+    birchMat
+  );
+  eastWallCap.position.set(eastEndX, FLOOR_2_Y + dividerH + 0.021, (divStartZ + divEndZ) / 2);
+  annexGroup.add(eastWallCap);
 
   // Room 1 左壁のミニ木製本棚（-Z向きデスクと干渉しない西側壁際）
   const alcoveShelf = new THREE.Group();
@@ -1613,24 +1611,6 @@ export function buildPersonalRoomsAnnex(params: {
     stickyNoteGroup.add(stickyMesh);
     stickyNoteGroup.visible = Boolean(member.studyNote?.trim());
     roomGroup.add(stickyNoteGroup);
-
-    // 左仕切り壁に掛けたミニ壁掛けシェルフ（Room 2〜4）
-    if (!isAlcove) {
-      const miniShelf = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.68), birchMat);
-      miniShelf.position.set(-CUBICLE_W / 2 + 0.15, 1.24, -0.45);
-      roomGroup.add(miniShelf);
-      for (let mb = 0; mb < 3; mb += 1) {
-        const mbk = new THREE.Mesh(
-          new THREE.BoxGeometry(0.11, 0.16, 0.075),
-          new THREE.MeshStandardMaterial({
-            color: mb === 0 ? '#627586' : mb === 1 ? '#8FA893' : '#C98A63',
-            roughness: 0.82,
-          })
-        );
-        mbk.position.set(-CUBICLE_W / 2 + 0.15, 1.338, -0.60 + mb * 0.11);
-        roomGroup.add(mbk);
-      }
-    }
 
     // 専用バーチ勉強デスク
     const deskZ = -0.82;
