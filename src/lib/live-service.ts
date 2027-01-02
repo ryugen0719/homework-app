@@ -1,6 +1,7 @@
-import type { Firestore } from 'firebase-admin/firestore';
+import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import {
   computeLiveTimerState,
+  computeStudyQuestPresenceState,
   DEFAULT_STUDENT_COLORS,
   DEFAULT_STUDENT_ICONS,
   type GroupLiveEntry,
@@ -18,6 +19,7 @@ import {
   sanitizeLiveSourceApp,
   sanitizeStudyNote,
   sanitizeStudyRoomEvents,
+  type StudyQuestPresenceDoc,
   type StudyRoomEvent,
   upsertGroupLiveEntry,
 } from './homework-server';
@@ -67,13 +69,15 @@ export function resolveSyncStateEventType(
 export function buildLivePayloadFromEntries(
   entries: Record<string, GroupLiveEntry>,
   myStudentId: string,
-  nowMs: number
+  nowMs: number,
+  studyQuestPresence?: Record<string, StudyQuestPresenceDoc>
 ): {
   myTimer: ReturnType<typeof computeLiveTimerState> | null;
   liveMembers: LiveMemberPayload[];
 } {
   let myTimer: ReturnType<typeof computeLiveTimerState> | null = null;
   const liveMembers: LiveMemberPayload[] = [];
+  const emittedStudentIds = new Set<string>();
 
   for (const [sid, entry] of Object.entries(entries)) {
     if (!entry || !entry.timer) continue;
@@ -92,6 +96,7 @@ export function buildLivePayloadFromEntries(
       }
     }
 
+    emittedStudentIds.add(sid);
     liveMembers.push({
       studentId: sid,
       displayName: entry.displayName || '生徒',
@@ -115,12 +120,152 @@ export function buildLivePayloadFromEntries(
     });
   }
 
+  // Emit non-stale one-way Study Quest presence ONLY when studynote timer is absent.
+  // Never populate myTimer from Study Quest presence.
+  if (studyQuestPresence && typeof studyQuestPresence === 'object') {
+    for (const [sid, doc] of Object.entries(studyQuestPresence)) {
+      if (!doc || emittedStudentIds.has(sid) || entries[sid]?.timer) continue;
+      const isMe = sid === myStudentId;
+      if (!isMe && (doc.rankingOptOut || doc.suspended)) continue;
+      const presenceState = computeStudyQuestPresenceState(doc, nowMs);
+      if (!presenceState) continue;
+
+      emittedStudentIds.add(sid);
+      liveMembers.push({
+        studentId: sid,
+        displayName: doc.displayName || '生徒',
+        color: doc.color || DEFAULT_STUDENT_COLORS[0],
+        icon: doc.icon || DEFAULT_STUDENT_ICONS[0],
+        avatarUrl: doc.avatarUrl || '',
+        isMe,
+        status: presenceState.status,
+        elapsedSec: presenceState.elapsedSec,
+        accumulatedSec: presenceState.accumulatedSec,
+        startedAt: presenceState.startedAt,
+        resumedAt: presenceState.resumedAt,
+        isStale: presenceState.isStale,
+        isCapped: presenceState.isCapped,
+        studyNote: presenceState.studyNote,
+        studySpot: presenceState.studySpot,
+        sourceApp: presenceState.sourceApp,
+      });
+    }
+  }
+
   liveMembers.sort((a, b) => {
     if (a.status !== b.status) return a.status === 'running' ? -1 : 1;
     return b.elapsedSec - a.elapsedSec;
   });
 
   return { myTimer, liveMembers };
+}
+
+export async function setStudyQuestPresence(
+  db: Firestore,
+  params: {
+    studentId: string;
+    groupId?: string;
+    teacherId?: string;
+    displayName: string;
+    color: string;
+    icon: string;
+    avatarUrl: string;
+    rankingOptOut: boolean;
+    active: boolean;
+    accumulatedSec?: number;
+    startedAt?: string | null;
+    resumedAt?: string | null;
+    subject?: string;
+  }
+): Promise<string> {
+  const nowIso = new Date().toISOString();
+  const groupId = params.groupId || (await resolveUserGroupId(db, params.studentId));
+  if (!groupId) return nowIso;
+
+  const stateRef = db.collection('groups').doc(groupId).collection('state').doc('live');
+  const studentId = params.studentId;
+
+  if (!params.active) {
+    const snap = await stateRef.get();
+    if (snap.exists) {
+      await stateRef.update({
+        updatedAt: nowIso,
+        [`studyQuestPresence.${studentId}`]: FieldValue.delete(),
+      });
+      invalidateRankingCache();
+    }
+    return nowIso;
+  }
+
+  const clampedAccumulated = Math.max(
+    0,
+    Math.min(12 * 60 * 60, Math.floor(Number(params.accumulatedSec) || 0))
+  );
+  const resumedAt = sanitizeIsoTimestamp(params.resumedAt) || nowIso;
+  const startedAt = sanitizeIsoTimestamp(params.startedAt) || resumedAt;
+  const subject =
+    typeof params.subject === 'string'
+      ? Array.from(params.subject.replace(/[\u0000-\u001F\u007F]/g, '').trim())
+          .slice(0, 40)
+          .join('')
+      : '';
+
+  const presenceDoc: StudyQuestPresenceDoc = {
+    studentId,
+    displayName: params.displayName || '生徒',
+    color: params.color || DEFAULT_STUDENT_COLORS[0],
+    icon: params.icon || DEFAULT_STUDENT_ICONS[0],
+    avatarUrl: params.avatarUrl || '',
+    rankingOptOut: Boolean(params.rankingOptOut),
+    suspended: false,
+    accumulatedSec: clampedAccumulated,
+    startedAt,
+    resumedAt,
+    subject,
+    updatedAt: nowIso,
+  };
+
+  const snap = await stateRef.get();
+  if (!snap.exists) {
+    await stateRef.set(
+      {
+        version: 1,
+        updatedAt: nowIso,
+        entries: {},
+        recentEvents: [],
+        studyQuestPresence: {
+          [studentId]: presenceDoc,
+        },
+      } satisfies GroupLiveStateDoc,
+      { merge: true }
+    );
+  } else {
+    await stateRef.update({
+      updatedAt: nowIso,
+      [`studyQuestPresence.${studentId}`]: presenceDoc,
+    });
+  }
+
+  invalidateRankingCache();
+  return nowIso;
+}
+
+export async function clearStudyQuestPresence(
+  db: Firestore,
+  studentId: string
+): Promise<void> {
+  const trimmedId = studentId.trim();
+  if (!trimmedId) return;
+  const groupId = await resolveUserGroupId(db, trimmedId);
+  if (!groupId) return;
+  const stateRef = db.collection('groups').doc(groupId).collection('state').doc('live');
+  const snap = await stateRef.get();
+  if (!snap.exists) return;
+  await stateRef.update({
+    updatedAt: new Date().toISOString(),
+    [`studyQuestPresence.${trimmedId}`]: FieldValue.delete(),
+  });
+  invalidateRankingCache();
 }
 
 /**
@@ -148,7 +293,16 @@ export async function getLiveStateForStudent(
     if (stateSnap.exists) {
       const data = (stateSnap.data() as Partial<GroupLiveStateDoc>) || {};
       const entries = data.entries && typeof data.entries === 'object' ? data.entries : {};
-      const { myTimer, liveMembers } = buildLivePayloadFromEntries(entries, studentId, nowMs);
+      const studyQuestPresence =
+        data.studyQuestPresence && typeof data.studyQuestPresence === 'object'
+          ? data.studyQuestPresence
+          : undefined;
+      const { myTimer, liveMembers } = buildLivePayloadFromEntries(
+        entries,
+        studentId,
+        nowMs,
+        studyQuestPresence
+      );
       const optedOutIds = new Set(
         Object.entries(entries)
           .filter(([, entry]) => entry?.rankingOptOut || entry?.suspended)

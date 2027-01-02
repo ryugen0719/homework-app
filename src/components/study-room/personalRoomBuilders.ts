@@ -103,6 +103,7 @@ export interface PersonalRoomRuntime {
   popInEntries: Array<{ object: THREE.Object3D; progress: number }>;
   lastSlotItems: Partial<Record<DeskSlotId, string>>;
   lastSig: string;
+  lastStatusPlaqueSig: string;
   tabletopSurfaceY: number;
 }
 
@@ -366,6 +367,15 @@ function resolveStatusDisplay(
   member: StudyRoomMember | undefined,
   roomStatus: DeskRoomStatus | null | undefined
 ): { label: string; icon: StatusVectorIcon | null; bgColor: string; textColor: string } {
+  if (member?.status === 'running' && member.sourceApp === 'studyquest') {
+    const mins = Math.max(0, Math.floor((member.liveElapsedSec || 0) / 60));
+    return {
+      label: mins > 0 ? `StudyQuestで勉強中 ${mins}分` : 'StudyQuestで勉強中',
+      icon: 'sparkle',
+      bgColor: '#0F6F65',
+      textColor: '#ECFDF5',
+    };
+  }
   if (member?.status === 'running' && member.studySpot === 'personal') {
     return {
       label: '2F個室で勉強中',
@@ -464,21 +474,25 @@ function drawStatusPlaque(
   ctx.stroke();
 
   ctx.fillStyle = st.textColor;
-  ctx.font = 'bold 40px system-ui, -apple-system, sans-serif';
+  const shortLabel = st.label;
+  const fontSize = shortLabel.length <= 10 ? 40 : shortLabel.length <= 14 ? 30 : 25;
+  ctx.font = `bold ${fontSize}px system-ui, -apple-system, sans-serif`;
   ctx.textBaseline = 'middle';
-  const shortLabel = st.label.slice(0, 10);
+  const maxContentW = w - 64;
   if (st.icon) {
-    const iconSize = 32;
-    const gap = 14;
-    const textW = ctx.measureText(shortLabel).width;
+    const iconSize = fontSize >= 36 ? 32 : 26;
+    const gap = fontSize >= 36 ? 14 : 10;
+    const maxTextW = Math.max(80, maxContentW - iconSize - gap);
+    const measuredW = ctx.measureText(shortLabel).width;
+    const textW = Math.min(measuredW, maxTextW);
     const totalW = iconSize + gap + textW;
     const startX = (w - totalW) / 2;
     drawStatusVectorIcon(ctx, st.icon, startX + iconSize / 2, h / 2 + 1, iconSize, st.textColor);
     ctx.textAlign = 'left';
-    ctx.fillText(shortLabel, startX + iconSize + gap, h / 2 + 2);
+    ctx.fillText(shortLabel, startX + iconSize + gap, h / 2 + 2, maxTextW);
   } else {
     ctx.textAlign = 'center';
-    ctx.fillText(shortLabel, w / 2, h / 2 + 2);
+    ctx.fillText(shortLabel, w / 2, h / 2 + 2, maxContentW);
   }
 }
 
@@ -1938,6 +1952,7 @@ export function buildPersonalRoomsAnnex(params: {
       popInEntries: [],
       lastSlotItems: {},
       lastSig: '',
+      lastStatusPlaqueSig: '',
       tabletopSurfaceY,
     };
 
@@ -2127,12 +2142,26 @@ export function rebuildPersonalRoomCustomization(
   const cfg = member?.deskConfig;
   const level: DeskLevel = cfg?.level ?? 1;
   const eq = cfg?.equipped || {};
-  const liveStatusSig = `${member?.status || 'idle'}:${member?.studySpot || 'communal'}:${member?.studyNote || ''}`;
+  const liveStatusSig = `${member?.status || 'idle'}:${member?.studySpot || 'communal'}:${member?.sourceApp || ''}:${member?.studyNote || ''}`;
   const sig = `${serializeDeskPublicConfig(cfg)}:${liveStatusSig}:${isDark ? 1 : 0}:${member?.displayName || room.displayName}`;
+  const statusMinutes =
+    member?.status === 'running' && member.sourceApp === 'studyquest'
+      ? Math.max(0, Math.floor((member.liveElapsedSec || 0) / 60))
+      : -1;
+  const statusPlaqueSig = `${member?.status || 'idle'}:${member?.studySpot || 'communal'}:${member?.sourceApp || ''}:${statusMinutes}:${cfg?.roomStatus?.preset || ''}:${cfg?.roomStatus?.text || ''}`;
   const hadPrevSig = room.lastSig !== '';
   const prevSlotItems = room.lastSlotItems;
-  if (sig === room.lastSig) return;
+  if (sig === room.lastSig) {
+    // Only redraw the lightweight 2D canvas plaque when minute ticks change (do NOT rebuild 3D desk meshes!)
+    if (statusPlaqueSig !== room.lastStatusPlaqueSig) {
+      room.lastStatusPlaqueSig = statusPlaqueSig;
+      drawStatusPlaque(room.statusCanvas, member, cfg?.roomStatus);
+      room.statusTex.needsUpdate = true;
+    }
+    return;
+  }
   room.lastSig = sig;
+  room.lastStatusPlaqueSig = statusPlaqueSig;
 
   while (room.deskCustomGroup.children.length > 0) {
     const ch = room.deskCustomGroup.children[0];

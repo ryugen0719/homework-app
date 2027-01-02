@@ -94,6 +94,7 @@ interface RankingMemberLiveTimer {
   isCapped: boolean;
   studyNote?: string;
   studySpot?: StudySpot;
+  sourceApp?: 'homework' | 'studyquest';
 }
 
 interface RankingMember {
@@ -178,6 +179,7 @@ interface RankingViewProps {
   refreshKey?: number;
   liveSignature?: string;
   liveLoaded?: boolean;
+  liveMembers?: LiveMemberComputed[];
   myAvatarConfig?: VoxelAvatarConfig;
   onAvatarUpdated?: (nextConfig?: VoxelAvatarConfig, message?: string) => void;
   onOpenGroupManage?: () => void;
@@ -408,6 +410,7 @@ function RankingView({
   refreshKey = 0,
   liveSignature = '',
   liveLoaded = false,
+  liveMembers,
   myAvatarConfig,
   onAvatarUpdated,
   onOpenGroupManage,
@@ -806,6 +809,7 @@ function RankingView({
 
   const hasAnyRunningInSnapshot = useMemo(() => {
     if (myTimer?.status === 'running') return true;
+    if (liveMembers?.some((m) => m.status === 'running')) return true;
     if (isLiveEligible && currentData?.members.some((m) => m.liveTimer?.status === 'running')) {
       return true;
     }
@@ -813,7 +817,7 @@ function RankingView({
       return true;
     }
     return false;
-  }, [myTimer, isLiveEligible, currentData, weeklySourceData]);
+  }, [myTimer, liveMembers, isLiveEligible, currentData, weeklySourceData]);
 
   useEffect(() => {
     if (!hasAnyRunningInSnapshot) return;
@@ -868,9 +872,36 @@ function RankingView({
           isCapped: m.liveTimer.isCapped,
           studyNote: m.liveTimer.studyNote || '',
           studySpot: m.liveTimer.studySpot,
+          sourceApp: m.liveTimer.sourceApp,
           liveElapsedSec,
           liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
         });
+      }
+      // Merge fresher liveMembers prop entries for one-way Study Quest presence
+      if (liveMembers) {
+        const activeSqIds = new Set<string>();
+        for (const lm of liveMembers) {
+          if (lm.sourceApp !== 'studyquest') continue;
+          activeSqIds.add(lm.studentId);
+          const existing = map.get(lm.studentId);
+          if (existing && existing.sourceApp !== 'studyquest') continue;
+          const liveElapsedSec =
+            lm.status === 'running' && estimatedServerNowMs > 0
+              ? computeInterpolatedSec(lm, estimatedServerNowMs)
+              : lm.elapsedSec;
+          map.set(lm.studentId, {
+            ...lm,
+            liveElapsedSec,
+            liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
+          });
+        }
+        if (liveLoaded) {
+          for (const [id, entry] of Array.from(map.entries())) {
+            if (entry.sourceApp === 'studyquest' && !activeSqIds.has(id)) {
+              map.delete(id);
+            }
+          }
+        }
       }
       const meMember = source.members.find(
         (m) => m.isMe || (currentStudentId && m.studentId === currentStudentId)
@@ -897,16 +928,36 @@ function RankingView({
             isCapped: myTimer.isCapped,
             studyNote: myTimer.studyNote || '',
             studySpot: myTimer.studySpot,
+            sourceApp: myTimer.sourceApp,
             liveElapsedSec,
             liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
           });
         } else if (liveLoaded) {
-          map.delete(meMember.studentId);
+          const meSqFromProp = liveMembers?.find(
+            (lm) =>
+              (lm.isMe || lm.studentId === meMember.studentId) && lm.sourceApp === 'studyquest'
+          );
+          if (meSqFromProp) {
+            const liveElapsedSec =
+              meSqFromProp.status === 'running' && estimatedServerNowMs > 0
+                ? computeInterpolatedSec(meSqFromProp, estimatedServerNowMs)
+                : meSqFromProp.elapsedSec;
+            map.set(meMember.studentId, {
+              ...meSqFromProp,
+              isMe: true,
+              liveElapsedSec,
+              liveFlooredMinutes: Math.floor(liveElapsedSec / 60),
+            });
+          } else if (liveMembers === undefined && meMember.liveTimer?.sourceApp === 'studyquest') {
+            // Keep snapshot SQ presence when liveMembers prop is not provided
+          } else {
+            map.delete(meMember.studentId);
+          }
         }
       }
       return map;
     },
-    [estimatedServerNowMs, myTimer, liveLoaded, currentStudentId]
+    [estimatedServerNowMs, myTimer, liveLoaded, liveMembers, currentStudentId]
   );
 
   // 確定スコアと同じスナップショット由来の liveTimer に、自分の最新 myTimer を即時オーバーレイ（0ms反映）
@@ -933,6 +984,7 @@ function RankingView({
   const liveMinutesMap = useMemo(() => {
     const out = new Map<string, number>();
     for (const [id, m] of liveByStudentId.entries()) {
+      if (m.sourceApp === 'studyquest') continue;
       if (m.liveFlooredMinutes > 0) out.set(id, m.liveFlooredMinutes);
     }
     return out;
@@ -980,6 +1032,7 @@ function RankingView({
   const studyRoomLiveMinutesKey = useMemo(() => {
     const parts: string[] = [];
     for (const [id, m] of studyRoomLiveByStudentId.entries()) {
+      if (m.sourceApp === 'studyquest') continue;
       if (m.liveFlooredMinutes > 0) parts.push(`${id}:${m.liveFlooredMinutes}`);
     }
     return parts.sort().join(',');
@@ -1040,6 +1093,7 @@ function RankingView({
         isMe: Boolean(m.isMe),
         status: live ? live.status : 'idle',
         studySpot: live?.studySpot,
+        sourceApp: live?.sourceApp,
         liveElapsedSec: live ? live.liveElapsedSec : 0,
         startedAt: live?.startedAt,
         studyNote: live?.studyNote || '',

@@ -502,6 +502,7 @@ export interface StudyRoomMember {
   isMe: boolean;
   status: 'idle' | 'running' | 'paused';
   studySpot?: StudySpot;
+  sourceApp?: 'homework' | 'studyquest';
   liveElapsedSec: number;
   startedAt?: string;
   studyNote?: string;

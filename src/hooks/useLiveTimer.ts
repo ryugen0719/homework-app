@@ -1207,11 +1207,11 @@ export function useLiveTimer(
   // ランキング再取得トリガー用署名（自分の付箋メモ変更では重い /api/ranking 再取得を行わない）
   const rankingLiveSignature = useMemo(() => {
     const myPart = myTimer
-      ? `me:${myTimer.status}:${myTimer.startedAt}:${myTimer.resumedAt || ''}:${myTimer.accumulatedSec}`
+      ? `me:${myTimer.status}:${myTimer.startedAt}:${myTimer.resumedAt || ''}:${myTimer.accumulatedSec}:${myTimer.sourceApp || ''}`
       : 'me:none';
     const membersPart = rawMembers
-      .filter((m) => !m.isMe)
-      .map((m) => `${m.studentId}:${m.status}:${m.startedAt}:${m.resumedAt || ''}:${m.accumulatedSec}:${m.studyNote || ''}:${m.studySpot || ''}`)
+      .filter((m) => !m.isMe || m.sourceApp === 'studyquest')
+      .map((m) => `${m.studentId}:${m.status}:${m.startedAt}:${m.resumedAt || ''}:${m.accumulatedSec}:${m.studyNote || ''}:${m.studySpot || ''}:${m.sourceApp || ''}`)
       .sort()
       .join(',');
     return `${myPart}|${membersPart}`;

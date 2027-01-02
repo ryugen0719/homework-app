@@ -1005,7 +1005,7 @@ function StudyRoomSection({
         }`}
       >
         {/* 左上：超シンプル状態ピル（クリックで活動ログ展開） */}
-        <div ref={activityRef} className="pointer-events-auto relative">
+        <div ref={activityRef} className="pointer-events-auto relative flex flex-wrap items-center gap-1.5">
           <button
             type="button"
             onClick={() => setActivityOpen((v) => !v)}
@@ -1029,6 +1029,30 @@ function StudyRoomSection({
                   : groupName}
             </span>
           </button>
+
+          {!myTimer && (() => {
+            const meSq = displayMembers.find(
+              (m) => m.isMe && m.status === 'running' && m.sourceApp === 'studyquest'
+            );
+            if (!meSq) return null;
+            return (
+              <button
+                type="button"
+                onClick={() => selectCameraPreset('myroom')}
+                className={`inline-flex items-center gap-1.5 rounded-full cursor-pointer transition-all hover:opacity-95 ${
+                  compact ? 'px-2.5 py-1 text-[10.5px]' : 'px-3 py-1.5 text-[11px]'
+                } font-bold font-numbers sm:backdrop-blur-md ${
+                  isDark
+                    ? 'bg-teal-500/22 text-teal-200 border border-teal-400/30'
+                    : 'bg-teal-50/95 text-teal-800 border border-teal-300/70'
+                }`}
+                title="自分の2F個室を見る"
+              >
+                <span className="size-1.5 rounded-full bg-teal-400 shrink-0" aria-hidden="true" />
+                <span>2F個室 · Study Questで勉強中 {Math.max(0, Math.floor(meSq.liveElapsedSec / 60))}分</span>
+              </button>
+            );
+          })()}
 
           {activityOpen && (
             <div
@@ -1500,6 +1524,19 @@ function StudyRoomSection({
                     }`}
                   >
                     <span>{m.displayName}</span>
+                    {m.status === 'running' && m.sourceApp === 'studyquest' && (
+                      <span
+                        className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[9.5px] font-bold font-numbers ${
+                          active
+                            ? 'bg-teal-400/25 text-teal-100'
+                            : isDark
+                              ? 'bg-teal-500/20 text-teal-300'
+                              : 'bg-teal-100 text-teal-800'
+                        }`}
+                      >
+                        Study Quest {Math.max(0, Math.floor(m.liveElapsedSec / 60))}分
+                      </span>
+                    )}
                     {m.deskConfig?.roomStatus && m.status === 'idle' && (
                       <span className="inline-flex items-center gap-0.5 text-[9.5px] opacity-90">
                         {renderRoomStatusIcon(m.deskConfig.roomStatus.preset, 10)}
@@ -1608,14 +1645,25 @@ function StudyRoomSection({
                       {spotLabel}
                     </span>
                     {focusedMember.status === 'running' ? (
-                      <span
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-numbers ${
-                          isDark ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-100 text-emerald-800'
-                        }`}
-                      >
-                        <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-                        勉強中 {formatTimerClock(focusedMember.liveElapsedSec)}
-                      </span>
+                      focusedMember.sourceApp === 'studyquest' ? (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-numbers ${
+                            isDark ? 'bg-teal-500/22 text-teal-200' : 'bg-teal-100 text-teal-800'
+                          }`}
+                        >
+                          <span className="size-1.5 rounded-full bg-teal-500" aria-hidden="true" />
+                          Study Questで勉強中 · {Math.max(0, Math.floor(focusedMember.liveElapsedSec / 60))}分（{formatTimerClock(focusedMember.liveElapsedSec)}）
+                        </span>
+                      ) : (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold font-numbers ${
+                            isDark ? 'bg-emerald-500/20 text-emerald-300' : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          <span className="size-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+                          勉強中 {formatTimerClock(focusedMember.liveElapsedSec)}
+                        </span>
+                      )
                     ) : focusedMember.status === 'paused' ? (
                       <span
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
@@ -1686,7 +1734,7 @@ function StudyRoomSection({
                     <span>部屋をのぞく</span>
                   </button>
                 )}
-                {focusedMember.isMe && showControls && myTimer && onUpdateLiveNote && (
+                {focusedMember.isMe && showControls && myTimer && focusedMember.sourceApp !== 'studyquest' && onUpdateLiveNote && (
                   <button
                     type="button"
                     onClick={() => {

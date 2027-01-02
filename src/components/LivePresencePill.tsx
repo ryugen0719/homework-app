@@ -76,7 +76,9 @@ function LivePresencePill({ members, serverOffsetMs = 0, onClick }: LivePresence
 
       <span className="truncate">
         {othersCount === 0
-          ? `${first.displayName}さんが勉強中`
+          ? first.sourceApp === 'studyquest'
+            ? `${first.displayName}さんがStudy Questで勉強中`
+            : `${first.displayName}さんが勉強中`
           : `${first.displayName}さん ほか${othersCount}人が勉強中`}
       </span>
 

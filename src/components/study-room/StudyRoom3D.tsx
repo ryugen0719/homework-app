@@ -6087,26 +6087,39 @@ export default function StudyRoom3D({
                 }}
                 className="absolute left-0 top-0 flex flex-col items-center gap-1"
               >
-                {!compact && !customizingDesk && !firstPersonMode && (Boolean(member.studyNote) || !isRunning) && (() => {
+                {!compact && !customizingDesk && !firstPersonMode && (Boolean(member.studyNote) || !isRunning || (isRunning && member.sourceApp === 'studyquest')) && (() => {
                   const isResting = !isRunning;
-                  const canEditMine = member.isMe && Boolean(onClickMyBubble);
+                  const isSqRunning = isRunning && member.sourceApp === 'studyquest';
+                  const canEditMine = member.isMe && !isSqRunning && Boolean(onClickMyBubble);
                   const sticky = getStickyNotePalette(member.studentId);
-                  const bubbleText = member.studyNote || 'ひと休み';
-                  const bgHex = isResting
+                  const bubbleText = isSqRunning
+                    ? member.studyNote
+                      ? `Study Questで勉強中 · ${member.studyNote}`
+                      : 'Study Questで勉強中'
+                    : member.studyNote || 'ひと休み';
+                  const bgHex = isSqRunning
                     ? isDark
-                      ? '#3B3424'
-                      : '#FFF8E6'
-                    : isDark
-                      ? sticky.bgDark
-                      : sticky.bg;
+                      ? '#114B46'
+                      : '#CCFBF1'
+                    : isResting
+                      ? isDark
+                        ? '#3B3424'
+                        : '#FFF8E6'
+                      : isDark
+                        ? sticky.bgDark
+                        : sticky.bg;
                   const floatDelay = `${(member.studentId.charCodeAt(0) % 5) * 0.45}s`;
                   const bubbleCls = isResting
                     ? `relative inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold leading-snug shadow-[0_6px_16px_rgba(15,23,42,0.14)] transition-all ${
                         isFocused ? 'max-w-[196px]' : 'max-w-[144px]'
                       } ${isDark ? 'text-amber-100' : 'text-amber-900'}`
-                    : `relative inline-flex items-center gap-1.5 rounded-2xl px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_6px_18px_rgba(15,23,42,0.14)] break-words text-center transition-all ${
-                        isFocused ? 'max-w-[196px]' : 'max-w-[144px]'
-                      } ${isDark ? 'text-slate-50' : 'text-slate-800'}`;
+                    : isSqRunning
+                      ? `relative inline-flex items-center gap-1.5 rounded-2xl px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_6px_18px_rgba(15,23,42,0.14)] break-words text-center transition-all ${
+                          isFocused ? 'max-w-[216px]' : 'max-w-[164px]'
+                        } ${isDark ? 'text-teal-50' : 'text-teal-950'}`
+                      : `relative inline-flex items-center gap-1.5 rounded-2xl px-2.5 py-1 text-[10.5px] font-bold leading-snug shadow-[0_6px_18px_rgba(15,23,42,0.14)] break-words text-center transition-all ${
+                          isFocused ? 'max-w-[196px]' : 'max-w-[144px]'
+                        } ${isDark ? 'text-slate-50' : 'text-slate-800'}`;
                   const bubbleContent = (
                     <>
                       {isResting ? (
@@ -6115,7 +6128,13 @@ export default function StudyRoom3D({
                         <span
                           aria-hidden="true"
                           className="size-1.5 rounded-full shrink-0"
-                          style={{ backgroundColor: member.isMe ? '#2563EB' : '#10B981' }}
+                          style={{
+                            backgroundColor: isSqRunning
+                              ? '#14B8A6'
+                              : member.isMe
+                                ? '#2563EB'
+                                : '#10B981',
+                          }}
                         />
                       )}
                       <span className={isFocused ? 'line-clamp-2' : 'truncate'}>{bubbleText}</span>
@@ -6220,17 +6239,30 @@ export default function StudyRoom3D({
                       title="付箋メモあり"
                     />
                   )}
+                  {!isFocused && isRunning && member.sourceApp === 'studyquest' && (
+                    <span
+                      className={`text-[10px] font-extrabold font-numbers tabular-nums leading-none ${
+                        isDark ? 'text-teal-300' : 'text-teal-700'
+                      }`}
+                    >
+                      {Math.max(0, Math.floor(member.liveElapsedSec / 60))}分
+                    </span>
+                  )}
                   {isFocused && (
                     isRunning ? (
                       <span
                         className={`text-[10px] font-extrabold font-numbers tabular-nums leading-none ${
-                          isDark
-                            ? member.isMe
-                              ? 'text-blue-300'
-                              : 'text-emerald-300'
-                            : member.isMe
-                              ? 'text-blue-700'
-                              : 'text-emerald-700'
+                          member.sourceApp === 'studyquest'
+                            ? isDark
+                              ? 'text-teal-300'
+                              : 'text-teal-700'
+                            : isDark
+                              ? member.isMe
+                                ? 'text-blue-300'
+                                : 'text-emerald-300'
+                              : member.isMe
+                                ? 'text-blue-700'
+                                : 'text-emerald-700'
                         }`}
                       >
                         {formatTimerClock(member.liveElapsedSec)}

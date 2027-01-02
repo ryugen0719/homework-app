@@ -1,5 +1,5 @@
-export const APP_VERSION = '1.0.2';
-export const APP_RELEASE_DATE = '2026-12-31';
+export const APP_VERSION = '1.1.0';
+export const APP_RELEASE_DATE = '2027-01-02';
 
 export interface ReleaseEntry {
   version: string;
@@ -15,10 +15,36 @@ export interface ReleaseEntry {
 
 export const RELEASE_NOTES: ReadonlyArray<ReleaseEntry> = [
   {
+    version: '1.1.0',
+    date: '2027-01-02',
+    title: 'Study Quest アカウント連携・2F個室での計測表示＆タイマー安定化',
+    badge: 'latest',
+    summary:
+      'Study Quest とのワンクリック連携・アカウント作成・相互ログインに対応し、Study Quest で計測中であることを2F個室に表示できるようになりました。あわせて自習室タイマーの安定性を見直しました。',
+    changes: [
+      {
+        category: 'new',
+        text: 'Study Quest とのワンクリックアカウントリンク、プロフィールを引き継いだリンク済みアカウント新規作成、相互ログイン（「Study Quest でログイン」）、プロフィール画面でのリンク確認／解除を追加',
+      },
+      {
+        category: 'new',
+        text: 'Study Quest のタイマー計測中、2F個室の掛札・アバター吹き出し・ネームプレート・上部HUDに「Study Quest で勉強中」と経過分数を表示（studynote 側のタイマーやランキング集計には干渉しない軽量な表示専用連携）',
+      },
+      {
+        category: 'fix',
+        text: '自習室ライブタイマーの連続操作・オフライン復帰・休憩からの再開・長時間スリープ・アカウント切替／マルチタブ同期・過去期間閲覧時の安定性を一括修正',
+      },
+      {
+        category: 'fix',
+        text: '装飾アイテム「ニュートンのゆりかご」の振り子モーションとV字ワイヤーの向きを修正',
+      },
+    ],
+  },
+  {
     version: '1.0.2',
     date: '2026-12-31',
     title: '自習室タイマーの場所移動を改善',
-    badge: 'latest',
+    badge: 'update',
     summary: '勉強場所を移動しても計測区間を維持し、場所変更によるタイマーのわずかなずれを抑えました。',
     changes: [
       {
@@ -31,7 +57,7 @@ export const RELEASE_NOTES: ReadonlyArray<ReleaseEntry> = [
     version: '1.0.1',
     date: '2026-12-31',
     title: 'studynote 1.0.1 タイマー・自習室・チャットの改善',
-    badge: 'latest',
+    badge: 'update',
     summary:
       '自習室でのタイマー操作と記録せずに退出する導線を整理し、場所移動やオフライン時の計測ずれを修正しました。グループチャットには既読者のプロフィールアイコン表示を追加しました。',
     changes: [

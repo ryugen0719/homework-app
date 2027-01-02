@@ -158,6 +158,62 @@ export const LIVE_HEARTBEAT_TIMEOUT_SEC = 2 * 60 * 60;
 export const LIVE_STALE_HIDE_AFTER_SEC = LIVE_HEARTBEAT_TIMEOUT_SEC + 30 * 60;
 export const LIVE_HEARTBEAT_GRACE_SEC = 60;
 export const LIVE_MAX_SESSION_SEC = 4 * 60 * 60;
+export const STUDYQUEST_PRESENCE_STALE_SEC = 10 * 60;
+
+export type StudyQuestPresenceDoc = {
+  studentId: string;
+  displayName: string;
+  color: string;
+  icon: string;
+  avatarUrl: string;
+  rankingOptOut: boolean;
+  suspended?: boolean;
+  accumulatedSec: number;
+  startedAt: string;
+  resumedAt: string;
+  subject: string;
+  updatedAt: string;
+};
+
+export function computeStudyQuestPresenceState(
+  doc: StudyQuestPresenceDoc | null | undefined,
+  nowMs: number
+) {
+  if (!doc || typeof doc !== 'object') return null;
+  const updatedMs = Date.parse(String(doc.updatedAt || ''));
+  if (Number.isNaN(updatedMs) || nowMs - updatedMs > STUDYQUEST_PRESENCE_STALE_SEC * 1000) {
+    return null;
+  }
+
+  const resumedMs = Date.parse(String(doc.resumedAt || ''));
+  if (Number.isNaN(resumedMs)) return null;
+
+  const baseAccumulated = Math.max(0, Math.floor(Number(doc.accumulatedSec) || 0));
+  const deltaSec = Math.max(0, Math.floor((nowMs - resumedMs) / 1000));
+  const elapsedSec = Math.min(LIVE_MAX_SESSION_SEC, Math.max(0, baseAccumulated + deltaSec));
+  const startedAt =
+    sanitizeIsoTimestamp(doc.startedAt) || new Date(resumedMs).toISOString();
+  const resumedAt = new Date(resumedMs).toISOString();
+  const subject =
+    typeof doc.subject === 'string'
+      ? Array.from(doc.subject.replace(/[\u0000-\u001F\u007F]/g, '').trim())
+          .slice(0, 40)
+          .join('')
+      : '';
+
+  return {
+    status: 'running' as LiveTimerStatus,
+    elapsedSec,
+    accumulatedSec: baseAccumulated,
+    startedAt,
+    resumedAt,
+    isStale: false,
+    isCapped: elapsedSec >= LIVE_MAX_SESSION_SEC,
+    studyNote: subject,
+    studySpot: 'personal' as const,
+    sourceApp: 'studyquest' as const,
+  };
+}
 
 export function computeLiveTimerState(doc: LiveTimerDoc, nowMs: number) {
   const baseAccumulated = Math.max(0, Math.floor(Number(doc.accumulatedSec) || 0));
@@ -651,6 +707,7 @@ export type GroupLiveStateDoc = {
   version: 1;
   updatedAt: string;
   entries: Record<string, GroupLiveEntry>;
+  studyQuestPresence?: Record<string, StudyQuestPresenceDoc>;
   recentEvents?: StudyRoomEvent[];
 };
 

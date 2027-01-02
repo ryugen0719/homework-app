@@ -1,5 +1,6 @@
 import { database } from '../../../../../lib/homework-server';
-import { getLiveStateForStudent } from '../../../../../lib/live-service';
+import { getLiveStateForStudent, setStudyQuestPresence } from '../../../../../lib/live-service';
+import { checkRateLimit } from '../../../../../lib/login-rate-limit';
 import {
   corsJson,
   getCorsCheck,
@@ -105,18 +106,97 @@ export async function POST(request: Request) {
     return corsJson(request, ALLOW_METHODS, { error: '許可されていないオリジンです' }, 403);
   }
 
-  try {
-    const resolved = await resolveLinkOrError(request);
-    if (!resolved.ok) return resolved.errorResponse;
-
+  const rlIp = checkRateLimit(request, 'studyquest-live-presence', 60, 10 * 60 * 1000);
+  if (!rlIp.allowed) {
     return corsJson(
       request,
       ALLOW_METHODS,
       {
-        error: 'Study Quest と宿題ノート自習室のタイマー連動は終了しました。',
-        code: 'live_timer_sync_disabled',
+        error: `リクエスト回数が上限に達しました。${Math.ceil(rlIp.retryAfterSec / 60)}分ほど待ってからお試しください。`,
+        code: 'rate_limited',
       },
-      410
+      429
+    );
+  }
+
+  try {
+    const resolved = await resolveLinkOrError(request);
+    if (!resolved.ok) return resolved.errorResponse;
+    const { db, verified, link } = resolved;
+
+    const rlUid = checkRateLimit(
+      request,
+      `studyquest-live-presence-uid:${verified.uid}`,
+      60,
+      10 * 60 * 1000
+    );
+    if (!rlUid.allowed) {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        {
+          error: `リクエスト回数が上限に達しました。${Math.ceil(rlUid.retryAfterSec / 60)}分ほど待ってからお試しください。`,
+          code: 'rate_limited',
+        },
+        429
+      );
+    }
+
+    let body: Record<string, unknown>;
+    try {
+      body = (await request.json()) as Record<string, unknown>;
+    } catch {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        { error: 'リクエスト形式が不正です。', code: 'invalid_json' },
+        400
+      );
+    }
+
+    if (typeof body.active !== 'boolean') {
+      return corsJson(
+        request,
+        ALLOW_METHODS,
+        { error: 'active は boolean で指定してください。', code: 'invalid_active' },
+        400
+      );
+    }
+
+    const active = body.active;
+    const accumulatedSec =
+      typeof body.accumulatedSec === 'number' && Number.isFinite(body.accumulatedSec)
+        ? Math.max(0, Math.min(43200, Math.floor(body.accumulatedSec)))
+        : 0;
+    const startedAt = typeof body.startedAt === 'string' ? body.startedAt : null;
+    const resumedAt = typeof body.resumedAt === 'string' ? body.resumedAt : null;
+    const subject =
+      typeof body.subject === 'string'
+        ? Array.from(body.subject.replace(/[\u0000-\u001F\u007F]/g, '').trim())
+            .slice(0, 40)
+            .join('')
+        : '';
+
+    const serverNow = await setStudyQuestPresence(db, {
+      studentId: link.studentId,
+      teacherId: link.teacherId,
+      displayName: link.studentDisplayName,
+      color: link.studentColor,
+      icon: link.studentIcon,
+      avatarUrl: link.studentAvatarUrl,
+      rankingOptOut: link.rankingOptOut,
+      active,
+      accumulatedSec,
+      startedAt,
+      resumedAt,
+      subject,
+    });
+
+    return corsJson(
+      request,
+      ALLOW_METHODS,
+      { ok: true, active, serverNow },
+      200
     );
   } catch (err) {
     if (err instanceof RelayHttpError) {
@@ -130,7 +210,7 @@ export async function POST(request: Request) {
     return corsJson(
       request,
       ALLOW_METHODS,
-      { error: '宿題ノートのライブタイマー更新に失敗しました。', code: 'live_update_failed' },
+      { error: 'Study Quest 在室状況の更新に失敗しました。', code: 'live_update_failed' },
       503
     );
   }

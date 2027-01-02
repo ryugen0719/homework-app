@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { NextResponse } from 'next/server';
+import { clearStudyQuestPresence } from './live-service';
 
 const DEFAULT_STUDYQUEST_WEB_URL = 'https://kotedai-study-quest.web.app';
 
@@ -739,6 +740,7 @@ export async function unlinkStudyQuestByStudentId(
   }
 
   await batch.commit();
+  await clearStudyQuestPresence(db, trimmedId).catch(() => {});
 }
 
 export async function unlinkStudyQuestByUid(
@@ -753,12 +755,14 @@ export async function unlinkStudyQuestByUid(
   const batch = db.batch();
   batch.delete(linkRef);
 
+  let unlinkedStudentId = '';
   if (linkSnap.exists) {
     const studentId =
       typeof linkSnap.get('studentId') === 'string'
         ? (linkSnap.get('studentId') as string).trim()
         : '';
     if (studentId) {
+      unlinkedStudentId = studentId;
       const studentRef = db.collection('students').doc(studentId);
       const studentSnap = await studentRef.get();
       if (studentSnap.exists) {
@@ -777,6 +781,9 @@ export async function unlinkStudyQuestByUid(
   }
 
   await batch.commit();
+  if (unlinkedStudentId) {
+    await clearStudyQuestPresence(db, unlinkedStudentId).catch(() => {});
+  }
 }
 
 export type ResolvedStudyQuestLink =

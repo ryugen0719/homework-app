@@ -5,14 +5,17 @@ import {
   authenticateOrQuota,
   calculateWeeklyPoints,
   computeLiveTimerState,
+  computeStudyQuestPresenceState,
   database,
   GroupLiveStateDoc,
   LIVE_STALE_HIDE_AFTER_SEC,
   LiveTimerDoc,
+  type LiveTimerSourceApp,
   MAX_MEMBERS_PER_GROUP,
   offsetDateJst,
   sanitizeStudyRoomEvents,
   sessionsFromDay,
+  type StudyQuestPresenceDoc,
   StudyRoomEvent,
   syncGroupLiveStudentMeta,
   validDate,
@@ -183,6 +186,7 @@ export async function GET(request: NextRequest) {
       groupWeeklyGoalPoints?: unknown;
       memberRows: CachedMemberRow[];
       recentWeekRows?: CachedRecentWeekRow[];
+      studyQuestPresence: Record<string, StudyQuestPresenceDoc>;
       studyRoomEvents: StudyRoomEvent[];
     };
 
@@ -200,6 +204,7 @@ export async function GET(request: NextRequest) {
         ? ((liveStateSnap.data() as Partial<GroupLiveStateDoc>) || {})
         : {};
       const groupLiveEntries = groupLiveDocData.entries || {};
+      const groupStudyQuestPresence = groupLiveDocData.studyQuestPresence || {};
       const studyRoomEvents = sanitizeStudyRoomEvents(groupLiveDocData.recentEvents);
 
       const members = membersSnapshot.docs.map((doc) => {
@@ -366,6 +371,7 @@ export async function GET(request: NextRequest) {
           liveTimerDoc: m.liveTimerDoc,
         })),
         recentWeekRows,
+        studyQuestPresence: groupStudyQuestPresence,
         studyRoomEvents,
       };
 
@@ -405,6 +411,7 @@ export async function GET(request: NextRequest) {
           isCapped: boolean;
           studyNote: string;
           studySpot?: StudySpot;
+          sourceApp?: LiveTimerSourceApp;
         } | null = null;
 
         if (m.liveTimerDoc) {
@@ -427,7 +434,27 @@ export async function GET(request: NextRequest) {
               isCapped: state.isCapped,
               studyNote: state.studyNote,
               ...(state.studySpot ? { studySpot: state.studySpot } : {}),
+              ...(state.sourceApp ? { sourceApp: state.sourceApp } : {}),
             };
+          }
+        } else {
+          const sqDoc = snapshot.studyQuestPresence?.[m.studentId];
+          if (sqDoc && (!m.isOptedOut || isMe) && !sqDoc.suspended) {
+            const sqState = computeStudyQuestPresenceState(sqDoc, nowMs);
+            if (sqState) {
+              liveTimer = {
+                status: sqState.status,
+                elapsedSec: sqState.elapsedSec,
+                accumulatedSec: sqState.accumulatedSec,
+                startedAt: sqState.startedAt,
+                resumedAt: sqState.resumedAt,
+                isStale: sqState.isStale,
+                isCapped: sqState.isCapped,
+                studyNote: sqState.studyNote,
+                studySpot: sqState.studySpot,
+                sourceApp: sqState.sourceApp,
+              };
+            }
           }
         }
 
